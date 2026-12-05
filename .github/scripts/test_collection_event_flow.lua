@@ -360,6 +360,41 @@ check(CLS.isLoading == true, "run B's stale timeout does not force-clear run C")
 stub.Advance(15) -- run C's own timer
 check(CLS.isLoading == false, "run C cleared by its own timeout")
 
+-- ======================================================================
+print("5. EnsureCollectionData backfills journal mounts a pre-patch store never saw")
+-- ======================================================================
+-- A store built before a patch only rebuilt when empty: mounts the patch added (Topaz Skyfang 3051,
+-- Ruby Writhe 3061 in 12.1) were counted by the progress bar (live API) but missing from the list.
+local RTS = ns.CollectionServiceRT.collectionStore
+RTS.mount = { [1] = { id = 1, name = "Mount1", collected = true } }
+C_MountJournal.GetMountIDs = function() return { 1, 3051, 3061 } end
+ns._mountJournalBackfillDone = nil
+achievementCompletes = true
+
+local realCombat = InCombatLockdown
+InCombatLockdown = function() return true end
+WarbandNexus:EnsureCollectionData()
+InCombatLockdown = realCombat
+check(RTS.mount[3051] == nil, "in combat: backfill deferred (no journal reads)")
+check(ns._mountJournalBackfillDone ~= true, "in combat: backfill stays pending for the next ensure pass")
+stub.Advance(2)
+
+sent = {}
+WarbandNexus:EnsureCollectionData()
+stub.Advance(2)
+check(RTS.mount[3051] and RTS.mount[3051].name == "Mount3051", "missing journal mount 3051 added to the store")
+check(RTS.mount[3061] and RTS.mount[3061].name == "Mount3061", "missing journal mount 3061 added to the store")
+local listed = {}
+local all = WarbandNexus:GetAllMountsData()
+for i = 1, #all do listed[all[i].id] = true end
+check(listed[3051] and listed[3061], "GetAllMountsData (Collections list source) now returns the new mounts")
+assert_eq(CountSent(E.COLLECTION_UPDATED, "mount"), 1, "backfill: one COLLECTION_UPDATED(mount) so the open list rebuilds")
+
+sent = {}
+WarbandNexus:EnsureCollectionData()
+stub.Advance(2)
+assert_eq(CountSent(E.COLLECTION_UPDATED, "mount"), 0, "backfill runs once per session")
+
 check(#stub.errors == 0, "no timer/event errors", table.concat(stub.errors, " | "))
 
 print(string.format("\nTotal Checks: %d | Failures: %d", passed + failed, failed))

@@ -1144,18 +1144,14 @@ ns.CollectibleSourceDB = {
         { sourceType = "world_rare", npcID = 256631,
           drops = { { type = "pet", itemID = 280540, name = "Lil' Mon" } },
         },
-        -- Cursed Surge rotating bosses: HandyNotes data ships Topaz Skyfang only for these five
-        -- (Ruby Writhe deliberately commented out there); encode Topaz-only until in-game evidence.
-        { sourceType = "world_rare", npcID = 255088,
-          drops = { { type = "mount", itemID = 276549, name = "Topaz Skyfang", mountID = 3051 } } },  -- Looming Mutagenitor
-        { sourceType = "world_rare", npcID = 257863,
-          drops = { { type = "mount", itemID = 276549, name = "Topaz Skyfang", mountID = 3051 } } },  -- Vassti, the Exalted Broodmother
-        { sourceType = "world_rare", npcID = 258254,
-          drops = { { type = "mount", itemID = 276549, name = "Topaz Skyfang", mountID = 3051 } } },  -- Ss'akrithos
-        { sourceType = "world_rare", npcID = 255927,
-          drops = { { type = "mount", itemID = 276549, name = "Topaz Skyfang", mountID = 3051 } } },  -- Venom Lancer Ori'kassi
-        { sourceType = "world_rare", npcID = 255087,
-          drops = { { type = "mount", itemID = 276549, name = "Topaz Skyfang", mountID = 3051 } } },  -- Malformed Leviathan
+        -- Cursed Surge rotating bosses ("Turn the Surge"): same shared loot table as the daily rares.
+        -- HandyNotes_Midnight and SilverDragon both list Topaz Skyfang + Ruby Writhe for these five
+        -- (loot_shared); the earlier Topaz-only encoding left Ruby Writhe tries uncounted on every kill.
+        { sourceType = "world_rare", npcID = 255088, drops = _coiledIsleRareMounts },  -- Looming Mutagenitor
+        { sourceType = "world_rare", npcID = 257863, drops = _coiledIsleRareMounts },  -- Vassti, the Exalted Broodmother
+        { sourceType = "world_rare", npcID = 258254, drops = _coiledIsleRareMounts },  -- Ss'akrithos
+        { sourceType = "world_rare", npcID = 255927, drops = _coiledIsleRareMounts },  -- Venom Lancer Ori'kassi
+        { sourceType = "world_rare", npcID = 255087, drops = _coiledIsleRareMounts },  -- Malformed Leviathan
         -- Wriggling Venom-Soaked Satchel (Cursed Surge reward variant) contains the Vibrant Venomfang
         -- pet (BattlePetSpecies 5092, teach item 276234; container item 277137 — wago.tools 12.1.0.69382).
         { sourceType = "container", containerItemID = 277137,
