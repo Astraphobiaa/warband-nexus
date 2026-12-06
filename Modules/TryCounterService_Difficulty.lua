@@ -17,6 +17,9 @@ assert(Fns and RT and RT.tryCounterInstanceDiffCache, "TryCounterService_Difficu
 local tryCounterInstanceDiffCache = RT.tryCounterInstanceDiffCache
 
 local GetTime = GetTime
+local IsInInstance = IsInInstance
+local GetInstanceInfo = GetInstanceInfo
+local C_Item = C_Item
 local format = string.format
 local issecretvalue = issecretvalue  -- nil pre-12.0, function in 12.0+
 
@@ -371,6 +374,196 @@ function Fns.FilterDropsByDifficulty(drops, encounterDiffID)
     end
 
     return trackable, diffSkipped
+end
+
+-- ANY-BOSS DIFFICULTY DROPS (CollectibleSourceDB.anyBossDifficultyDrops)
+-- Items that roll on every boss kill at a difficulty (Reins of the Infinite Timereaver: any
+-- Timewalking boss). The npc lane only saw the bosses whose npcID happened to be listed AND whose
+-- corpse opened a loot window, so most Timewalking kills went uncounted. This lane counts them
+-- straight off ENCOUNTER_END's difficulty instead, and owns the miss at that difficulty.
+
+-- [itemID] = rule. Built on first use; the source table is static data.
+local anyBossDropByItemID = nil
+-- One table instead of several locals (chunk local budget).
+--   encounterID / time : last kill this lane counted (ENCOUNTER_END + BOSS_KILL dedup)
+--   handledAt / handledDiff : last kill whose difficulty matched a rule, counted or not (held,
+--                             collected). Ownership hangs on this, so a kill the lane never saw
+--                             (secret `success`) still counts on the corpse-loot lane.
+local anyBossState = { encounterID = nil, time = 0, handledAt = 0, handledDiff = nil }
+-- How long a handled kill keeps the other lanes off its items. Same window as the lootless mark.
+local ANY_BOSS_OWNER_TTL = RT.ENCOUNTER_OBJECT_TTL or 300
+
+local function GetAnyBossDropIndex()
+    if anyBossDropByItemID then return anyBossDropByItemID end
+    local idx = {}
+    local db = ns.CollectibleSourceDB
+    local rules = db and db.anyBossDifficultyDrops
+    if type(rules) == "table" then
+        for i = 1, #rules do
+            local r = rules[i]
+            if type(r) == "table" and type(r.itemID) == "number" then idx[r.itemID] = r end
+        end
+    end
+    anyBossDropByItemID = idx
+    return idx
+end
+
+local function AnyBossRuleMatchesDifficulty(rule, diffID)
+    if issecretvalue and issecretvalue(diffID) then return false end
+    if type(diffID) ~= "number" then return false end
+    -- A rule with no difficulty scope would claim every boss in the game: refuse it.
+    if not rule.dropDifficulty and not rule.difficultyIDs then return false end
+    if rule.dropDifficulty and not Fns.DoesDifficultyMatch(diffID, rule.dropDifficulty) then return false end
+    local ids = rule.difficultyIDs
+    if type(ids) == "table" and #ids > 0 then
+        for i = 1, #ids do
+            if ids[i] == diffID then return true end
+        end
+        return false
+    end
+    return true
+end
+
+-- Encounter-start cache, then the instance-entry snapshot, then live instance difficulty.
+local function ResolveCurrentKillDifficulty()
+    local inInst = IsInInstance()
+    if issecretvalue and issecretvalue(inInst) then inInst = nil end
+    local d = Fns.ResolveEncounterDifficultyForLootGating(inInst, nil, nil)
+    if issecretvalue and issecretvalue(d) then return nil end
+    if type(d) ~= "number" then return nil end
+    return d
+end
+
+-- ENCOUNTER_START's cache lives 20 min (RT.ENCOUNTER_CACHE_TTL) and the handler / BOSS_KILL promote
+-- its difficulty. Written in another instance, it must not stamp that difficulty on this kill.
+local function IsEncounterCacheFromOtherInstance()
+    local c = RT.currentEncounterCache
+    local cachedIid = c and c.instanceID
+    if not cachedIid then return false end
+    local _, _, _, _, _, _, _, iid = GetInstanceInfo()
+    if issecretvalue and issecretvalue(iid) then return false end
+    return iid ~= nil and iid ~= cachedIid
+end
+
+-- Instance-entry snapshot, then live instance difficulty; skips the encounter cache.
+local function ResolveInstanceDifficultyWithoutEncounterCache()
+    local _, typ, liveDiff, _, _, _, _, iid = GetInstanceInfo()
+    if issecretvalue and issecretvalue(iid) then iid = nil end
+    if issecretvalue and issecretvalue(liveDiff) then liveDiff = nil end
+    local snap = tryCounterInstanceDiffCache
+    if iid and snap.instanceID == iid and type(snap.difficultyID) == "number" and snap.difficultyID > 0 then
+        return snap.difficultyID
+    end
+    return Fns.ResolveLiveInstanceDifficultyID(typ, liveDiff)
+end
+
+-- Bags + bank + reagent bank + warband bank (warcraft.wiki.gg/wiki/API_C_Item.GetItemCount):
+-- a looted-but-unlearned mount still reads uncollected in the journal, so without this every later
+-- boss kept counting on the frozen total and NEW_MOUNT_ADDED announced the find a second time.
+local function IsAnyBossDropHeld(rule)
+    local GetCount = C_Item and C_Item.GetItemCount
+    if not GetCount then return false end
+    local ok, count = pcall(GetCount, rule.itemID, true, false, true, true)
+    if not ok or (issecretvalue and issecretvalue(count)) then return false end
+    count = tonumber(count)
+    return count ~= nil and count > 0
+end
+
+---True when `drop` is an any-boss item and the lane handled a kill at its difficulty within the
+---owner window. That kill's attempt is already taken (or deliberately skipped: held / found), so every
+---other lane (corpse loot, chat loot, lootless fallback) must not add a second one. Outside that
+---difficulty, or for a kill the lane never saw, the npc rows work as before.
+---@param drop table
+---@param difficultyID number|nil known kill difficulty; resolved from the caches when nil/secret
+---@return boolean
+function Fns.IsDropOwnedByAnyBossLane(drop, difficultyID)
+    if type(drop) ~= "table" or type(drop.itemID) ~= "number" then return false end
+    local rule = GetAnyBossDropIndex()[drop.itemID]
+    if not rule then return false end
+    local st = anyBossState
+    if st.handledAt <= 0 or (GetTime() - st.handledAt) > ANY_BOSS_OWNER_TTL then return false end
+    if not AnyBossRuleMatchesDifficulty(rule, st.handledDiff) then return false end
+    local d = difficultyID
+    if issecretvalue and issecretvalue(d) then d = nil end
+    if type(d) ~= "number" then d = ResolveCurrentKillDifficulty() end
+    -- Difficulty unreadable now (secret instance info at loot time): the handled kill decides, so a
+    -- loot lane that read the kill's difficulty from its recent-kill record cannot count it again.
+    if type(d) ~= "number" then return true end
+    return AnyBossRuleMatchesDifficulty(rule, d)
+end
+
+---One attempt per successful boss kill for every anyBossDifficultyDrops row whose difficulty matches,
+---whatever the boss npcID / encounterID. Called from OnTryCounterEncounterEnd (success only).
+---Sets the reseed mark on what it counted, so a find on this same kill reports the right attempt
+---number (AdjustPreResetForDelayedReseed) and NEW_MOUNT_ADDED can still announce an unlisted boss's drop.
+---@param encounterID number|nil cache-promoted by the handler; may be secret or nil
+---@param difficultyID number|nil cache-promoted by the handler; may be secret or nil
+function Fns.ProcessAnyBossDifficultyMiss(encounterID, difficultyID)
+    if not Fns.IsAutoTryCounterEnabled() then return end
+    local db = ns.CollectibleSourceDB
+    local rules = db and db.anyBossDifficultyDrops
+    if type(rules) ~= "table" or #rules == 0 then return end
+    -- Instance difficulties only. A world boss routed through BOSS_KILL inherits the cached difficulty
+    -- of the last Timewalking boss (20 min cache) and must not take an attempt.
+    if not Fns.IsRaidOrDungeonInstance() then return end
+
+    local diff = difficultyID
+    if issecretvalue and issecretvalue(diff) then diff = nil end
+    if IsEncounterCacheFromOtherInstance() then
+        -- The passed value may be that stale cache (we cannot tell a promoted one from the event's).
+        diff = ResolveInstanceDifficultyWithoutEncounterCache()
+    elseif type(diff) ~= "number" then
+        diff = ResolveCurrentKillDifficulty()
+    end
+    if issecretvalue and issecretvalue(diff) then diff = nil end
+    if type(diff) ~= "number" then return end  -- unknown difficulty fails closed, like FilterDropsByDifficulty
+
+    local encID = encounterID
+    if issecretvalue and issecretvalue(encID) then encID = nil end
+    if type(encID) ~= "number" then encID = nil end
+
+    -- ENCOUNTER_END and BOSS_KILL both reach here for one kill. The handler dedupes them by id/name;
+    -- this covers the both-secret case, where it has neither.
+    local now = GetTime()
+    local st = anyBossState
+    if st.time > 0 then
+        local age = now - st.time
+        if encID and st.encounterID == encID and age < 10 then return end
+        if (not encID or not st.encounterID) and age < 3 then return end
+    end
+
+    -- Same filters ProcessMissedDrops applies on this lane, run here first so the reseed mark below
+    -- lands only on what is actually counted.
+    local matched = false
+    local missed = {}
+    for i = 1, #rules do
+        local rule = rules[i]
+        if type(rule) == "table" and type(rule.itemID) == "number"
+            and AnyBossRuleMatchesDifficulty(rule, diff) then
+            matched = true
+            if (rule.repeatable or (not Fns.IsCollectibleCollected(rule) and not IsAnyBossDropHeld(rule)))
+                and not Fns.ShouldSkipMissIncrementForDrop(rule, true) then
+                missed[#missed + 1] = rule
+            end
+        end
+    end
+    if not matched then return end
+    st.encounterID = encID
+    st.time = now
+    st.handledAt = now
+    st.handledDiff = diff
+    if #missed == 0 then return end
+
+    if Fns.TryCounterLootDebugDropLines then
+        Fns.TryCounterLootDebugDropLines(ns.WarbandNexus, "AnyBoss", missed, 1)
+    end
+    -- anyBossLane: skips the ownership filter (this IS the owner) and the pending-reseed consume, which
+    -- would otherwise eat the previous boss's mark and drop this kill's attempt.
+    Fns.ProcessMissedDrops(missed, nil, { attemptTimes = 1, anyBossLane = true })
+    for i = 1, #missed do
+        local tcType, tryKey = Fns.GetTryCountTypeAndKey(missed[i])
+        if tryKey then Fns.MarkDropReseeded(tcType, tryKey) end
+    end
 end
 
 function Fns.DebugLogDifficultyFilterEmpty(WN, context, drops, encounterDiffID, trackable, diffSkipped)

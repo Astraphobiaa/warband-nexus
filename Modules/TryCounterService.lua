@@ -2890,8 +2890,15 @@ function Fns.ProcessEncounterKeyedMiss(encounterID, difficultyID)
     Fns.ProcessMissedDrops(missed, entry.statisticIds, { attemptTimes = 1 })
 end
 
-function Fns.ShouldSkipMissIncrementForDrop(drop)
+---@param drop table
+---@param isAnyBossLane boolean|nil true only from Fns.ProcessAnyBossDifficultyMiss (the owner itself)
+function Fns.ShouldSkipMissIncrementForDrop(drop, isAnyBossLane)
     if not drop then return false end
+    -- Any-boss items (Infinite Timereaver) at their difficulty: ProcessAnyBossDifficultyMiss already
+    -- took this kill's attempt on ENCOUNTER_END, so corpse / chat / lootless lanes leave them alone.
+    if not isAnyBossLane and Fns.IsDropOwnedByAnyBossLane and Fns.IsDropOwnedByAnyBossLane(drop) then
+        return true
+    end
     local tcType, tryKey = Fns.GetTryCountTypeAndKey(drop)
     if not tryKey then return false end
     return Fns.IsDropObtainedThisKill(tcType, tryKey, drop)
@@ -3208,10 +3215,13 @@ function Fns.ProcessMissedDrops(drops, statIds, options)
     -- Same-kill dedup: skip drops already found this kill (dropObtainedThisKill only).
     -- Do not reuse IsDropAlreadyCounted (dropDelayedReseeded) here — that mark is per tryKey and
     -- shared across open-world rares that drop the same mount; filtering on it would break farms.
+    -- anyBossLane: the caller is Fns.ProcessAnyBossDifficultyMiss, the owner of those items' misses
+    -- (ShouldSkipMissIncrementForDrop keeps every other lane off them).
+    local anyBossLane = options and options.anyBossLane
     local filtered = {}
     for i = 1, #drops do
         local d = drops[i]
-        if d and not Fns.ShouldSkipMissIncrementForDrop(d)
+        if d and not Fns.ShouldSkipMissIncrementForDrop(d, anyBossLane)
             and (d.repeatable or not Fns.IsCollectibleCollected(d)) then
             filtered[#filtered + 1] = d
         end
@@ -3224,7 +3234,9 @@ function Fns.ProcessMissedDrops(drops, statIds, options)
     -- after the kill — never adds a second manual +1. This is the Sylvanas Mythic case: the boss stat
     -- counts at kill, then the separate chest GameObject counts again on open. Paired to the kill, not a
     -- timer. Instance-only: open-world farms are never raid/dungeon, so their per-corpse counting stays.
-    if Fns.IsRaidOrDungeonInstance() then
+    -- The any-boss lane sets its own mark right after this call; consuming the PREVIOUS boss's mark
+    -- here would drop this boss's attempt, so that lane skips the consume.
+    if Fns.IsRaidOrDungeonInstance() and not anyBossLane then
         local kept = {}
         for i = 1, #drops do
             local d = drops[i]
