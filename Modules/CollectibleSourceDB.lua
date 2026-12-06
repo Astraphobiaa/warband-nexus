@@ -284,6 +284,16 @@ ns.CollectibleSourceDB = {
     instanceBossSlotOutcomeRules = {
         { templateInstanceID = 2450, instanceType = "raid", difficultyIDs = { 16 }, bossNpcID = 175732, encounterJournalID = 2435 }, -- Sylvanas — SoD Mythic
     },
+    --- Drops that roll on EVERY boss kill at a difficulty, whatever the boss npcID / encounterID.
+    --- One attempt per successful ENCOUNTER_END whose difficulty matches dropDifficulty
+    --- (Fns.ProcessAnyBossDifficultyMiss). Inside a matching difficulty this lane owns the miss, so the
+    --- per-npc rows for the same item only detect the find (no second +1 for the same kill).
+    --- Fields: the usual drop fields (type, itemID, name) + dropDifficulty and/or difficultyIDs.
+    anyBossDifficultyDrops = {
+        -- warcraft.wiki.gg/wiki/Reins_of_the_Infinite_Timereaver: random drop from bosses in
+        -- Timewalking dungeons and raids (difficultyID 24 / 33 / 151).
+        { type = "mount", itemID = 133543, name = "Reins of the Infinite Timereaver", dropDifficulty = "Timewalking" },
+    },
     -- Single source of truth for new entries. Add here only; see header "HOW TO ADD".
     sources = {
         {
@@ -2580,6 +2590,7 @@ local function ScopeSourcesToGameType(db)
     if forever then
         db.legacyNpcs = nil
         db.instanceBossSlotOutcomeRules = {}
+        db.anyBossDifficultyDrops = {}  -- no Timewalking in Forever / Classic flavors
     end
 end
 ScopeSourcesToGameType(ns.CollectibleSourceDB)
