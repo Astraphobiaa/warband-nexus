@@ -2431,6 +2431,16 @@ Fns.IsCollectibleCollected = function(drop)
         -- skip the yield/API check entirely.
         if Fns.IsItemMarkedObtained(drop.itemID) then return true end
 
+        -- Toys encoded as plain "item" drops (e.g. Talisman of Sargha in the backfill DB) were
+        -- never checked against the Toy Box, so they kept counting after being learned.
+        -- PlayerHasToy is false for non-toy itemIDs, so this only stops owned toys.
+        if PlayerHasToy and drop.itemID then
+            local okToy, hasToy = pcall(PlayerHasToy, drop.itemID)
+            if okToy and not (issecretvalue and issecretvalue(hasToy)) and hasToy == true then
+                return true
+            end
+        end
+
         -- Accumulation items (Crackling Shard, Miscellaneous Mechanica): check if all
         -- yields (the end-goal mounts/pets they lead to) have been collected.
         -- If ALL yields are collected, stop tracking — no point farming further.

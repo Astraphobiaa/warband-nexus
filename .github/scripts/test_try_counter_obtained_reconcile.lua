@@ -121,7 +121,18 @@ check(RT.lastObtainedReconcile == stamp,
       "a second sweep inside the interval is skipped, not repeated")
 Fns.delayedYieldItemIDs[999001] = nil
 
-print("phase 7: no errors escaped any handler or timer")
+print("phase 7: a toy encoded as a plain item drop stops counting once learned")
+-- Talisman of Sargha is a Toy Box toy but sits in the backfill DB as type = "item", which
+-- had no collected check at all, so the counter kept announcing tries after it was learned.
+local SARGHA = 200857
+local sarghaDrop = { type = "item", itemID = SARGHA, name = "Talisman of Sargha" }
+stub.world.ownedToys[SARGHA] = nil
+check(not Fns.IsCollectibleCollected(sarghaDrop), "an unlearned toy-item is still trackable")
+stub.world.ownedToys[SARGHA] = true
+check(Fns.IsCollectibleCollected(sarghaDrop), "a learned toy-item counts as collected")
+stub.world.ownedToys[SARGHA] = nil
+
+print("phase 8: no errors escaped any handler or timer")
 for i = 1, #stub.errors do print("  error: " .. tostring(stub.errors[i])) end
 check(#stub.errors == 0, "no runtime errors")
 
