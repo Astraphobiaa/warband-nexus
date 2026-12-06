@@ -53,6 +53,14 @@ local MODE_SHORT = {
 
 local MAX_GOLD = 9999999
 
+---Control chrome + accent border, read from the live theme tables (re-run on theme toggle).
+local function ApplyClearButtonChrome(btn)
+    if not btn or not ApplyVisuals then return end
+    local ac = COLORS.accent
+    local chromeBg = (ns.UI_GetControlChromeBackdrop and ns.UI_GetControlChromeBackdrop()) or COLORS.bgCard
+    ApplyVisuals(btn, chromeBg, { ac[1], ac[2], ac[3], 0.6 })
+end
+
 local FormatGoldDisplay = ns.UI_FormatGold
 local FormatNumberSep = ns.UI_FormatNumber
 
@@ -67,7 +75,18 @@ end
 
 ---Shows the Gold Management configuration popup
 ---@param anchorFrame Frame|nil Optional frame to anchor near (default: center screen)
-function WarbandNexus:ShowGoldManagementPopup(anchorFrame)
+---@param groupId string|nil Custom character section to edit instead of the profile / this character
+function WarbandNexus:ShowGoldManagementPopup(anchorFrame, groupId)
+    local CS = ns.CharacterService
+    local groupName = (groupId and groupId ~= "" and CS and CS.GetCustomSectionName)
+        and CS:GetCustomSectionName(self, groupId) or nil
+    local groupMode = groupName ~= nil
+    -- Group edits stay in a draft and go through CharacterService on close, only when a value
+    -- differs from what the popup opened with (toggling Enable twice saves nothing).
+    local groupBaseline, groupCleared = nil, false
+    local targetInputRef  -- set once the amount box exists; onClose commits a pending edit from it
+    local clearBtnRef     -- section mode only; theme refresh re-applies its chrome
+
     -- Determine which settings to edit: per-character or profile
     local isPerChar = self.db.char.goldManagement and self.db.char.goldManagement.perCharacter or false
     
@@ -84,21 +103,50 @@ function WarbandNexus:ShowGoldManagementPopup(anchorFrame)
     
     -- Resolve which settings table to edit
     local settings
-    if isPerChar then
+    if groupMode then
+        -- A section without its own settings starts from the profile values.
+        local seed = CS:GetCustomSectionGoldSettings(self, groupId) or self.db.profile.goldManagement
+        settings = {
+            enabled = seed.enabled == true,
+            mode = seed.mode or "both",
+            targetAmount = seed.targetAmount or profileDefaults.targetAmount,
+        }
+        groupBaseline = { enabled = settings.enabled, mode = settings.mode, targetAmount = settings.targetAmount }
+    elseif isPerChar then
         settings = self.db.char.goldManagement
     else
         settings = self.db.profile.goldManagement
     end
-    
+
+    local windowTitle = L["GOLD_MANAGEMENT_TITLE"] or "Gold Manager"
+    if groupMode then
+        windowTitle = string.format(L["GOLD_MANAGEMENT_GROUP_TITLE"] or "Gold Target: %s", groupName)
+    end
+
     -- Create external window
     local dialog, contentFrame, header = CreateExternalWindow({
-        name = "GoldManagementPopup",
-        title = L["GOLD_MANAGEMENT_TITLE"] or "Gold Manager",
+        name = groupMode and "GoldManagementGroupPopup" or "GoldManagementPopup",
+        title = windowTitle,
         icon = ns.UI_GetIconFile("money_gold"),
         width = 440,
         height = 352,
         preventDuplicates = true,
         onClose = function()
+            if groupMode then
+                -- An amount typed without Enter is still focused: ClearFocus runs OnEditFocusLost,
+                -- which writes it into the draft before the commit below.
+                if targetInputRef and targetInputRef.HasFocus and targetInputRef:HasFocus() then
+                    targetInputRef:ClearFocus()
+                end
+                -- CharacterService writes the section and emits WN_GOLD_MANAGEMENT_CHANGED.
+                local changed = groupBaseline and (settings.enabled ~= groupBaseline.enabled
+                    or settings.mode ~= groupBaseline.mode
+                    or settings.targetAmount ~= groupBaseline.targetAmount)
+                if changed and not groupCleared then
+                    CS:SetCustomSectionGoldSettings(self, groupId, settings)
+                end
+                return
+            end
             -- Settings are already written to the correct DB table (profile or char)
             -- via direct reference; just notify the service
             if self.SendMessage then
@@ -153,8 +201,14 @@ function WarbandNexus:ShowGoldManagementPopup(anchorFrame)
     -- db.char writes live in WarbandBankDepositService (2026-10-22).
     local function SwitchToPerChar()
         isPerChar = true
-        -- First time: the service copies the current (profile) settings as the starting point
-        settings = self:SetGoldManagementPerCharacter(true, settings) or settings
+        -- First time: the service copies the settings this character was actually using as the
+        -- starting point -- its section's when it follows one, otherwise the profile's.
+        local seed = settings
+        if self.GetEffectiveGoldSettings then
+            local effSettings, effSource = self:GetEffectiveGoldSettings()
+            if effSource == "group" and effSettings then seed = effSettings end
+        end
+        settings = self:SetGoldManagementPerCharacter(true, seed) or settings
     end
     
     local function SwitchToProfile()
@@ -179,9 +233,41 @@ function WarbandNexus:ShowGoldManagementPopup(anchorFrame)
         if enabledCB.checkTexture then enabledCB.checkTexture:SetShown(settings.enabled) end
         if syncUIToSettings then syncUIToSettings() end
     end)
-    
+
+    -- Section mode: the per-character row becomes a "clear section settings" action.
+    if groupMode then
+        perCharCB:Hide()
+        perCharLabel:Hide()
+        local clearBtn = CreateButton(contentFrame, contentWidth - PADDING * 2, 24)
+        clearBtn:SetPoint("TOPLEFT", PADDING, -yOffset)
+        clearBtnRef = clearBtn
+        ApplyClearButtonChrome(clearBtn)
+        if ns.UI and ns.UI.Factory and ns.UI.Factory.ApplyHighlight then
+            ns.UI.Factory:ApplyHighlight(clearBtn)
+        end
+        local clearLabel = FontManager:CreateFontString(clearBtn, "body", "OVERLAY")
+        clearLabel:SetPoint("CENTER")
+        clearLabel:SetText(L["GOLD_MANAGEMENT_GROUP_CLEAR"] or "Clear Section Settings")
+        ns.UI_SetTextColorRole(clearLabel, "Bright")
+        local clearTooltip = L["GOLD_MANAGEMENT_GROUP_CLEAR_DESC"]
+            or "Remove this section's gold settings. Its characters go back to the shared profile settings."
+        clearBtn:SetScript("OnEnter", function(b)
+            local tr, tg, tb = TooltipTextRGB("Bright")
+            if ns.UI_SafeSetGameTooltipOwner(b, "ANCHOR_TOP") then
+                GameTooltip:SetText(clearTooltip, tr, tg, tb, 1)
+                GameTooltip:Show()
+            end
+        end)
+        clearBtn:SetScript("OnLeave", function() ns.UI_SafeHideGameTooltip() end)
+        clearBtn:SetScript("OnClick", function()
+            groupCleared = true
+            CS:SetCustomSectionGoldSettings(self, groupId, nil)
+            if dialog.Close then dialog.Close() else dialog:Hide() end
+        end)
+    end
+
     yOffset = yOffset + 32
-    
+
     -- Mode selection (Radio buttons) - more compact
     local modeLabel = FontManager:CreateFontString(contentFrame, "subtitle", "OVERLAY")
     modeLabel:SetPoint("TOPLEFT", PADDING, -yOffset)
@@ -300,6 +386,7 @@ function WarbandNexus:ShowGoldManagementPopup(anchorFrame)
     end
     inputBox:SetTextInsets(8, 8, 0, 0)
     ns.UI_SetTextColorRole(inputBox, "Bright")
+    targetInputRef = inputBox
     
     local function CopperToGoldString(copper)
         return FormatNumberSep(math.floor((copper or 0) / 10000))
@@ -478,8 +565,35 @@ function WarbandNexus:ShowGoldManagementPopup(anchorFrame)
         local profGold = FormatGoldDisplay(profSettings.targetAmount or 0)
         profileInfo:SetText(brightHex .. profModeStr .. "  " .. profGold .. "|r")
         
-        -- Character column
-        if charSettings and charSettings.perCharacter then
+        -- Character column (the edited section in section mode)
+        local effSource, effGroupId
+        if not groupMode and self.GetEffectiveGoldSettings then
+            local _
+            _, effSource, effGroupId = self:GetEffectiveGoldSettings()
+        end
+        local effGroupSettings = (effSource == "group" and CS and CS.GetCustomSectionGoldSettings)
+            and CS:GetCustomSectionGoldSettings(self, effGroupId) or nil
+        if groupMode then
+            local grpIcon = settings.enabled and checkMark or crossMark
+            charTitle:SetText(grpIcon .. "|cff" .. hexColor .. groupName .. "|r")
+            local grpMode = MODE_SHORT[settings.mode or "both"]
+            local grpModeStr = grpMode and grpMode() or "Both"
+            charInfo:SetText(brightHex .. grpModeStr .. "  " .. FormatGoldDisplay(settings.targetAmount or 0) .. "|r")
+        elseif effGroupSettings then
+            -- No per-character override: this character follows its section, not the profile.
+            local grpIcon = effGroupSettings.enabled and checkMark or crossMark
+            charTitle:SetText(grpIcon .. "|cff" .. hexColor .. charName .. "|r")
+            local grpName = CS:GetCustomSectionName(self, effGroupId) or effGroupId
+            local usingGroup = string.format(L["GOLD_MGMT_USING_GROUP"] or "Using section: %s", grpName)
+            local grpMode = MODE_SHORT[effGroupSettings.mode or "both"]
+            local grpModeStr = grpMode and grpMode() or "Both"
+            -- The controls above edit the profile, which this character ignores: say so.
+            local notApplied = L["GOLD_MGMT_PROFILE_NOT_APPLIED"]
+                or "Profile changes do not apply to this character. Edit the section from the Characters tab."
+            charInfo:SetText(dimHex .. usingGroup .. "|r\n" .. brightHex .. grpModeStr .. "  "
+                .. FormatGoldDisplay(effGroupSettings.targetAmount or 0) .. "|r\n"
+                .. dimHex .. notApplied .. "|r")
+        elseif charSettings and charSettings.perCharacter then
             local charIcon = charSettings.enabled and checkMark or crossMark
             charTitle:SetText(charIcon .. "|cff" .. hexColor .. charName .. "|r")
             
@@ -538,6 +652,9 @@ function WarbandNexus:ShowGoldManagementPopup(anchorFrame)
         if inputBox and ns.UI_ApplyInputChrome then
             ns.UI_ApplyInputChrome(inputBox)
         end
+        if clearBtnRef then
+            ApplyClearButtonChrome(clearBtnRef)
+        end
         if sep and sep.Show then
             sep:Show()
         end
@@ -548,13 +665,16 @@ function WarbandNexus:ShowGoldManagementPopup(anchorFrame)
 end
 
 ns.GoldManagementPopup = ns.GoldManagementPopup or {}
+local GOLD_POPUP_GLOBALS = { "WarbandNexus_GoldManagementPopup", "WarbandNexus_GoldManagementGroupPopup" }
 function ns.GoldManagementPopup.RefreshTheme()
-    local d = _G.WarbandNexus_GoldManagementPopup
-    if d and d:IsShown() and ns.UI_ApplyStandardCardElevatedChrome then
-        ns.UI_ApplyStandardCardElevatedChrome(d)
-    end
-    if d and d._wnGoldThemeRefresh then
-        d._wnGoldThemeRefresh()
+    for i = 1, #GOLD_POPUP_GLOBALS do
+        local d = _G[GOLD_POPUP_GLOBALS[i]]
+        if d and d:IsShown() and ns.UI_ApplyStandardCardElevatedChrome then
+            ns.UI_ApplyStandardCardElevatedChrome(d)
+        end
+        if d and d._wnGoldThemeRefresh then
+            d._wnGoldThemeRefresh()
+        end
     end
 end
 

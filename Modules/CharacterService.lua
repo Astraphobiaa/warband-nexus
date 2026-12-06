@@ -1225,13 +1225,17 @@ function CharacterService:ToggleFavoriteCharacter(addon, characterKey)
         -- Add to favorites. Favorites and custom sections are mutually exclusive: the star moves the
         -- character out of its section into the Favorites block (unfavorite returns it to Characters).
         table.insert(favorites, characterKey)
+        local oldSectionId
         if addon.db.profile then
+            oldSectionId = self:GetCharacterCustomSectionId(addon, characterKey)
             ClearSectionForFavorite(addon.db.profile, characterKey)
         end
         addon:Print("|cffffd700" .. ((ns.L and ns.L["ADDED_TO_FAVORITES"]) or "Added to favorites:") .. "|r " .. characterKey)
         if addon.SendMessage then
             addon:SendMessage(E.CHARACTER_UPDATED, { charKey = characterKey, dataType = "favorite" })
         end
+        -- Leaving a section can change which gold settings the logged-in character uses.
+        self:NotifyGoldIfCurrentCharacterMoved(addon, characterKey, oldSectionId, nil)
         return true
     end
 end
@@ -1282,6 +1286,10 @@ function CharacterService:EnsureCustomCharacterSectionsProfile(profile)
     if type(profile.characterLockedAssignments) ~= "table" then
         profile.characterLockedAssignments = {}
     end
+    -- Per-section gold management: map[groupId] = { enabled, mode, targetAmount }
+    if type(profile.characterGroupGoldManagement) ~= "table" then
+        profile.characterGroupGoldManagement = {}
+    end
     local legacy = profile.characterFavoriteCustomGroupId
     if legacy and legacy ~= "" and not profile.characterFavoriteCustomGroupIds[legacy] then
         profile.characterFavoriteCustomGroupIds[legacy] = true
@@ -1301,6 +1309,11 @@ function CharacterService:EnsureCustomCharacterSectionsProfile(profile)
     for gid, _ in pairs(profile.characterLockedCustomGroupIds) do
         if not valid[gid] then
             profile.characterLockedCustomGroupIds[gid] = nil
+        end
+    end
+    for gid, _ in pairs(profile.characterGroupGoldManagement) do
+        if not valid[gid] then
+            profile.characterGroupGoldManagement[gid] = nil
         end
     end
 end
@@ -1541,6 +1554,11 @@ function CharacterService:RemoveCustomCharacterSection(addon, groupId)
     if profile.characterLockedCustomGroupIds then
         profile.characterLockedCustomGroupIds[groupId] = nil
     end
+    local hadGoldSettings = profile.characterGroupGoldManagement
+        and profile.characterGroupGoldManagement[groupId] ~= nil
+    if hadGoldSettings then
+        profile.characterGroupGoldManagement[groupId] = nil
+    end
     if profile.characterFavoriteCustomGroupId == groupId then
         profile.characterFavoriteCustomGroupId = nil
     end
@@ -1565,6 +1583,10 @@ function CharacterService:RemoveCustomCharacterSection(addon, groupId)
     end
     if addon.SendMessage then
         addon:SendMessage(E.CHARACTER_UPDATED, { charKey = nil, dataType = "customSections" })
+        -- Its members fall back to the profile gold settings now.
+        if hadGoldSettings then
+            addon:SendMessage(E.GOLD_MANAGEMENT_CHANGED)
+        end
     end
     return true
 end
@@ -1585,6 +1607,7 @@ function CharacterService:SetCharacterCustomSection(addon, charKey, groupId, for
     local assign = profile.characterGroupAssignments
     local storeKey = AssignKeyFromCharKey(charKey)
     if not storeKey then return false end
+    local oldSectionId = self:GetCharacterCustomSectionId(addon, charKey)
     if groupId and groupId ~= "" then
         local found = false
         local groups = profile.characterCustomGroups
@@ -1611,6 +1634,8 @@ function CharacterService:SetCharacterCustomSection(addon, charKey, groupId, for
     if addon.SendMessage then
         addon:SendMessage(E.CHARACTER_UPDATED, { charKey = storeKey, dataType = "customSection" })
     end
+    -- Moving the logged-in character can change which gold settings apply (re-run while bank is open).
+    self:NotifyGoldIfCurrentCharacterMoved(addon, charKey, oldSectionId, groupId)
     return true
 end
 
@@ -1625,6 +1650,101 @@ function CharacterService:GetCharacterCustomSectionId(addon, charKey)
     local gid = assign[storeKey]
     if gid then return gid end
     return assign[charKey]
+end
+
+-- PER-SECTION GOLD MANAGEMENT
+-- profile.characterGroupGoldManagement[groupId] = { enabled, mode, targetAmount }.
+-- GoldManagementService resolves: per-character override > section > profile.
+
+local GOLD_MODES = { deposit = true, withdraw = true, both = true }
+
+---True when charKey is the logged-in character's row (any alias of it).
+---@param addon table WarbandNexus
+---@param charKey string
+---@return boolean
+function CharacterService:IsCurrentCharacterKey(addon, charKey)
+    if not charKey or charKey == "" then return false end
+    local current = self:ResolveCharactersTableKey(addon)
+    if not current and ns.Utilities and ns.Utilities.GetCharacterStorageKey then
+        current = ns.Utilities:GetCharacterStorageKey(addon)
+    end
+    if not current or current == "" then return false end
+    if issecretvalue and (issecretvalue(current) or issecretvalue(charKey)) then return false end
+    return CanonCharKey(current) == CanonCharKey(charKey)
+end
+
+---Emit WN_GOLD_MANAGEMENT_CHANGED when the logged-in character changed section, so the gold
+---target re-resolves (and re-applies while the bank is open). Other characters' moves are silent.
+---@param addon table WarbandNexus
+---@param charKey string
+---@param oldGroupId string|nil
+---@param newGroupId string|nil
+function CharacterService:NotifyGoldIfCurrentCharacterMoved(addon, charKey, oldGroupId, newGroupId)
+    if oldGroupId == "" then oldGroupId = nil end
+    if newGroupId == "" then newGroupId = nil end
+    if oldGroupId == newGroupId then return end
+    if not addon or not addon.SendMessage then return end
+    if not self:IsCurrentCharacterKey(addon, charKey) then return end
+    addon:SendMessage(E.GOLD_MANAGEMENT_CHANGED)
+end
+
+---Gold settings of one custom section, or nil when the section has none.
+---@param addon table WarbandNexus
+---@param groupId string
+---@return table|nil settings
+function CharacterService:GetCustomSectionGoldSettings(addon, groupId)
+    if not addon or not addon.db or not addon.db.profile or not groupId or groupId == "" then return nil end
+    local map = addon.db.profile.characterGroupGoldManagement
+    local settings = (type(map) == "table") and map[groupId] or nil
+    if type(settings) ~= "table" or settings.enabled == nil then return nil end
+    return settings
+end
+
+---Write a custom section's gold settings; nil clears them. Emits WN_GOLD_MANAGEMENT_CHANGED.
+---@param addon table WarbandNexus
+---@param groupId string
+---@param settings table|nil { enabled, mode, targetAmount (copper) }
+---@return boolean ok
+function CharacterService:SetCustomSectionGoldSettings(addon, groupId, settings)
+    if not addon or not addon.db or not addon.db.profile or not groupId or groupId == "" then return false end
+    local profile = addon.db.profile
+    self:EnsureCustomCharacterSectionsProfile(profile)
+    local found = false
+    local groups = profile.characterCustomGroups
+    for i = 1, #groups do
+        if groups[i].id == groupId then found = true break end
+    end
+    if not found then return false end
+    local map = profile.characterGroupGoldManagement
+    if settings == nil then
+        map[groupId] = nil
+    else
+        if type(settings) ~= "table" then return false end
+        local amount = tonumber(settings.targetAmount)
+        if not amount or amount < 0 then amount = 0 end
+        map[groupId] = {
+            enabled = settings.enabled == true,
+            mode = GOLD_MODES[settings.mode] and settings.mode or "both",
+            targetAmount = math.floor(amount),
+        }
+    end
+    if addon.SendMessage then
+        addon:SendMessage(E.GOLD_MANAGEMENT_CHANGED)
+    end
+    return true
+end
+
+---Gold settings of the section a character is assigned to.
+---@param addon table WarbandNexus
+---@param charKey string
+---@return table|nil settings, string|nil groupId
+function CharacterService:GetCustomSectionGoldSettingsForChar(addon, charKey)
+    if not charKey or charKey == "" then return nil, nil end
+    local gid = self:GetCharacterCustomSectionId(addon, charKey)
+    if not gid then return nil, nil end
+    local settings = self:GetCustomSectionGoldSettings(addon, gid)
+    if not settings then return nil, nil end
+    return settings, gid
 end
 
 --- Move a custom section one slot up (delta -1) or down (delta +1) in the profile order.
