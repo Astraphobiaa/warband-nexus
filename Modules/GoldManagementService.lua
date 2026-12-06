@@ -12,15 +12,37 @@ local E = ns.Constants.EVENTS
 local lastActionTime = 0
 local ACTION_COOLDOWN = 2
 
--- SETTINGS RESOLUTION: per-character override → profile fallback
+-- SETTINGS RESOLUTION: per-character override → custom section → profile fallback
 
+local function ResolveCurrentCharKey()
+    local CS = ns.CharacterService
+    local ck = CS and CS.ResolveCharactersTableKey and CS:ResolveCharactersTableKey(WarbandNexus)
+    if not ck and ns.Utilities and ns.Utilities.GetCharacterStorageKey then
+        ck = ns.Utilities:GetCharacterStorageKey(WarbandNexus)
+    end
+    return ck
+end
+
+---@return table|nil settings
+---@return string|nil source "character" | "group" | "profile"
+---@return string|nil groupId set when source is "group"
 local function GetEffectiveGoldSettings()
     if not WarbandNexus.db then return nil end
     local charSettings = WarbandNexus.db.char and WarbandNexus.db.char.goldManagement
     if charSettings and charSettings.perCharacter then
-        return charSettings
+        return charSettings, "character"
     end
-    return WarbandNexus.db.profile and WarbandNexus.db.profile.goldManagement
+    local CS = ns.CharacterService
+    if CS and CS.GetCustomSectionGoldSettingsForChar then
+        local ck = ResolveCurrentCharKey()
+        if ck then
+            local groupSettings, groupId = CS:GetCustomSectionGoldSettingsForChar(WarbandNexus, ck)
+            if groupSettings then
+                return groupSettings, "group", groupId
+            end
+        end
+    end
+    return WarbandNexus.db.profile and WarbandNexus.db.profile.goldManagement, "profile"
 end
 
 -- CORE LOGIC
@@ -115,6 +137,7 @@ function WarbandNexus:TriggerGoldManagement()
     end)
 end
 
+---@return table|nil settings, string|nil source, string|nil groupId
 function WarbandNexus:GetEffectiveGoldSettings()
     return GetEffectiveGoldSettings()
 end

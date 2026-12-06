@@ -820,6 +820,31 @@ function ns.UI_ShowCharacterSectionsToolbarMenu(anchorFrame, profile)
                 end,
             }
         end
+        -- Per-section gold target (moves gold to / from the account bank; Forever has none).
+        local hasWarbandBank = addon and not (addon.SupportsFeature and not addon:SupportsFeature("warbandBank"))
+        if hasWarbandBank and addon.ShowGoldManagementPopup then
+            rows[#rows + 1] = { isHeader = true, label = (L and L["CUSTOM_HEADER_MENU_GOLD_GROUP"]) or "Section gold target" }
+            local CS = ns.CharacterService
+            local setMark = (ns.UI_GetIconMarkup and ns.UI_GetIconMarkup("status_ok", 12, 12, 0, 0)) or ""
+            for i = 1, #groups do
+                local g = groups[i]
+                local label = string.format((L and L["CUSTOM_HEADER_MENU_GOLD_FMT"]) or "Gold: %s", g.name or g.id)
+                if CS.GetCustomSectionGoldSettings and CS:GetCustomSectionGoldSettings(addon, g.id) then
+                    label = label .. " " .. setMark
+                end
+                rows[#rows + 1] = {
+                    label = label,
+                    noRadio = true,
+                    onPick = function()
+                        -- Defer a tick so the pick menu and its click catcher finish hiding first.
+                        local function open()
+                            addon:ShowGoldManagementPopup(nil, g.id)
+                        end
+                        if C_Timer and C_Timer.After then C_Timer.After(0, open) else open() end
+                    end,
+                }
+            end
+        end
         rows[#rows + 1] = { isHeader = true, label = (L and L["CUSTOM_HEADER_MENU_DELETE_GROUP"]) or "Delete a section" }
         for i = 1, #groups do
             local g = groups[i]
