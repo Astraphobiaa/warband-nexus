@@ -172,13 +172,17 @@ end
 function WarbandNexus:OnMoneyChanged()
     local tracked = ns.CharacterService and ns.CharacterService:IsCharacterTracked(self)
 
-    -- Cheap synchronous session snapshot (tracked only; no db.global write, no message fanout).
+    -- Cheap synchronous session snapshot (no db.global write, no message fanout).
     -- GetMoney() may be a secret value (Midnight+); never persist opaque/compare without guard.
-    if tracked and self.db and self.db.char then
-        local m = GetMoney()
-        if not (issecretvalue and issecretvalue(m)) and m ~= nil then
-            local n = tonumber(m)
-            if n then
+    -- PLAYER_MONEY is the only read that may confirm a 0 balance (Utilities:GetLiveCharacterMoneyCopper).
+    local m = GetMoney()
+    if not (issecretvalue and issecretvalue(m)) and m ~= nil then
+        local n = tonumber(m)
+        if n then
+            if ns.Utilities and ns.Utilities.NoteSessionMoneyCopper then
+                ns.Utilities:NoteSessionMoneyCopper(n)
+            end
+            if tracked and self.db and self.db.char then
                 self.db.char.lastKnownGold = n
             end
         end

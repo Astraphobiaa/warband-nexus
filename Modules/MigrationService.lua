@@ -300,7 +300,7 @@ end
 -- New users are unaffected (they start with empty DB + defaults).
 local CURRENT_SCHEMA_VERSION = 13
 --- Bump when adding a new one-shot Migrate* call to RunMigrations (invalidates fast path).
-local MIGRATION_FAST_PATH_REVISION = 11
+local MIGRATION_FAST_PATH_REVISION = 12
 
 --- Every step RunMigrations runs on the full path, in order. Each step is a MigrationService method
 --- taking (db) and guards itself (flag, stamp or version compare), so re-running one is a no-op.
@@ -348,6 +348,7 @@ local MIGRATION_STEPS = {
     "MigrateFoldProfessionWeeklyMirrorV1",
     "MigrateDropRecipeDuplicatesV1",
     "MigrateDropFalseRecipeLearnedV1",
+    "MigrateRestoreZeroGoldFromCharSnapshotV1",
 }
 
 --- Cheap steps that also run on the fast path (2026-10-22). The first two compare a stored stamp with a
@@ -1070,6 +1071,43 @@ function MigrationService:MigrateGoldFormat(db)
     end
     
     -- Gold format migration applied silently
+end
+
+--- Restore roster gold zeroed by a teardown/unready GetMoney() read (see Utilities:GetLiveCharacterMoneyCopper).
+--- Source: the AceDB char section's lastKnownGold, written only from PLAYER_MONEY, so it is the last real
+--- balance. Only rows at exactly 0 with a positive snapshot are touched. Char sections are keyed by GUID on
+--- Forever and by "Name - Realm" on retail (verified on disk 2026-12-07, Forever + retail SV).
+---@param db table AceDB root
+function MigrationService:MigrateRestoreZeroGoldFromCharSnapshotV1(db)
+    if not db or not db.global or db.global.restoreZeroGoldV1 then return end
+    local chars = db.global.characters
+    local charScope = db.sv and db.sv.char
+    if type(chars) == "table" and type(charScope) == "table" then
+        local byAceKey = {}
+        for key, row in pairs(chars) do
+            if type(row) == "table" and type(row.name) == "string" and type(row.realm) == "string" then
+                byAceKey[row.name .. " - " .. row.realm] = key
+            end
+        end
+        local restored = 0
+        for aceKey, section in pairs(charScope) do
+            local snap = type(section) == "table" and tonumber(section.lastKnownGold) or nil
+            local rowKey = (chars[aceKey] ~= nil) and aceKey or byAceKey[aceKey]
+            local row = rowKey and chars[rowKey]
+            if snap and snap > 0 and type(row) == "table"
+                and (tonumber(row.gold) or 0) == 0 and (tonumber(row.silver) or 0) == 0 and (tonumber(row.copper) or 0) == 0 then
+                snap = math.floor(snap)
+                row.gold = math.floor(snap / 10000)
+                row.silver = math.floor((snap % 10000) / 100)
+                row.copper = math.floor(snap % 100)
+                restored = restored + 1
+            end
+        end
+        if DebugPrint and restored > 0 then
+            DebugPrint("|cff9370DB[Migration]|r restoreZeroGoldV1: restored gold on " .. tostring(restored) .. " character(s)")
+        end
+    end
+    db.global.restoreZeroGoldV1 = true
 end
 
 ---Fix charData.realm when it was truncated by greedy "Name-Realm" parsing (realm contains hyphens, e.g. Azjol-Nerub).

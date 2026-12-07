@@ -622,12 +622,35 @@ function Utilities:StripFormattingCodes(text, newlineMode)
     return s
 end
 
+-- Last balance this session confirmed: a PLAYER_MONEY read (any value) or a non-zero live read.
+-- Bag gold cannot change while logged out, so a live 0 against a known non-zero balance is an
+-- unready (login) or teardown (logout) read, not a real balance. On WoW Forever that 0 overwrote
+-- every alt's saved gold at logout (Forever SV, 2026-12-07: lastKnownGold 5867, row gold 0).
+local sessionMoneyCopper = nil
+
+--- Record the balance from a PLAYER_MONEY read; the only source that may confirm a 0 balance.
+---@param copper number
+function Utilities:NoteSessionMoneyCopper(copper)
+    local n = self:SafeNumber(copper, nil)
+    if type(n) == "number" and n >= 0 then
+        sessionMoneyCopper = math.floor(n)
+    end
+end
+
 --- Current character bag gold in copper. GetMoney() may be secret (Midnight); uses SafeNumber.
+--- A live 0 never replaces a known non-zero balance unless PLAYER_MONEY confirmed it.
 function Utilities:GetLiveCharacterMoneyCopper(fallbackCopper)
     fallbackCopper = tonumber(fallbackCopper) or 0
-    if not GetMoney then return fallbackCopper end
-    local n = self:SafeNumber(GetMoney(), fallbackCopper)
-    return (type(n) == "number") and n or fallbackCopper
+    if not GetMoney then return sessionMoneyCopper or fallbackCopper end
+    local n = self:SafeNumber(GetMoney(), nil)
+    if type(n) ~= "number" then return sessionMoneyCopper or fallbackCopper end
+    n = math.floor(n)
+    if n <= 0 then
+        if sessionMoneyCopper ~= nil then return sessionMoneyCopper end
+        return (fallbackCopper > 0) and fallbackCopper or 0
+    end
+    sessionMoneyCopper = n
+    return n
 end
 
 -- GOLD/CURRENCY HELPERS
