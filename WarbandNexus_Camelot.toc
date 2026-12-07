@@ -257,6 +257,8 @@ Modules\UI\PlansUI_Dialogs.lua
 Modules\UI\PlansUI.lua
 Modules\UI\PlansTrackerWindow.lua
 Modules\UI\RecipeCompanionWindow.lua
+Modules\UI\ProfessionsUI.lua
+Modules\UI\ProfessionsUI_DrawTab.lua
 Modules\UI\GearUI_Chrome.lua
 Modules\UI\GearUI_Paperdoll.lua
 Modules\UI\GearUI_Paperdoll_Slots.lua

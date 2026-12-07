@@ -62,10 +62,9 @@ RETAIL_ONLY = (
     r"Modules\Data\ReminderWorldQuestCatalog.lua",
     r"Modules\UI\PlansUI_WeeklyPlanner.lua",
     r"Modules\UI\PlansUI_WeeklyProgress.lua",
-    # Professions tab (Dragonflight-style knowledge / concentration model)
+    # Profession info window (Midnight knowledge / concentration). The Professions tab itself
+    # loads on Forever with its Forever column set (ProfessionsUI.lua FOREVER_COLUMNS).
     r"Modules\UI\ProfessionInfoWindow.lua",
-    r"Modules\UI\ProfessionsUI.lua",
-    r"Modules\UI\ProfessionsUI_DrawTab.lua",
     # PvE tab body (PvEUI.lua stays: the PvP tab borrows its section shell)
     r"Modules\UI\PvEUI_CharList.lua",
     r"Modules\UI\PvEUI_BodyPaint.lua",

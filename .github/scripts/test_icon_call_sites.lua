@@ -25,7 +25,7 @@ local SITES = {
   { "PlanCardFactory.lua", "common-icon-checkmark", 'ns.UI_SetIcon(addedIcon.texture, "status_ok")' },
   { "PlansUI_Dialogs.lua", "PetJournal-FavoritesIcon", '"favorite_on" or "favorite_off"' },
   { "PlansUI_Dialogs.lua", "SetVertexColor(0.32, 0.32, 0.34)", nil },  -- GRAY BAN: no grey off star
-  { "ProfessionsUI.lua", "transmog-icon-favorite", 'ns.UI_SetIcon(row.favIcon, "favorite_on")' },
+  { "ProfessionsUI.lua", "transmog-icon-favorite", 'ns.UI_CreateFavoriteButton(row, charKey' },  -- shared star (StyleFavoriteIcon)
   { "GearUI.lua", "auctionhouse-ui-loadingspinner", 'ns.UI_SetIcon(spinner, "spinner")' },
   { "GearUI.lua", "StreamCircle", nil },
   { "PvEUI_VaultGrid.lua", 'arrowTexture:SetAtlas("loottoast-arrow-green"', 'ns.UI_SetIcon(arrowTexture, "upgrade")' },
