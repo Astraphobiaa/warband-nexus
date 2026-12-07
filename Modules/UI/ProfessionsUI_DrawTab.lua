@@ -716,7 +716,8 @@ function WarbandNexus:DrawProfessionsTab(parent)
     if drawReg then
         DrawSection(
             trackedRegular,
-            (ns.L and ns.L["HEADER_CHARACTERS"]) or "Characters",
+            -- HEADER_CHARACTERS resolves to the singular CHARACTER global ("Character"); use the plural label (2026-12-07).
+            (ns.L and ns.L["YOUR_CHARACTERS"]) or "Your Characters",
             "profCharactersExpanded",
             true,
             ns.UI_GetIconFile("character"),

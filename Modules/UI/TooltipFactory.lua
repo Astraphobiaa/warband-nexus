@@ -1087,13 +1087,12 @@ function ns.UI.TooltipFactory:CreateTooltipFrame()
                 local dLine = lineData.element
                 dLine.left:ClearAllPoints()
                 dLine.right:ClearAllPoints()
-                
-                if prevElement then
-                    dLine.left:SetPoint("TOPLEFT", prevElement, "BOTTOMLEFT", 0, -lineSpacing)
-                else
-                    dLine.left:SetPoint("TOPLEFT", self, "TOPLEFT", padding, yOffset)
-                end
-                
+
+                -- Left and right share the same absolute y. Anchoring the left to prevElement drifted it
+                -- above the right value after a divider / spacer (those advance yOffset by more than the
+                -- element's own height), e.g. the Professions skill-up list (2026-12-07).
+                dLine.left:SetPoint("TOPLEFT", self, "TOPLEFT", padding, yOffset)
+
                 if lineData.balanced and self._balancedSplit then
                     dLine.right:SetJustifyH("LEFT")
                     dLine.right:SetPoint("TOPLEFT", self, "TOPLEFT", self._balancedSplit, yOffset)

@@ -194,10 +194,10 @@ local FOREVER_SUPPORT = {
     -- character. That frees the identity block's second line for the surname, which otherwise
     -- clips: "Elementalist Vhorzen" does not fit one line at the name column's width.
     realmTypeTag        = true,
-    -- The tab's rows come from professionExpansions, which is only ever seeded from Midnight
-    -- child skill lines (2906-2918). Those do not exist here, so every row and 14 of its 15
-    -- columns are blank. Hidden until the 1-300 model is built; see docs/forever-api-reference.
-    professionsTab      = false,
+    -- The retail tab runs here with its Forever column set (ProfessionsUI.lua FOREVER_COLUMNS:
+    -- Skill + Recipes). Skill reads each profession's own child line instead of the empty Midnight
+    -- one (2916, 0/0); Recipes reads the saved recipe lists (2026-12-07).
+    professionsTab      = true,
     -- PvE tab surface is off for now. PvECacheService keeps caching raid lockouts, so the
     -- data is there the moment the page comes back.
     pveTab              = false,

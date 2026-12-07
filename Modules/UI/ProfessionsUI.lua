@@ -268,6 +268,9 @@ local COLUMNS = {
     catchUp     = { width = 68,  spacing = COL_SPACING },
     moxie       = { width = 56,  spacing = COL_SPACING },
     cooldowns   = { width = 68,  spacing = COL_SPACING },
+    cooking     = { width = 96,  spacing = COL_SPACING },
+    firstAid    = { width = 96,  spacing = COL_SPACING },
+    fishing     = { width = 96,  spacing = COL_SPACING },
     info        = { width = 30,  spacing = 0 },
 }
 
@@ -278,7 +281,7 @@ local PROF_IDENTITY_SUFFIX = { "info" }
 local PROF_TOGGLEABLE_DEFAULT_ORDER = {
     "equipment", "skill", "conc", "recharge", "knowledge",
     "recipes", "firstCraft", "uniques", "treatise", "weeklyQuest", "treasure", "gathering", "catchUp", "moxie",
-    "cooldowns",
+    "cooldowns", "cooking", "firstAid", "fishing",
 }
 local PROF_TOGGLEABLE_KEY_SET = {}
 for _pki = 1, #PROF_TOGGLEABLE_DEFAULT_ORDER do
@@ -289,7 +292,7 @@ local STATIC_COLUMN_ORDER = {
     "favIcon", "classIcon", "name", "open",
     "profIcon", "profName", "equipment", "skill", "conc", "recharge", "knowledge",
     "recipes", "firstCraft", "uniques", "treatise", "weeklyQuest", "treasure", "gathering", "catchUp", "moxie",
-    "cooldowns",
+    "cooldowns", "cooking", "firstAid", "fishing",
     "info",
 }
 local columnOrder = STATIC_COLUMN_ORDER
@@ -397,17 +400,180 @@ local TOGGLEABLE_COLUMNS = {
     { key = "moxie",       label = (ns.L and ns.L["MOXIE"]) or "Moxie" },
     { key = "cooldowns",   label = (ns.L and ns.L["COOLDOWNS"]) or "Cooldowns" },
     { key = "equipment",   label = (ns.L and ns.L["EQUIPMENT"]) or "Equipment" },
+    { key = "cooking",     label = (ns.L and ns.L["PROF_COL_COOKING"]) or "Cooking" },
+    { key = "firstAid",    label = (ns.L and ns.L["PROF_COL_FIRST_AID"]) or "First Aid" },
+    { key = "fishing",     label = (ns.L and ns.L["FISHING"]) or "Fishing" },
 }
 
 local COLUMN_DEFAULT_VISIBLE = {
     cooldowns = false,
 }
 
+-- WoW Forever runs this same tab on the classic skill ladder (2026-12-07): no concentration,
+-- knowledge, weekly sources, first craft, moxie, cooldowns or profession equipment there
+-- (docs/forever-api-reference.md). Only these toggleable columns have data; the rest never show.
+local IS_FOREVER = ns.Constants and ns.Constants.IS_FOREVER_BUILD
+local FOREVER_COLUMNS = { skill = true, recipes = true, cooking = true, firstAid = true, fishing = true }
+-- Built from Forever's saved recipe list / secondary skills; retail never shows them.
+local FOREVER_ONLY_COLUMNS = { cooking = true, firstAid = true, fishing = true }
+PUI.IS_FOREVER = IS_FOREVER
+PUI.FOREVER_COLUMNS = FOREVER_COLUMNS
+PUI.FOREVER_ONLY_COLUMNS = FOREVER_ONLY_COLUMNS
+if IS_FOREVER then
+    -- Skill cells carry the "(n)" skill-up suffix (2026-12-07).
+    COLUMNS.skill.width = 96
+end
+
+--- Forever: learned recipes that still give skill points (relativeDifficulty below 3 = not grey),
+--- easiest-to-level first. Unlearned entries are skipped: they all save canSkillUp=true and
+--- difficulty 0 (SV, 2026-12-07).
+---@return table|nil list of saved recipe entries, nil when the recipe list was never scanned
+function PUI.GetForeverSkillUpRecipes(charKey, prof)
+    local skillLine = type(prof) == "table" and tonumber(prof.skillLine)
+    if not charKey or not skillLine or not WarbandNexus.GetProfessionRecipes then return nil end
+    local entry = WarbandNexus:GetProfessionRecipes(charKey, skillLine)
+    if type(entry) ~= "table" or type(entry.recipes) ~= "table" or #entry.recipes == 0 then return nil end
+    local list = {}
+    for i = 1, #entry.recipes do
+        local r = entry.recipes[i]
+        -- Enum.TradeskillRelativeDifficulty: 0 optimal, 1 medium, 2 easy, 3 trivial.
+        local diff = type(r) == "table" and tonumber(r.difficulty)
+        if r and r.learned and diff and diff < 3 then list[#list + 1] = r end
+    end
+    table.sort(list, function(x, y)
+        local dx, dy = tonumber(x.difficulty) or 0, tonumber(y.difficulty) or 0
+        if dx ~= dy then return dx < dy end
+        return tostring(x.name or "") < tostring(y.name or "")
+    end)
+    return list
+end
+
+---@return number|nil count, nil when the recipe list was never scanned
+function PUI.GetForeverSkillUpCount(charKey, prof)
+    local list = PUI.GetForeverSkillUpRecipes(charKey, prof)
+    return list and #list or nil
+end
+
+-- Blizzard trade skill colours per relative difficulty (optimal / medium / easy).
+local FOREVER_DIFFICULTY_RGB = {
+    [0] = { 1, 0.5, 0.25 },
+    [1] = { 1, 1, 0 },
+    [2] = { 0.25, 0.75, 0.25 },
+}
+local FOREVER_TOOLTIP_RECIPE_LIMIT = 8
+
+--- Forever: tooltip for a profession (primary band or secondary skill): skill, recipes known,
+--- skill-up count and the recipes that still level it (coloured by difficulty, grey-at level).
+---@return table ShowTooltip custom payload
+function PUI.BuildForeverProfessionTooltip(charKey, prof, curSkill, maxSkill)
+    local L = ns.L
+    local muted = { COLORS.textMuted[1], COLORS.textMuted[2], COLORS.textMuted[3] }
+    local bright = { COLORS.textBright[1], COLORS.textBright[2], COLORS.textBright[3] }
+    local lines = {}
+    curSkill, maxSkill = tonumber(curSkill), tonumber(maxSkill)
+    if curSkill and maxSkill and maxSkill > 0 then
+        local r, g, b = PUI.ProgressRgb(curSkill >= maxSkill and "complete" or (curSkill > 0 and "partial" or "neutral"))
+        lines[#lines + 1] = { left = (L and L["SKILL"]) or "Skill", right = format("%d / %d", curSkill, maxSkill),
+            leftColor = muted, rightColor = { r, g, b } }
+    end
+    local known, total = PUI.GetForeverRecipeCounts(charKey, prof)
+    local skillUps = PUI.GetForeverSkillUpRecipes(charKey, prof)
+    if not total or not skillUps then
+        lines[#lines + 1] = { left = (L and L["RECIPES_OPEN_WINDOW_ONCE"]) or "Open this profession's window once to list its recipes.",
+            leftColor = muted, wrap = true }
+    else
+        lines[#lines + 1] = { left = (L and L["RECIPES"]) or "Recipes", right = format("%d / %d", known or 0, total),
+            leftColor = muted, rightColor = bright }
+        local cr, cg, cb = PUI.ProgressRgb(#skillUps > 0 and "complete" or "neutral")
+        lines[#lines + 1] = { left = (L and L["PROF_TIP_SKILL_UPS"]) or "Recipes that still give skill",
+            right = tostring(#skillUps), leftColor = muted, rightColor = { cr, cg, cb } }
+        if #skillUps > 0 then lines[#lines + 1] = { type = "divider" } end
+        local greyFmt = (L and L["PROF_TIP_GREY_AT"]) or "grey at %d"
+        for i = 1, math.min(#skillUps, FOREVER_TOOLTIP_RECIPE_LIMIT) do
+            local rec = skillUps[i]
+            local trivial = tonumber(rec.maxTrivialLevel)
+            lines[#lines + 1] = {
+                left = tostring(rec.name or ((L and L["UNKNOWN"]) or "Unknown")),
+                right = trivial and format(greyFmt, trivial) or nil,
+                leftColor = FOREVER_DIFFICULTY_RGB[tonumber(rec.difficulty) or 0] or bright,
+                rightColor = muted,
+            }
+        end
+        if #skillUps > FOREVER_TOOLTIP_RECIPE_LIMIT then
+            lines[#lines + 1] = { left = format((L and L["PROF_TIP_MORE"]) or "+%d more",
+                #skillUps - FOREVER_TOOLTIP_RECIPE_LIMIT), leftColor = muted }
+        end
+    end
+    return { type = "custom", icon = prof and prof.icon, title = prof and prof.name, lines = lines }
+end
+
+--- Forever: "28 / 75" plus "(n)" learned recipes that still give skill points; green when n > 0.
+--- Without a scanned recipe list the suffix is left out.
+function PUI.FormatForeverSkill(curSkill, maxSkill, skillUps)
+    local text = PUI.FormatSkill(curSkill, maxSkill)
+    if not skillUps then return text end
+    local role = PUI.TextRoleMarkup("Dim")
+    if skillUps > 0 then
+        local r, g, b = PUI.ProgressRgb("complete")
+        role = format("|cff%02x%02x%02x", r * 255, g * 255, b * 255)
+    end
+    return text .. " " .. role .. "(" .. skillUps .. ")|r"
+end
+
+-- Secondary skills: one column each, keyed like char.professions.cooking / firstAid / fishing.
+local FOREVER_SECONDARY_KEYS = { "cooking", "firstAid", "fishing" }
+local FOREVER_SECONDARY_KEY_SET = { cooking = true, firstAid = true, fishing = true }
+PUI.FOREVER_SECONDARY_KEYS = FOREVER_SECONDARY_KEYS
+
+--- Forever: one saved secondary skill (char.professions[key]).
+---@return number|nil skill, number|nil maxSkill  nil when the character never learned it
+function PUI.GetForeverSecondarySkill(char, key)
+    local profs = type(char) == "table" and char.professions
+    local sp = type(profs) == "table" and FOREVER_SECONDARY_KEY_SET[key] and profs[key]
+    local maxSkill = type(sp) == "table" and tonumber(sp.maxSkill)
+    if not maxSkill or maxSkill <= 0 then return nil, nil end
+    return tonumber(sp.skill) or 0, maxSkill
+end
+
+--- Forever: the profession's own child skill line. Forever saves one real line per profession
+--- (Mining 2946, 28/75) next to an empty Midnight one (2916, 0/0); the Midnight id must not win.
+---@param expansions table|nil char.professionExpansions[profName]
+---@return table|nil expansion entry
+function PUI.GetForeverSkillLineEntry(expansions)
+    if type(expansions) ~= "table" then return nil end
+    for i = 1, #expansions do
+        local exp = expansions[i]
+        if exp and exp.skillLineID and (tonumber(exp.maxSkillLevel) or 0) > 0 then return exp end
+    end
+    return nil
+end
+
+--- Forever: known / total from the saved recipe list (CharacterSystemsService, keyed by the base
+--- profession skillLine). Retail's char.recipes summary is never written there.
+---@return number|nil known, number|nil total
+function PUI.GetForeverRecipeCounts(charKey, prof)
+    local skillLine = type(prof) == "table" and tonumber(prof.skillLine)
+    if not charKey or not skillLine or not WarbandNexus.GetProfessionRecipes then return nil, nil end
+    local entry = WarbandNexus:GetProfessionRecipes(charKey, skillLine)
+    if type(entry) ~= "table" or type(entry.recipes) ~= "table" or #entry.recipes == 0 then return nil, nil end
+    local known = tonumber(entry.known)
+    if not known then
+        known = 0
+        for i = 1, #entry.recipes do
+            if type(entry.recipes[i]) == "table" and entry.recipes[i].learned then known = known + 1 end
+        end
+    end
+    return known, #entry.recipes
+end
+
 function PUI.GetToggleableColumnsInPickerOrder(profile)
     local order = PUI.EnsureProfessionColumnOrder(profile)
     local byKey = {}
     for tci = 1, #TOGGLEABLE_COLUMNS do
-        byKey[TOGGLEABLE_COLUMNS[tci].key] = TOGGLEABLE_COLUMNS[tci]
+        local tcKey = TOGGLEABLE_COLUMNS[tci].key
+        if (IS_FOREVER and FOREVER_COLUMNS[tcKey]) or (not IS_FOREVER and not FOREVER_ONLY_COLUMNS[tcKey]) then
+            byKey[tcKey] = TOGGLEABLE_COLUMNS[tci]
+        end
     end
     local out = {}
     for oi = 1, #order do
@@ -437,6 +603,10 @@ function PUI.EnsureProfessionVisibleColumns(profile)
 end
 
 function PUI.IsColumnVisible(key)
+    if IS_FOREVER and PROF_TOGGLEABLE_KEY_SET[key] and not FOREVER_COLUMNS[key] then return false end
+    if not IS_FOREVER and FOREVER_ONLY_COLUMNS[key] then return false end
+    -- Forever: no info (?) column; the Open button covers it (2026-12-07).
+    if IS_FOREVER and key == "info" then return false end
     local profile = WarbandNexus and WarbandNexus.db and WarbandNexus.db.profile
     if not profile then
         local def = COLUMN_DEFAULT_VISIBLE[key]
@@ -553,6 +723,7 @@ local SCALABLE_COLUMNS = {
     name = true, profName = true, skill = true, recharge = true, knowledge = true,
     recipes = true, firstCraft = true, uniques = true, treatise = true, weeklyQuest = true,
     treasure = true, gathering = true, catchUp = true, moxie = true, cooldowns = true,
+    cooking = true, firstAid = true, fishing = true,
 }
 
 -- Dynamic grid width: accounts for current column visibility and font-based scaling.
@@ -923,6 +1094,7 @@ end
 --- Order: iconKey (addon icon registry) -> iconPaths (file) -> iconAtlases (C_Texture.GetAtlasInfo + SetAtlas) -> iconFallback.
 --- Sources: Blizzard_ProfessionsSpecializations (knowledge ring), Blizzard_ProfessionsCurrencyTemplate (UI_Concentration).
 local PROF_HEADER_ICON_BY_COL = {
+    name        = { iconKey = "character" },
     profName    = { iconKey = "anvil" },
     equipment   = { iconKey = "cuirass" },
     skill       = { iconKey = "upgrade" },
@@ -943,6 +1115,10 @@ local PROF_HEADER_ICON_BY_COL = {
     catchUp     = { iconKey = "plus" },
     moxie       = { iconAtlases = { "currency-icon-moxie" }, iconIsAtlas = true, iconFallback = "Interface\\Icons\\INV_Misc_Coin_01" },
     cooldowns   = { iconKey = "clock" },
+    -- Secondary skill icons as Forever saves them (SV icon fileIDs, 2026-12-07).
+    cooking     = { iconPaths = { 133971 } },
+    firstAid    = { iconPaths = { 135966 } },
+    fishing     = { iconPaths = { 136245 } },
 }
 
 local HEADER_DEFS = {
@@ -964,6 +1140,9 @@ local HEADER_DEFS = {
     { col = "catchUp",     label = "CATCH_UP",               text = ns.L and ns.L["CATCH_UP"],      align = "CENTER", sortable = true },
     { col = "moxie",       label = "MOXIE",                  text = ns.L and ns.L["MOXIE"],         align = "CENTER", sortable = true },
     { col = "cooldowns",   label = "COOLDOWNS",              text = ns.L and ns.L["COOLDOWNS"],     align = "CENTER", sortable = true },
+    { col = "cooking",     label = "PROF_COL_COOKING",       text = ns.L and ns.L["PROF_COL_COOKING"],   align = "CENTER", sortable = true },
+    { col = "firstAid",    label = "PROF_COL_FIRST_AID",     text = ns.L and ns.L["PROF_COL_FIRST_AID"], align = "CENTER", sortable = true },
+    { col = "fishing",     label = "FISHING",                text = ns.L and ns.L["FISHING"],            align = "CENTER", sortable = true },
 }
 
 -- COLUMN SORT STATE & COMPARATORS
@@ -1271,6 +1450,10 @@ end
 function PUI.GetSkillLineIDForFilter(char, profName)
     local filter = PUI.GetExpansionFilter()
     local expansions = char.professionExpansions and char.professionExpansions[profName]
+    if IS_FOREVER then
+        local fe = PUI.GetForeverSkillLineEntry(expansions)
+        return fe and fe.skillLineID or nil
+    end
 
     -- Primary: professionExpansions has guaranteed expansion-qualified names
     if expansions and #expansions > 0 then
@@ -1350,6 +1533,12 @@ PUI.GetCharacterConcentrationData = PUI.GetCharacterConcentration
 function PUI.GetCurrentExpansionSkill(char, profName)
     local expansions = char.professionExpansions and char.professionExpansions[profName]
     if not expansions or #expansions == 0 then return nil, nil, nil end
+    if IS_FOREVER then
+        -- nil falls back to the base prof.skill / maxSkill at the call site.
+        local fe = PUI.GetForeverSkillLineEntry(expansions)
+        if not fe then return nil, nil, nil end
+        return fe.skillLevel or 0, fe.maxSkillLevel or 0, fe.name
+    end
     local filter = PUI.GetExpansionFilter()
     if filter ~= "All" then
         if filter == "Midnight" then
@@ -1734,6 +1923,9 @@ end
 -- Extracts the best (max across both professions) sortable numeric value for a character.
 function PUI.GetCharSortValue(char, col)
     if col == "name" then return nil end
+    if FOREVER_SECONDARY_KEY_SET[col] then
+        return (PUI.GetForeverSecondarySkill(char, col)) or -1
+    end
 
     local filter = PUI.GetExpansionFilter()
     local bestVal = -999999999
@@ -1812,7 +2004,11 @@ function PUI.GetCharSortValue(char, col)
                 end
             elseif col == "recipes" then
                 local recipeData = slID and char.recipes and char.recipes[slID]
-                if recipeData and (recipeData.totalCount or 0) > 0 then
+                local fk, ft
+                if IS_FOREVER then fk, ft = PUI.GetForeverRecipeCounts(GetCharKey(char), prof) end
+                if ft then
+                    val = (fk or 0) / ft
+                elseif recipeData and (recipeData.totalCount or 0) > 0 then
                     val = (recipeData.knownCount or 0) / recipeData.totalCount
                 end
             elseif PROGRESS_KEY_MAP[col] then
@@ -2126,21 +2322,30 @@ function WarbandNexus:DrawProfessionRow(parent, char, index, width, yOffset, cur
     ns.UI.Factory:ApplyOnlineCharacterHighlight(row, isCurrent)
     local isFavorite = ns.CharacterService and ns.CharacterService:IsFavoriteCharacter(WarbandNexus, charKey)
 
-    -- FAVORITE ICON (own column, left of class icon)
-    -- Visual star size = column width * 0.65, matching CreateFavoriteButton in Characters tab
+    -- FAVORITE STAR (own column, left of class icon): every row shows its star, on or off, read-only
+    -- like the PvE tab; favorites change on the Character tab. Hiding non-favorites left the column
+    -- empty (2026-12-07).
     local favColW = PUI.ColWidth("favIcon")
-    local favIconSize = favColW * 0.65
-    if not row.favIcon then
-        row.favIcon = row:CreateTexture(nil, "OVERLAY")
-        ns.UI_SetIcon(row.favIcon, "favorite_on")  -- non-favorites hide the icon (below)
+    if not row.favBtn and ns.UI_CreateFavoriteButton then
+        row.favBtn = ns.UI_CreateFavoriteButton(row, charKey, isFavorite == true, favColW, "CENTER", 0, 0, function()
+            return isFavorite == true
+        end)
     end
-    row.favIcon:SetSize(favIconSize, favIconSize)
-    row.favIcon:ClearAllPoints()
-    row.favIcon:SetPoint("CENTER", row, "LEFT", PUI.ColCenterX("favIcon"), 0)
-    if isFavorite then
-        row.favIcon:Show()
-    else
-        row.favIcon:Hide()
+    if row.favBtn then
+        row.favBtn.charKey = charKey
+        row.favBtn:SetSize(favColW, favColW)
+        row.favBtn:SetChecked(isFavorite == true)
+        row.favBtn:SetScript("OnClick", function() end)
+        row.favBtn:SetScript("OnEnter", function(self)
+            if ShowTooltip then
+                ShowTooltip(self, { type = "custom", lines = {}, title = (ns.L and ns.L["FAVORITE_EDIT_ON_CHARACTER_TAB"])
+                    or "Change favorites on the Character tab." })
+            end
+        end)
+        row.favBtn:SetScript("OnLeave", function() if HideTooltip then HideTooltip() end end)
+        row.favBtn:ClearAllPoints()
+        row.favBtn:SetPoint("CENTER", row, "LEFT", PUI.ColCenterX("favIcon"), 0)
+        row.favBtn:Show()
     end
 
     -- CLASS ICON (vertically centered in row, same size as Characters tab)
@@ -2188,6 +2393,7 @@ function WarbandNexus:DrawProfessionRow(parent, char, index, width, yOffset, cur
     local prof2 = PUI.GetCharacterProfessionForSlot and PUI.GetCharacterProfessionForSlot(char, 2, isCurrent) or (char.professions and char.professions[2])
     self:DrawProfessionLine(row, char, prof1, 1, LINE1_Y, isCurrent)
     self:DrawProfessionLine(row, char, prof2, 2, LINE2_Y, isCurrent)
+    PUI.DrawSecondaryProfessionCells(row, char)
 
     if row._wnProfMidRule then
         row._wnProfMidRule:Hide()
@@ -2209,6 +2415,45 @@ function WarbandNexus:DrawProfessionRow(parent, char, index, width, yOffset, cur
     }
 
     return yOffset + ROW_HEIGHT + (PUI.GetLayout().betweenRows or 0), row
+end
+
+--- Secondary skills (Forever): one column per skill, one cell per character on the row midline
+--- (like the name / class icon), since they do not belong to either primary profession band.
+function PUI.DrawSecondaryProfessionCells(row, char)
+    for i = 1, #FOREVER_SECONDARY_KEYS do
+        local key = FOREVER_SECONDARY_KEYS[i]
+        local field = "sec_" .. key
+        local fs = row[field]
+        if not fs then
+            fs = FontManager:CreateFontString(row, DATA_FONT, "OVERLAY")
+            fs:SetJustifyH("CENTER")
+            if fs.SetJustifyV then fs:SetJustifyV("MIDDLE") end
+            fs:SetMaxLines(1)
+            row[field] = fs
+        end
+        if PUI.IsColumnVisible(key) then
+            local skill, maxSkill = PUI.GetForeverSecondarySkill(char, key)
+            local skillUps = skill and PUI.GetForeverSkillUpCount(GetCharKey(char), char.professions[key]) or nil
+            fs:SetWidth(PUI.ColWidth(key))
+            PUI.AnchorCellInColumn(fs, key, row, 0, "CENTER")
+            fs:SetText(skill and PUI.FormatForeverSkill(skill, maxSkill, skillUps) or (PUI.TextRoleMarkup("Dim") .. "--|r"))
+            fs:Show()
+            local hit = PUI.AcquireColumnHitFrame(row, field .. "Hit", key, 0)
+            hit:SetHeight(ROW_HEIGHT)
+            if skill then
+                local sp, charKey = char.professions[key], GetCharKey(char)
+                hit:SetScript("OnEnter", function(self)
+                    if ShowTooltip then ShowTooltip(self, PUI.BuildForeverProfessionTooltip(charKey, sp, skill, maxSkill)) end
+                end)
+                hit:SetScript("OnLeave", function() if HideTooltip then HideTooltip() end end)
+            else
+                hit:Hide()
+            end
+        else
+            fs:Hide()
+            if row[field .. "Hit"] then row[field .. "Hit"]:Hide() end
+        end
+    end
 end
 
 -- COLUMN TOOLTIP HIT-FRAME HELPER
@@ -2722,10 +2967,11 @@ function WarbandNexus:DrawProfessionLine(row, char, prof, lineIndex, centerY, is
         -- Skill: use expansion-specific data from professionExpansions.
         -- Fall back to base prof.skill when expansion rows are missing (alts not scanned this expansion).
         local curSkill, maxSkill = PUI.GetCurrentExpansionSkill(char, profName)
+        local skillUps = IS_FOREVER and PUI.GetForeverSkillUpCount(charKey, prof) or nil
         if curSkill and maxSkill then
-            row[p.."Skill"]:SetText(PUI.FormatSkill(curSkill, maxSkill))
+            row[p.."Skill"]:SetText(PUI.FormatForeverSkill(curSkill, maxSkill, skillUps))
         elseif prof.skill and prof.maxSkill and (prof.maxSkill or 0) > 0 then
-            row[p.."Skill"]:SetText(PUI.FormatSkill(prof.skill, prof.maxSkill))
+            row[p.."Skill"]:SetText(PUI.FormatForeverSkill(prof.skill, prof.maxSkill, skillUps))
         else
             row[p.."Skill"]:SetText(PUI.TextRoleMarkup("Bright") .. "--|r")
         end
@@ -2838,7 +3084,11 @@ function WarbandNexus:DrawProfessionLine(row, char, prof, lineIndex, centerY, is
         end
 
         -- Recipes: known / total (Midnight only to avoid mixing expansions).
-        if isMidnightRecipeData and recipeData and recipeData.knownCount ~= nil and recipeData.totalCount and recipeData.totalCount > 0 then
+        local foreverKnown, foreverTotal
+        if IS_FOREVER then foreverKnown, foreverTotal = PUI.GetForeverRecipeCounts(GetCharKey(char), prof) end
+        if foreverTotal then
+            recipesText:SetText(PUI.FormatProgressPair({ current = foreverKnown, total = foreverTotal }))
+        elseif isMidnightRecipeData and recipeData and recipeData.knownCount ~= nil and recipeData.totalCount and recipeData.totalCount > 0 then
             recipesText:SetText(PUI.FormatProgressPair({ current = recipeData.knownCount, total = recipeData.totalCount }))
         else
             recipesText:SetText(PUI.TextRoleMarkup("Bright") .. "--|r")
@@ -2987,7 +3237,7 @@ function WarbandNexus:DrawProfessionLine(row, char, prof, lineIndex, centerY, is
             if ShowTooltip then ShowTooltip(self, { type = "custom", title = (ns.L and ns.L["PROF_INFO_TOOLTIP"]) or "View profession details", lines = {} }) end
         end)
         infoBtn:SetScript("OnLeave", function() if HideTooltip then HideTooltip() end end)
-        infoBtn:Show()
+        if PUI.IsColumnVisible("info") then infoBtn:Show() else infoBtn:Hide() end
 
         -- Icon tooltip: only when there is meaningful data (skill per expansion, knowledge, concentration, equipment).
         -- Capture this row's profession name so equipment lookup is per-profession (no cross-show).
@@ -3075,6 +3325,21 @@ function WarbandNexus:DrawProfessionLine(row, char, prof, lineIndex, centerY, is
             if #lines > 0 and ShowTooltip then ShowTooltip(self, { type = "custom", icon = prof.icon, title = rowProfName, lines = lines }) end
         end)
         row[p.."Icon"]:SetScript("OnLeave", function() if HideTooltip then HideTooltip() end end)
+
+        -- Forever: the icon, Skill and Recipes cells share one profession tooltip (2026-12-07).
+        if IS_FOREVER then
+            local function ShowForeverTip(self)
+                local cur, mx = PUI.GetCurrentExpansionSkill(char, rowProfName)
+                if not cur then cur, mx = prof.skill, prof.maxSkill end
+                if ShowTooltip then ShowTooltip(self, PUI.BuildForeverProfessionTooltip(charKey, prof, cur, mx)) end
+            end
+            row[p.."Icon"]:SetScript("OnEnter", ShowForeverTip)
+            skillHit:SetScript("OnEnter", ShowForeverTip)
+            local recipesHit = PUI.AcquireColumnHitFrame(row, p.."RecipesHit", "recipes", centerY)
+            recipesHit:SetScript("OnEnter", ShowForeverTip)
+            recipesHit:SetScript("OnLeave", function() if HideTooltip then HideTooltip() end end)
+            if not PUI.IsColumnVisible("recipes") then recipesHit:Hide() end
+        end
     else
         -- Empty slot: dim placeholders; consistent gray "No Profession" + question-mark icon (symmetry with filled rows).
         local emptyCell = PUI.TextRoleMarkup("Dim") .. "--|r"
@@ -3123,6 +3388,7 @@ function WarbandNexus:DrawProfessionLine(row, char, prof, lineIndex, centerY, is
         row[p.."Icon"]:SetScript("OnLeave", nil)
         -- Hide hit-frames for empty slots
         skillHit:Hide()
+        if row[p.."RecipesHit"] then row[p.."RecipesHit"]:Hide() end
         cdHit:Hide()
         rechargeHit:Hide()
     end
