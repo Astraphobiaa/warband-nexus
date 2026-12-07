@@ -37,7 +37,16 @@ end
 --- GetMoney() may return a secret value (Midnight+); math.floor/tonumber on it throws.
 --- When secret, nil or not a number (unready read), fall back to the last saved gold/silver/copper
 --- from existingEntry if present, so an unread balance never overwrites the stored one with 0.
+--- A live 0 against a stored non-zero balance is treated the same way (see Utilities:GetLiveCharacterMoneyCopper).
 local function SafeGetMoneyCopperFromEntry(existingEntry)
+    local U = ns.Utilities
+    if U and U.GetLiveCharacterMoneyCopper then
+        local stored = 0
+        if existingEntry and type(existingEntry.gold) == "number" then
+            stored = math.floor((existingEntry.gold or 0) * 10000 + (existingEntry.silver or 0) * 100 + (existingEntry.copper or 0))
+        end
+        return U:GetLiveCharacterMoneyCopper(stored)
+    end
     local m = GetMoney()
     local n = nil
     if not (issecretvalue and issecretvalue(m)) and m ~= nil then
