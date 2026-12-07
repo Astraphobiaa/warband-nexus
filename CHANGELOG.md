@@ -1,3 +1,21 @@
+## v3.14.0 (2026-12-07)
+
+New Mail tab under Bank, plus fixes for alt gold, tooltips and the Professions tab.
+
+### Added
+
+- New Mail tab under Bank: every character's saved mail, with sender, subject, gold, COD, time left and each attached item. Open the mailbox once on a character to save its mail.
+
+### Updated
+
+- Every row on the Professions tab shows a favorite star, and the Character column header has an icon.
+
+### Fixed
+
+- Your other characters no longer show 0 gold after you log in or out.
+- Tooltip lines keep their label and value on the same line.
+- The Professions tab section header now reads "Your Characters" instead of "Character".
+
 ## v3.13.0 (2026-12-06)
 
 Set gold targets per character group, plus try counter fixes.

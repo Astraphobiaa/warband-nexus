@@ -1228,35 +1228,36 @@ L["CONFIG_HIDE_PLAYED_TIME_CHAT_DESC"] = "Filtra i messaggi di tempo totale e te
 
 
 
-L["CHANGELOG_V3130"] = [=[v3.13.0 (2026-12-06)
+L["CHANGELOG_V3140"] = [=[v3.14.0 (2026-12-07)
 
-Set gold targets per character group, plus try counter fixes.
+New Mail tab under Bank, plus fixes for alt gold, tooltips and the Professions tab.
 
 Added:
-- Each custom group on the Characters tab can now have its own gold target. Characters in the group use it at the bank unless they have their own setting.
+- New Mail tab under Bank: every character's saved mail, with sender, subject, gold, COD, time left and each attached item. Open the mailbox once on a character to save its mail.
+
+Updated:
+- Every row on the Professions tab shows a favorite star, and the Character column header has an icon.
 
 Fixed:
-- Cursed Surge bosses on the Coiled Isle now count tries for both Ruby Writhe and Topaz Skyfang.
-- Mounts added in recent patches now show up in the Collections mount list and search.
-- The try counter no longer counts toys you have already learned, such as Talisman of Sargha.
-- Infinite Timereaver now counts a try on every Timewalking boss kill, not only some bosses.
-- Recipe window text colors now follow the light theme.
+- Your other characters no longer show 0 gold after you log in or out.
+- Tooltip lines keep their label and value on the same line.
+- The Professions tab section header now reads "Your Characters" instead of "Character".
 
 CurseForge: Warband Nexus]=]
-L["CHANGELOG_FOREVER_V110"] = [=[v1.1.0 (2026-11-24)
+L["CHANGELOG_FOREVER_V120"] = [=[v1.2.0 (2026-12-07)
 
-See any character's recipes from the Characters tab, even while they are offline.
+A new Professions tab and a Mail tab for all your characters.
 
 Added:
-- Click a profession icon on the Characters tab to see that character's saved recipes (Cooking, First Aid, Mining and more), even while they are offline.
-- Open any reagent to see how many each of your characters holds in bags and bank.
-- Recipe details show which of your characters know the recipe and how many times you can craft it.
+- New Professions tab: skill, known recipes, and Cooking, First Aid and Fishing for every character.
+- The skill shows how many of your learned recipes still give skill points, for example 28 / 75 (1).
+- Hover a profession to see the recipes that still give skill, colored by difficulty, with the skill level where each one turns grey.
+- New Mail tab under Bank: every character's saved mail, with sender, subject, gold, COD, time left and each attached item. Open the mailbox once on a character to save its mail.
 
 Fixed:
-- New characters now show their name, class, race, faction and gold in the roster.
-- Each character shows its own PvE / PvP / RP realm tag.
-- An unlearned Cooking slot now shows its icon.
-- The "Achievement" collectible sound now plays the real achievement sound.
+- Your other characters no longer show 0 gold after you log in or out.
+- Tooltip lines keep their label and value on the same line.
+- Recipe window text colors now follow the light theme.
 
 CurseForge: Warband Nexus]=]
 
