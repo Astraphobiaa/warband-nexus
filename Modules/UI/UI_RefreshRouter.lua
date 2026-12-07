@@ -83,6 +83,9 @@ function ns.UI_RefreshRouter.RegisterMainShellListeners(ctx)
                 SchedulePopulateContent(true)
             elseif f.currentTab == "gear" then
                 ScheduleGearTabInventoryNarrowRefresh()
+            elseif itemsSub == "mail" then
+                -- Bank > Mail reads saved mailboxes only; bag / bank updates do not change it.
+                return
             elseif itemsSub == "inventory" or itemsSub == "personal" then
                 -- A scan run by the paint itself (before it read the bank) is already on screen.
                 if itemsSub == "personal" and type(payload) == "table" and payload.fromDisplay then

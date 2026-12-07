@@ -119,6 +119,7 @@ jobs:
             lua5.1 .github/scripts/test_character_group_gold.lua
             lua5.1 .github/scripts/test_forever_professions_tab.lua
             lua5.1 .github/scripts/test_tooltip_double_line_anchor.lua
+            lua5.1 .github/scripts/test_items_mail_subtab.lua
             lua5.1 .github/scripts/test_delete_and_retrack_aliases.lua
             lua5.1 .github/scripts/test_character_delete_stale_copy.lua
             lua5.1 .github/scripts/test_rekey_week_stamps.lua

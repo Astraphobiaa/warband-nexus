@@ -120,6 +120,12 @@ local EMPTY_STATE_CONFIG = {
         titleFallback = "No Items in Guild Bank",
         descFallback = "Open your Guild Bank to scan items.\nItems are cached automatically on first visit.",
     },
+    items_mail = {
+        titleKey = "EMPTY_MAIL_TITLE",
+        descKey = "EMPTY_MAIL_DESC",
+        titleFallback = "No Mail Cached",
+        descFallback = "Open the mailbox on a character to scan its mail.\nMail is cached automatically on every visit.",
+    },
     --- Unified search-no-results card (all tabs; description built from query at show time).
     search = {
         titleKey = "NO_RESULTS",
@@ -294,7 +300,7 @@ local EMPTY_STATE_CONFIG = {
 local EMPTY_STATE_ICON_KEYS = {
     search = "search",
     characters = "character",
-    items = "bag", items_inventory = "bag", items_personal = "vault", items_warband = "warband", items_guild = "guild",
+    items = "bag", items_inventory = "bag", items_personal = "vault", items_warband = "warband", items_guild = "guild", items_mail = "mail",
     storage = "crate",
     plans = "checklist", plans_active = "checklist", plans_daily_tasks = "calendar",
     plans_achievement = "trophy", plans_mount = "book", plans_pet = "paw", plans_toy = "gift", plans_illusion = "illusion", plans_title = "title",

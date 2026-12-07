@@ -39,6 +39,7 @@ SPLIT_GROUPS: list[dict] = [
         "bind_marker": "ns.ItemsUI._bind",
         "satellites": [
             ROOT / "Modules" / "UI" / "ItemsUI_StorageDraw.lua",
+            ROOT / "Modules" / "UI" / "ItemsUI_MailDraw.lua",
         ],
         "export_ns": "ns.ItemsUI",
     },

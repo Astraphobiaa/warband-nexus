@@ -234,6 +234,7 @@ Modules\UI\CurrencyUI.lua
 Modules\UI\StorageSectionLayout.lua
 Modules\UI\ItemsUI.lua
 Modules\UI\ItemsUI_StorageDraw.lua
+Modules\UI\ItemsUI_MailDraw.lua
 Modules\UI\PvECharacterListRowChrome.lua
 Modules\UI\PvEUI_VaultGrid.lua
 Modules\UI\PvEUI.lua
