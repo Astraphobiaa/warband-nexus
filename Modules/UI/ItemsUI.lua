@@ -98,7 +98,7 @@ local function HideAllItemsEmptyStateCards(scrollChild)
     HideEmptyStateCard(scrollChild, "items")
     HideEmptyStateCard(scrollChild, ns.UI_SEARCH_EMPTY_TAB_KEY or "search")
     HideEmptyStateCard(scrollChild, "storage")
-    for _, sub in ipairs({ "inventory", "personal", "warband", "guild" }) do
+    for _, sub in ipairs({ "inventory", "personal", "warband", "guild", "mail" }) do
         HideEmptyStateCard(scrollChild, "items_" .. sub)
     end
 end
@@ -296,6 +296,7 @@ local function CreateItemsBankSubTabBar(headerParent, yOffset, currentKey, accen
         { key = "personal", label = (ns.L and ns.L["ITEMS_SUBTAB_BANK"]) or "Bank", iconKey = "vault" },
         { key = "warband", label = (ns.L and ns.L["ITEMS_SUBTAB_WARBAND"]) or "Warband", iconKey = "warband" },
         { key = "guild", label = (ns.L and ns.L["ITEMS_GUILD_BANK"]) or "Guild Bank", iconKey = "guild" },
+        { key = "mail", label = (ns.L and ns.L["ITEMS_SUBTAB_MAIL"]) or "Mail", iconKey = "mail" },
     }
 
     -- No account (warband) bank on this client (WoW Forever). The sub-tab stays: it is also the
@@ -565,6 +566,17 @@ end
 
 --- Metrics for the fixed-header stats bar (Warband tree = personal + warband bank totals).
 local function ResolveItemsSubTabStatsMetrics(addon, currentItemsSubTab)
+    -- Bank > Mail: saved attachments across every character; mailboxes have no slot capacity.
+    if currentItemsSubTab == "mail" then
+        local Mail = ns.ItemsUI and ns.ItemsUI.Mail
+        local attachments, lastScan = 0, 0
+        if Mail then
+            local _, n, _, last = Mail.SumMail(Mail.CollectMailCharacters(addon))
+            attachments, lastScan = n, last
+        end
+        return attachments, attachments, nil, lastScan,
+            (ns.UI_GetItemsContextStatHex and ns.UI_GetItemsContextStatHex("inventory")) or "88ccff"
+    end
     if currentItemsSubTab == "warband" and ItemsWarbandUsesStorageTree() then
         local wbSlots, wbStacks, wbLast = 0, 0, 0
         -- No account bank (WoW Forever): All Characters counts the characters' items only.
@@ -1606,6 +1618,18 @@ function WarbandNexus:DrawItemList(parent)
         else
             goldDisplay:SetText(ItemsDimMarkup(((ns.L and ns.L["NOT_IN_GUILD"]) or "Not in guild")))
         end
+    elseif currentItemsSubTab == "mail" then
+        local Mail = ns.ItemsUI and ns.ItemsUI.Mail
+        local mailGold = 0
+        if Mail then
+            local _, _, gold = Mail.SumMail(Mail.CollectMailCharacters(WarbandNexus))
+            mailGold = gold
+        end
+        if FormatMoney then
+            goldDisplay:SetText(FormatMoney(mailGold, 14))
+        else
+            goldDisplay:SetText(WarbandNexus:API_FormatMoney(mailGold))
+        end
     elseif currentItemsSubTab == "inventory" then
         -- Character inventory gold (current character only)
         local charGold = ns.Utilities:GetLiveCharacterMoneyCopper(0)
@@ -2055,6 +2079,13 @@ end
 local ApplyItemRowInteriorLayout  -- defined below; declared here so layoutRowFn captures the upvalue
 
 function WarbandNexus:DrawItemsResults(parent, yOffset, width, currentItemsSubTab, itemsSearchText)
+    if currentItemsSubTab == "mail" then
+        if SearchResultsRenderer and SearchResultsRenderer.PrepareContainer then
+            SearchResultsRenderer:PrepareContainer(parent)
+        end
+        HideAllItemsEmptyStateCards(parent)
+        return self:DrawMailResults(parent, yOffset, width, itemsSearchText)
+    end
     if (currentItemsSubTab == "warband" and ItemsWarbandUsesStorageTree())
         or (currentItemsSubTab == "guild" and ItemsGuildUsesStorageTree()) then
         if SearchResultsRenderer and SearchResultsRenderer.PrepareContainer then

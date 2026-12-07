@@ -2243,6 +2243,18 @@ local function ApplyItemsSubTabGoldDisplay(goldDisplay, currentItemsSubTab)
         else
             goldDisplay:SetText(ItemsDimMarkup(((ns.L and ns.L["NOT_IN_GUILD"]) or "Not in guild")))
         end
+    elseif currentItemsSubTab == "mail" then
+        local Mail = ns.ItemsUI and ns.ItemsUI.Mail
+        local mailGold = 0
+        if Mail then
+            local _, _, gold = Mail.SumMail(Mail.CollectMailCharacters(WarbandNexus))
+            mailGold = gold
+        end
+        if FormatMoney then
+            goldDisplay:SetText(FormatMoney(mailGold, 14))
+        else
+            goldDisplay:SetText(WarbandNexus:API_FormatMoney(mailGold))
+        end
     elseif currentItemsSubTab == "inventory" then
         local charGold = ns.Utilities:GetLiveCharacterMoneyCopper(0)
         if FormatMoney then
