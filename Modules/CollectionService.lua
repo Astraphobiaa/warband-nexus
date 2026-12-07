@@ -1095,12 +1095,57 @@ function WarbandNexus:BuildFullCollectionData(onComplete)
     nextBatch()
 end
 
+---Add journal mounts the persisted store has never seen (mounts added by a game patch).
+---The store only fully rebuilds when it is empty, so a store built before a patch kept missing the
+---new mounts forever: the progress bar (live API counts) included them, the browse list (store) did not.
+---Runs once per session; skipped in combat and retried on the next ensure pass.
+---@return number added
+local function BackfillMissingJournalMounts()
+    if ns._mountJournalBackfillDone then return 0 end
+    if InCombatLockdown and InCombatLockdown() then return 0 end
+    local store = collectionStore.mount
+    if not store or next(store) == nil then return 0 end  -- empty store: the full build handles it
+    local config = ns.CollectionServiceRT and ns.CollectionServiceRT.COLLECTION_CONFIGS
+        and ns.CollectionServiceRT.COLLECTION_CONFIGS.mount
+    if not config then return 0 end
+    Mat.EnsureBlizzardCollectionsLoaded()
+    local ok, ids = pcall(config.iterator)
+    if not ok or type(ids) ~= "table" or #ids == 0 then return 0 end
+    ns._mountJournalBackfillDone = true
+    local added = 0
+    for i = 1, #ids do
+        local mountID = ids[i]
+        if mountID and not store[mountID] then
+            local okExtract, data = pcall(config.extract, mountID)
+            if okExtract and data and data.id
+                and (not config.shouldIncludeInAll or config.shouldIncludeInAll(data)) then
+                store[data.id] = data
+                if data.collected == true and collectionCache.owned and collectionCache.owned.mounts then
+                    collectionCache.owned.mounts[data.id] = true
+                end
+                added = added + 1
+            end
+        end
+    end
+    if added > 0 then
+        DebugPrintf("|cff00ff00[WN CollectionService]|r Backfilled %d journal mount(s) missing from the store", added)
+        if ns.CollectionServiceRT.ScheduleDeferredCollectionStoreSave then
+            ns.CollectionServiceRT.ScheduleDeferredCollectionStoreSave()
+        end
+    end
+    return added
+end
+
 ---Ensure collection data is populated. Core-level init — full scan when the version changed or data is missing.
 ---Plans/Collections sekmelerinden tetiklenmez; sadece init.
 function WarbandNexus:EnsureCollectionData(onComplete)
     if not self.db or not self.db.global then
         if onComplete then onComplete() end
         return
+    end
+
+    if BackfillMissingJournalMounts() > 0 and Constants and Constants.EVENTS then
+        self:SendMessage(Constants.EVENTS.COLLECTION_UPDATED, "mount")
     end
 
     if IsCollectionEnsureDataComplete(self) then

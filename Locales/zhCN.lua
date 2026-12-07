@@ -1206,22 +1206,19 @@ L["CONFIG_HIDE_PLAYED_TIME_CHAT"] = "在聊天中隐藏游戏时间"
 L["CONFIG_HIDE_PLAYED_TIME_CHAT_DESC"] = "过滤“总游戏时间”和“本等级游戏时间”等系统消息。关闭本项可再次显示（包括 /played）。"
 
 
-L["CHANGELOG_V3120"] = [=[v3.12.0 (2026-11-24)
+L["CHANGELOG_V3130"] = [=[v3.13.0 (2026-12-06)
 
-See any character's recipes from the Characters tab, even while they are offline.
+Set gold targets per character group, plus try counter fixes.
 
 Added:
-- Click a profession icon on the Characters tab to see that character's saved recipes, even while they are offline: category tree, search, learned filter and full reagent details.
-- Open any reagent to see how many each character holds per quality rank, plus the Warband Bank.
-- Recipe details show which of your characters know the recipe and how many times you can craft it.
-
-Updated:
-- The Recipe Companion next to the profession window now shows the same recipe view.
-- Recipes you have every reagent for are listed in green.
-- The Recipe Companion's Shopping List has been removed.
+- Each custom group on the Characters tab can now have its own gold target. Characters in the group use it at the bank unless they have their own setting.
 
 Fixed:
-- The "Achievement" collectible sound now plays the real achievement sound instead of the loot toast.
+- Cursed Surge bosses on the Coiled Isle now count tries for both Ruby Writhe and Topaz Skyfang.
+- Mounts added in recent patches now show up in the Collections mount list and search.
+- The try counter no longer counts toys you have already learned, such as Talisman of Sargha.
+- Infinite Timereaver now counts a try on every Timewalking boss kill, not only some bosses.
+- Recipe window text colors now follow the light theme.
 
 CurseForge: Warband Nexus]=]
 L["CHANGELOG_FOREVER_V110"] = [=[v1.1.0 (2026-11-24)
@@ -2132,6 +2129,13 @@ L["GOLD_MANAGEMENT_CHAR_ONLY"] = "仅此角色 (%s)"
 L["GOLD_MANAGEMENT_CHAR_ONLY_DESC"] = "仅为此角色使用单独的金币管理设置。其他角色将使用共享配置。"
 L["GOLD_MGMT_PROFILE_TITLE"] = "配置（所有角色）"
 L["GOLD_MGMT_USING_PROFILE"] = "使用配置"
+L["GOLD_MGMT_USING_GROUP"] = "使用分组：%s"
+L["GOLD_MGMT_PROFILE_NOT_APPLIED"] = "配置的更改不适用于此角色。请在角色标签页中编辑分组。"
+L["GOLD_MANAGEMENT_GROUP_TITLE"] = "金币目标：%s"
+L["GOLD_MANAGEMENT_GROUP_CLEAR"] = "清除分组设置"
+L["GOLD_MANAGEMENT_GROUP_CLEAR_DESC"] = "移除此分组的金币设置。分组中的角色将恢复使用共享配置。"
+L["CUSTOM_HEADER_MENU_GOLD_GROUP"] = "分组金币目标"
+L["CUSTOM_HEADER_MENU_GOLD_FMT"] = "金币：%s"
 L["GOLD_MGMT_MODE_SHORT_DEPOSIT"] = "存入"
 L["GOLD_MGMT_MODE_SHORT_WITHDRAW"] = "取出"
 L["GOLD_MGMT_MODE_SHORT_BOTH"] = "双向"

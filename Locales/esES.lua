@@ -1208,22 +1208,19 @@ L["CONFIG_HIDE_PLAYED_TIME_CHAT_DESC"] = "Filtra los mensajes de tiempo total ju
 
 
 
-L["CHANGELOG_V3120"] = [=[v3.12.0 (2026-11-24)
+L["CHANGELOG_V3130"] = [=[v3.13.0 (2026-12-06)
 
-See any character's recipes from the Characters tab, even while they are offline.
+Set gold targets per character group, plus try counter fixes.
 
 Added:
-- Click a profession icon on the Characters tab to see that character's saved recipes, even while they are offline: category tree, search, learned filter and full reagent details.
-- Open any reagent to see how many each character holds per quality rank, plus the Warband Bank.
-- Recipe details show which of your characters know the recipe and how many times you can craft it.
-
-Updated:
-- The Recipe Companion next to the profession window now shows the same recipe view.
-- Recipes you have every reagent for are listed in green.
-- The Recipe Companion's Shopping List has been removed.
+- Each custom group on the Characters tab can now have its own gold target. Characters in the group use it at the bank unless they have their own setting.
 
 Fixed:
-- The "Achievement" collectible sound now plays the real achievement sound instead of the loot toast.
+- Cursed Surge bosses on the Coiled Isle now count tries for both Ruby Writhe and Topaz Skyfang.
+- Mounts added in recent patches now show up in the Collections mount list and search.
+- The try counter no longer counts toys you have already learned, such as Talisman of Sargha.
+- Infinite Timereaver now counts a try on every Timewalking boss kill, not only some bosses.
+- Recipe window text colors now follow the light theme.
 
 CurseForge: Warband Nexus]=]
 L["CHANGELOG_FOREVER_V110"] = [=[v1.1.0 (2026-11-24)
@@ -2134,6 +2131,13 @@ L["GOLD_MANAGEMENT_CHAR_ONLY"] = "Solo para este personaje (%s)"
 L["GOLD_MANAGEMENT_CHAR_ONLY_DESC"] = "Usar configuración de gestión de oro separada solo para este personaje. Los demás personajes usarán la configuración del perfil compartido."
 L["GOLD_MGMT_PROFILE_TITLE"] = "Perfil (Todos los personajes)"
 L["GOLD_MGMT_USING_PROFILE"] = "Usando perfil"
+L["GOLD_MGMT_USING_GROUP"] = "Usando sección: %s"
+L["GOLD_MGMT_PROFILE_NOT_APPLIED"] = "Los cambios del perfil no se aplican a este personaje. Edita la sección desde la pestaña Personajes."
+L["GOLD_MANAGEMENT_GROUP_TITLE"] = "Objetivo de oro: %s"
+L["GOLD_MANAGEMENT_GROUP_CLEAR"] = "Borrar ajustes de la sección"
+L["GOLD_MANAGEMENT_GROUP_CLEAR_DESC"] = "Elimina los ajustes de oro de esta sección. Sus personajes vuelven a usar la configuración del perfil compartido."
+L["CUSTOM_HEADER_MENU_GOLD_GROUP"] = "Objetivo de oro por sección"
+L["CUSTOM_HEADER_MENU_GOLD_FMT"] = "Oro: %s"
 L["GOLD_MGMT_MODE_SHORT_DEPOSIT"] = "Depósito"
 L["GOLD_MGMT_MODE_SHORT_WITHDRAW"] = "Retiro"
 L["GOLD_MGMT_MODE_SHORT_BOTH"] = "Ambos"

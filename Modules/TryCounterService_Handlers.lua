@@ -248,6 +248,12 @@ function WarbandNexus:OnTryCounterEncounterEnd(event, encounterID, encounterName
     if Fns.ProcessEncounterKeyedMiss then
         Fns.ProcessEncounterKeyedMiss(encounterID, difficultyID)
     end
+    -- "Drops from any boss at difficulty X" (Infinite Timereaver in Timewalking): needs neither an
+    -- encounterDB row nor a looted corpse, so it runs before the npc resolution can return early.
+    -- Secret encounterID/difficultyID are guarded inside (difficulty falls back to the caches).
+    if Fns.ProcessAnyBossDifficultyMiss then
+        Fns.ProcessAnyBossDifficultyMiss(encounterID, difficultyID)
+    end
 
     -- Midnight 12.0: encounterID can be secret in dungeons; cannot use as table key or tostring().
     if issecretvalue and issecretvalue(encounterID) then
