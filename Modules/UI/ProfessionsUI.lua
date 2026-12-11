@@ -450,8 +450,19 @@ end
 
 ---@return number|nil count, nil when the recipe list was never scanned
 function PUI.GetForeverSkillUpCount(charKey, prof)
-    local list = PUI.GetForeverSkillUpRecipes(charKey, prof)
-    return list and #list or nil
+    -- Same filter as GetForeverSkillUpRecipes, counted in place: this runs per profession cell
+    -- per row on every paint, where the list and its sort were thrown away.
+    local skillLine = type(prof) == "table" and tonumber(prof.skillLine)
+    if not charKey or not skillLine or not WarbandNexus.GetProfessionRecipes then return nil end
+    local entry = WarbandNexus:GetProfessionRecipes(charKey, skillLine)
+    if type(entry) ~= "table" or type(entry.recipes) ~= "table" or #entry.recipes == 0 then return nil end
+    local count = 0
+    for i = 1, #entry.recipes do
+        local r = entry.recipes[i]
+        local diff = type(r) == "table" and tonumber(r.difficulty)
+        if r and r.learned and diff and diff < 3 then count = count + 1 end
+    end
+    return count
 end
 
 -- Blizzard trade skill colours per relative difficulty (optimal / medium / easy).

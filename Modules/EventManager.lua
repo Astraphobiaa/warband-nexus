@@ -312,23 +312,12 @@ function WarbandNexus:InitializeEventManager()
     end
     self._wnEventManagerInitialized = true
 
-    -- UI Scale/Resolution Events (immediate refresh for consistent rendering)
-    -- WoW Forever's Legacy System rides the renown API, so its progress moves on the same
-    -- event as any other major faction. Registration is skipped where the system does not
-    -- exist, and the wrapper in Core.lua would swallow the name anyway on a client without it.
-    if not self.SupportsFeature or self:SupportsFeature("legacy") then
-        self:RegisterEvent("MAJOR_FACTION_RENOWN_LEVEL_CHANGED", function()
-            Debounce("LEGACY_SCAN", 1.0, function()
-                if self.ScanLegacyProgress then self:ScanLegacyProgress() end
-            end)
-        end)
-        self:RegisterEvent("ACHIEVEMENT_EARNED", function()
-            Debounce("LEGACY_SCAN", 1.0, function()
-                if self.ScanLegacyProgress then self:ScanLegacyProgress() end
-            end)
-        end)
-    end
+    -- WoW Forever's Legacy scan is owned by LegacyService.lua (its own LegacyEvents handler table,
+    -- renown filtered to the Legacy faction). Registering ACHIEVEMENT_EARNED here on the addon
+    -- object replaced CollectionService's OnAchievementEarned (AceEvent keeps one handler per
+    -- event per object) and walked the Legacy tree a second time.
 
+    -- UI Scale/Resolution Events (immediate refresh for consistent rendering)
     self:RegisterEvent("UI_SCALE_CHANGED", "OnUIScaleChanged")
     self:RegisterEvent("DISPLAY_SIZE_CHANGED", "OnUIScaleChanged")
     
@@ -615,8 +604,14 @@ function WarbandNexus:InitializeEventManager()
     -- so it moves on the same TRAIT_* events the profession specs use. AceEvent keeps one handler
     -- per event, so this rides the existing registrations instead of adding a second pair that
     -- would silently replace them. Debounced: spending several points fires one event each.
-    -- No-op on retail -- ScanTalentTree returns nil without the classicTalentTree capability.
+    -- Retail has neither column (classicTalentTree / trainedSpells), so the rescan is skipped there:
+    -- TRAIT_* and SPELLS_CHANGED fire on every loadout or spec swap.
     local function RescanCharacterSystems()
+        if WarbandNexus.SupportsFeature
+            and not (WarbandNexus:SupportsFeature("classicTalentTree")
+                or WarbandNexus:SupportsFeature("trainedSpells")) then
+            return
+        end
         Debounce("CHARACTER_SYSTEMS", 0.5, function()
             if not WarbandNexus.ScanCharacterSystems then return end
             if not (ns.CharacterService and ns.CharacterService:IsCharacterTracked(WarbandNexus)) then
@@ -644,8 +639,11 @@ function WarbandNexus:InitializeEventManager()
         end
     end)
 
-    -- Spellbook side: a new rank or a level-up changes what the Skill column counts.
-    for _, evt in ipairs({ "LEARNED_SPELL_IN_TAB", "SPELLS_CHANGED", "PLAYER_LEVEL_UP" }) do
+    -- Spellbook side: a new rank changes what the Skill column counts. PLAYER_LEVEL_UP is not
+    -- registered here: DataService's RegisterCharacterCacheEvents (T+2.2s) owns it on this object
+    -- and always replaced this handler, so it never ran. The Skill column's level side is
+    -- TrainerService's PLAYER_LEVEL_CHANGED (own LevelUpEvents table).
+    for _, evt in ipairs({ "LEARNED_SPELL_IN_TAB", "SPELLS_CHANGED" }) do
         self:RegisterEvent(evt, RescanCharacterSystems)
     end
 
