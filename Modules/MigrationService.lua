@@ -300,7 +300,7 @@ end
 -- New users are unaffected (they start with empty DB + defaults).
 local CURRENT_SCHEMA_VERSION = 13
 --- Bump when adding a new one-shot Migrate* call to RunMigrations (invalidates fast path).
-local MIGRATION_FAST_PATH_REVISION = 12
+local MIGRATION_FAST_PATH_REVISION = 13
 
 --- Every step RunMigrations runs on the full path, in order. Each step is a MigrationService method
 --- taking (db) and guards itself (flag, stamp or version compare), so re-running one is a no-op.
@@ -349,6 +349,7 @@ local MIGRATION_STEPS = {
     "MigrateDropRecipeDuplicatesV1",
     "MigrateDropFalseRecipeLearnedV1",
     "MigrateRestoreZeroGoldFromCharSnapshotV1",
+    "MigrateDropRetailSpellbookV1",
 }
 
 --- Cheap steps that also run on the fast path (2026-10-22). The first two compare a stored stamp with a
@@ -1108,6 +1109,30 @@ function MigrationService:MigrateRestoreZeroGoldFromCharSnapshotV1(db)
         end
     end
     db.global.restoreZeroGoldV1 = true
+end
+
+--- Retail builds before 2026-12-11 saved the whole spellbook on every character row
+--- (systems.spells), though only the Forever Skill column reads it. Retail and Forever keep
+--- separate SavedVariables, so this runs only on a build known to be retail.
+function MigrationService:MigrateDropRetailSpellbookV1(db)
+    if not db or not db.global or db.global.retailSpellbookDropV1 then return end
+    local C = ns.Constants
+    if not C or C.IS_FOREVER_BUILD ~= false then return end
+    local dropped = 0
+    local chars = db.global.characters
+    if type(chars) == "table" then
+        for _, row in pairs(chars) do
+            local systems = type(row) == "table" and row.systems
+            if type(systems) == "table" and systems.spells ~= nil then
+                systems.spells = nil
+                dropped = dropped + 1
+            end
+        end
+    end
+    if DebugPrint and dropped > 0 then
+        DebugPrint("|cff9370DB[Migration]|r retailSpellbookDropV1: dropped saved spellbook on " .. tostring(dropped) .. " row(s)")
+    end
+    db.global.retailSpellbookDropV1 = true
 end
 
 ---Fix charData.realm when it was truncated by greedy "Name-Realm" parsing (realm contains hyphens, e.g. Azjol-Nerub).
