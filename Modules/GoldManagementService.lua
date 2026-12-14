@@ -34,11 +34,23 @@ local function GetEffectiveGoldSettings()
     end
     local CS = ns.CharacterService
     if CS and CS.GetCustomSectionGoldSettingsForChar then
-        local ck = ResolveCurrentCharKey()
-        if ck then
-            local groupSettings, groupId = CS:GetCustomSectionGoldSettingsForChar(WarbandNexus, ck)
-            if groupSettings then
-                return groupSettings, "group", groupId
+        -- The section assignment may be stored under any alias of this character (its row key,
+        -- its GUID or its Name-Realm key, depending on how the roster row was keyed when the
+        -- section was set). Missing it falls back to the profile target, so a character in a
+        -- section could be moved to the profile amount on one pass and back on the next.
+        local U = ns.Utilities
+        local aliases = {
+            ResolveCurrentCharKey(),
+            U and U.GetCharacterStorageKey and U:GetCharacterStorageKey(WarbandNexus) or nil,
+            U and U.GetCharacterKey and U:GetCharacterKey() or nil,
+        }
+        for i = 1, 3 do
+            local ck = aliases[i]
+            if ck and not (issecretvalue and issecretvalue(ck)) and ck ~= "" then
+                local groupSettings, groupId = CS:GetCustomSectionGoldSettingsForChar(WarbandNexus, ck)
+                if groupSettings then
+                    return groupSettings, "group", groupId
+                end
             end
         end
     end
@@ -50,7 +62,7 @@ end
 local function PerformGoldManagement()
     -- Deposits / withdrawals target the account bank (Enum.BankType.Account); none on Forever.
     if WarbandNexus.SupportsFeature and not WarbandNexus:SupportsFeature("warbandBank") then return end
-    local settings = GetEffectiveGoldSettings()
+    local settings, source = GetEffectiveGoldSettings()
     if not settings or not settings.enabled then return end
 
     local dbGold = 0
@@ -82,7 +94,8 @@ local function PerformGoldManagement()
             if ok then
                 lastActionTime = now
                 if WarbandNexus.LogMoneyTransactionImmediate then
-                    WarbandNexus:LogMoneyTransactionImmediate("deposit", excess, charGold - excess, warbandGold + excess)
+                    WarbandNexus:LogMoneyTransactionImmediate("deposit", excess, charGold - excess, warbandGold + excess,
+                        { source = source, target = target })
                 end
             end
         end
@@ -103,7 +116,8 @@ local function PerformGoldManagement()
             if ok then
                 lastActionTime = now
                 if WarbandNexus.LogMoneyTransactionImmediate then
-                    WarbandNexus:LogMoneyTransactionImmediate("withdraw", needed, charGold + needed, warbandGold - needed)
+                    WarbandNexus:LogMoneyTransactionImmediate("withdraw", needed, charGold + needed, warbandGold - needed,
+                        { source = source, target = target })
                 end
             end
         end
