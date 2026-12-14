@@ -1675,8 +1675,12 @@ local function ForEachCharactersVirtualContainer(root, fn)
     if not root or type(fn) ~= "function" then return end
     if root._vlm_flatList and root._virtualUpdater then
         fn(root)
+        -- A container's children are its pooled character rows; no section nests inside one, so
+        -- walking them (20+ frames per row) only allocated child tables on every relayout.
+        return
     end
     if not root.GetChildren then return end
+    if root.GetNumChildren and root:GetNumChildren() == 0 then return end
     -- One child-list fetch per node (select(i, GetChildren()) per index was O(n^2) at every level).
     local kids = { root:GetChildren() }
     for i = 1, #kids do

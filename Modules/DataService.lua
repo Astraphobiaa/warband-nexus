@@ -1514,7 +1514,10 @@ function WarbandNexus:SaveCurrentCharacterData(options)
         -- systems scan has to happen on this branch too. Leaving it only on the full path meant
         -- db.global.characters[key].systems kept whatever the first scan wrote, which is exactly
         -- how a fixed talent-tree grouping kept rendering with the old one.
-        if self.ScanCharacterSystems then
+        -- Skipped only in combat with a full save queued: OnCombatEnd flushes it and that save
+        -- scans the systems, so walking the whole tree and spellbook mid-fight only made garbage.
+        -- A direct light save (no row yet) has nothing queued and still scans.
+        if self.ScanCharacterSystems and not (pendingFullCharacterSave and IsPlayerInCombat()) then
             pcall(self.ScanCharacterSystems, self)
         end
         return _saveProfEnd(true)

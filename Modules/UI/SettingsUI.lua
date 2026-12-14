@@ -1896,13 +1896,48 @@ function WarbandNexus:DrawSettingsTab(parent)
         local C = COLORS
         local r, g, b = C.accent[1], C.accent[2], C.accent[3]
         local hexColor = string.format("%02x%02x%02x", r * 255, g * 255, b * 255)
-        local titleCard = select(1, ns.UI_CreateStandardTabTitleCard(chrome.headerParent, {
-            tabKey = "settings",
-            -- Plain title: white via the card's "Bright" text role (user wants white, not accent).
-            titleText = tabTitle,
-            subtitleText = panelSubtitle,
-            showUnderline = false,
-        }))
+        -- Title card is built once and re-placed on every paint (Statistics pattern): PopulateContent
+        -- parks fixedHeader children in the recycle bin, so one card per paint leaked a frame each time.
+        -- Chrome baked in at creation (theme, Classic, accent): a change builds the card once more (Gear).
+        local headerSig = ((ns.UI_IsLightMode and ns.UI_IsLightMode()) and "light" or "dark")
+            .. "|" .. ((ns.UI_IsClassicMode and ns.UI_IsClassicMode()) and "classic" or "modern")
+            .. "|" .. hexColor
+        local hdrCache = mf and mf._settingsFixedHeaderCache
+        if hdrCache and hdrCache.sig ~= headerSig then
+            if hdrCache.titleCard then hdrCache.titleCard:Hide() end
+            mf._settingsFixedHeaderCache = nil
+            hdrCache = nil
+        end
+        local titleCard
+        if hdrCache and hdrCache.titleCard then
+            titleCard = hdrCache.titleCard
+            titleCard:SetParent(chrome.headerParent)
+            -- Subtitle follows the active panel: re-set and re-stack it as a fresh build would.
+            if hdrCache.subtitleFs then
+                hdrCache.subtitleFs:SetText(panelSubtitle)
+                if ns.UI_LayoutTitleCardTextStack then
+                    ns.UI_LayoutTitleCardTextStack(hdrCache.textContainer, hdrCache.titleFs, hdrCache.subtitleFs)
+                end
+            end
+        else
+            local newTitleCard, _, textContainer, titleFs, subtitleFs = ns.UI_CreateStandardTabTitleCard(chrome.headerParent, {
+                tabKey = "settings",
+                -- Plain title: white via the card's "Bright" text role (user wants white, not accent).
+                titleText = tabTitle,
+                subtitleText = panelSubtitle,
+                showUnderline = false,
+            })
+            titleCard = newTitleCard
+            if titleCard and mf then
+                mf._settingsFixedHeaderCache = {
+                    sig = headerSig,
+                    titleCard = titleCard,
+                    textContainer = textContainer,
+                    titleFs = titleFs,
+                    subtitleFs = subtitleFs,
+                }
+            end
+        end
         if titleCard then
             titleCard:Show()
             if ns.UI_PageStack_Place then

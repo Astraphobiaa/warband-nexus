@@ -91,6 +91,113 @@ local function BindForwardScrollWheel(frame)
     end)
 end
 
+--[[
+    Ordered per-role pools for the expanded PvE detail and the vault grid. WoW never frees frames or
+    regions, so a repaint re-binds the objects of the previous paint instead of creating new ones and
+    parking the old ones in the recycle bin. Begin hides every pooled object of a host and rewinds the
+    cursors; each Detail* call hands out the next object of a role (same parent, same font category
+    and draw layer per role), unanchored and shown. Callers re-apply every property they set.
+]]
+function ns.PvEUI.DetailPoolBegin(host)
+    local pools = host._wnDetailPools
+    if not pools then
+        pools = {}
+        host._wnDetailPools = pools
+    end
+    for _, p in pairs(pools) do
+        p.n = 0
+        for i = 1, #p do
+            p[i]:Hide()
+        end
+    end
+    return pools
+end
+
+local function DetailPoolNext(pools, role)
+    local p = pools[role]
+    if not p then
+        p = { n = 0 }
+        pools[role] = p
+    end
+    local n = p.n + 1
+    p.n = n
+    return p, n, p[n]
+end
+
+local function DetailPoolReuse(obj)
+    obj:ClearAllPoints()
+    obj:Show()
+    return obj
+end
+
+function ns.PvEUI.DetailFontString(pools, role, parent, category)
+    local p, n, fs = DetailPoolNext(pools, role)
+    if not fs then
+        fs = FontManager:CreateFontString(parent, category, "OVERLAY")
+        p[n] = fs
+    end
+    return DetailPoolReuse(fs)
+end
+
+function ns.PvEUI.DetailTexture(pools, role, parent, layer, subLevel)
+    local p, n, tex = DetailPoolNext(pools, role)
+    if not tex then
+        if subLevel then
+            tex = parent:CreateTexture(nil, layer, nil, subLevel)
+        else
+            tex = parent:CreateTexture(nil, layer)
+        end
+        p[n] = tex
+    end
+    return DetailPoolReuse(tex)
+end
+
+function ns.PvEUI.DetailContainer(pools, role, parent)
+    local p, n, f = DetailPoolNext(pools, role)
+    if not f then
+        f = ns.UI.Factory:CreateContainer(parent)
+        p[n] = f
+    end
+    return DetailPoolReuse(f)
+end
+
+function ns.PvEUI.DetailCard(pools, role, parent, height)
+    local p, n, card = DetailPoolNext(pools, role)
+    if not card then
+        card = ns.UI_CreateCard(parent, height)
+        p[n] = card
+        return DetailPoolReuse(card)
+    end
+    card:SetHeight(height or 100)
+    return DetailPoolReuse(card)
+end
+
+--- Bordered CreateIcon by role. A re-used icon is put back in its created state
+--- (texture, size, colour, no desaturation, no mouse / wheel / scripts); its own region pools are
+--- returned rewound as the second value.
+function ns.PvEUI.DetailIcon(pools, role, parent, texture, size)
+    local p, n, icon = DetailPoolNext(pools, role)
+    if not icon then
+        icon = ns.UI_CreateIcon(parent, texture, size, false, nil, false)
+        p[n] = icon
+    else
+        icon:SetSize(size, size)
+        ns.UI_RetextureIcon(icon, texture, false)
+        local tex = icon.texture
+        if tex then
+            tex:SetDesaturated(false)
+            tex:SetAlpha(1)
+            tex:SetVertexColor(1, 1, 1, 1)
+        end
+        icon:EnableMouse(false)
+        icon:EnableMouseWheel(false)
+        icon:SetScript("OnEnter", nil)
+        icon:SetScript("OnLeave", nil)
+        icon:SetScript("OnMouseWheel", nil)
+    end
+    return DetailPoolReuse(icon), ns.PvEUI.DetailPoolBegin(icon)
+end
+
 local function VaultRGB3(r, g, b)
     return { r, g, b }
 end
@@ -788,17 +895,6 @@ function WarbandNexus:PaintPvEVaultGridOnCard(vaultCard, opt)
     local pve = opt.pve
     local vaultActivitiesData = opt.vaultActivitiesData
     local isCurrentChar = opt.isCurrentChar
-    -- Recycle prior slot rows when repainting the same card (deferred expand path).
-    if vaultCard then
-        local bin = ns.UI_RecycleBin
-        local children = { vaultCard:GetChildren() }
-        for ci = 1, #children do
-            local ch = children[ci]
-            ch:Hide()
-            ch:ClearAllPoints()
-            if bin then ch:SetParent(bin) else ch:SetParent(nil) end
-        end
-    end
     -- WVT: enable slot clicks + tooltips for every card (Great Vault is global); expanded row uses current char only.
     local vaultSlotInteract = (opt.enableVaultSlotInteraction == true) or isCurrentChar
     -- Weekly Vault Tracker: plain container + no extra chrome; tighter rows/slots optional.
@@ -813,6 +909,30 @@ function WarbandNexus:PaintPvEVaultGridOnCard(vaultCard, opt)
     if slotTierYOffset == nil then slotTierYOffset = 7 end
     -- Weekly Vault Tracker: fewer nested borders — flat rows, soft separators, subtle hover (no per-slot ApplyVisuals).
     local compactSlotStyle = (opt.compactSlotStyle == true)
+
+    -- Rows and slots are built once per card and re-painted on every later paint (frames are never
+    -- freed). Inputs that only take effect when a row / slot is created (font keys, stripe width,
+    -- slot interaction chrome, classic chrome) form the layout key; a different key retires the old
+    -- rows to the recycle bin once and builds new ones.
+    local layoutKey = string.format("%s|%s|%s|%s|%s", tostring(slotFontKey), tostring(rowLabelFontKey),
+        tostring(compactSlotStyle), tostring(vaultSlotInteract and true or false),
+        tostring(IsClassicVaultSlotChrome() and true or false))
+    local vaultRows = vaultCard._wnVaultRows
+    if vaultRows and vaultCard._wnVaultLayoutKey ~= layoutKey then
+        local bin = ns.UI_RecycleBin
+        for ri = 1, #vaultRows do
+            local oldRow = vaultRows[ri]
+            oldRow:Hide()
+            oldRow:ClearAllPoints()
+            if bin then oldRow:SetParent(bin) else oldRow:SetParent(nil) end
+        end
+        vaultRows = nil
+    end
+    if not vaultRows then
+        vaultRows = {}
+        vaultCard._wnVaultRows = vaultRows
+        vaultCard._wnVaultLayoutKey = layoutKey
+    end
 
     local ResolveSurface = ns.UI_ResolveSurfaceTierColor
     local function surfaceTier(tier, fallback)
@@ -891,15 +1011,21 @@ function WarbandNexus:PaintPvEVaultGridOnCard(vaultCard, opt)
         -- Calculate Y position (row 0, 1, 2) with border padding
         local rowY = borderPadding + ((rowIndex - 1) * cellHeight)
 
-        -- Create row frame container. DELIBERATELY fresh each paint: the slot
-        -- interiors below are deep state-branching (per-completion fontstrings,
-        -- arrows, tooltip closures), so half-reusing the frames would stack new
-        -- children onto old ones. This surface only repaints on row expand and
-        -- on rare PVE_UPDATED events; the wipe path parks old frames in the
-        -- recycle bin. The `if not X` guards below are for the fresh frame only.
-        local rowFrame = ns.UI.Factory:CreateContainer(vaultCard)
+        -- Row frame container, re-used across paints. The slot interiors below are deep
+        -- state-branching (per-completion fontstrings, arrows, tooltip closures), so every optional
+        -- region comes from the row / slot region pools: DetailPoolBegin hides all of them and only
+        -- the ones this paint's branch acquires are shown, so nothing stacks onto the previous paint.
+        -- The `if not X` guards below create the always-present pieces once per frame.
+        local rowFrame = vaultRows[rowIndex]
+        if not rowFrame then
+            rowFrame = ns.UI.Factory:CreateContainer(vaultCard)
+            vaultRows[rowIndex] = rowFrame
+        end
+        rowFrame:ClearAllPoints()
         rowFrame:SetPoint("TOPLEFT", borderPadding, -rowY)
         rowFrame:SetSize(cardWidth - (borderPadding * 2), cellHeight)
+        rowFrame:Show()
+        local rowPools = ns.PvEUI.DetailPoolBegin(rowFrame)
 
         -- Row background
         if not rowFrame.bg then
@@ -919,7 +1045,7 @@ function WarbandNexus:PaintPvEVaultGridOnCard(vaultCard, opt)
             Dungeon = "quest_dungeon",
             World   = "quest_delve",
         }
-        local trackIcon = rowFrame:CreateTexture(nil, "ARTWORK")
+        local trackIcon = ns.PvEUI.DetailTexture(rowPools, "trackIcon", rowFrame, "ARTWORK")
         trackIcon:SetSize(trackIconSize, trackIconSize)
         trackIcon:SetPoint("LEFT", rowFrame, "LEFT", leftPad, 0)
         ns.UI_SetIcon(trackIcon, trackIcons[typeName] or "question")
@@ -932,7 +1058,7 @@ function WarbandNexus:PaintPvEVaultGridOnCard(vaultCard, opt)
         elseif typeName == "World" then
             typeDisplayName = GetLocalizedText("VAULT_WORLD", "World")
         end
-        local label = FontManager:CreateFontString(rowFrame, rowLabelFontKey, "OVERLAY")
+        local label = ns.PvEUI.DetailFontString(rowPools, "label", rowFrame, rowLabelFontKey)
         label:SetPoint("LEFT", trackIcon, "RIGHT", 5, 0)
         -- Icon + gap consumed; rest of the column is text
         label:SetWidth(VAULT_LABEL_W - (trackIconSize + 5))
@@ -942,7 +1068,7 @@ function WarbandNexus:PaintPvEVaultGridOnCard(vaultCard, opt)
 
         -- Row separator line (except for first row)
         if rowIndex > 1 then
-            local sep = rowFrame:CreateTexture(nil, "BORDER")
+            local sep = ns.PvEUI.DetailTexture(rowPools, "sep", rowFrame, "BORDER")
             if ns.UI_SetRuleThickness then ns.UI_SetRuleThickness(sep, "horizontal", 1) else sep:SetHeight(1) end
             sep:SetPoint("TOPLEFT", rowFrame, "TOPLEFT", leftPad, 0)
             sep:SetPoint("TOPRIGHT", rowFrame, "TOPRIGHT", -rightPad, 0)
@@ -995,9 +1121,34 @@ function WarbandNexus:PaintPvEVaultGridOnCard(vaultCard, opt)
             local yOffset = -(cellHeight - btnH) / 2  -- vertically centered
 
             -- Intentionally raw: per-slot vault glyph + stripe + WeeklyRewards toggle (heavy state branching).
-            local slotFrame = CreateFrame("Button", nil, rowFrame)
+            local rowSlots = rowFrame._wnVaultSlots
+            if not rowSlots then
+                rowSlots = {}
+                rowFrame._wnVaultSlots = rowSlots
+            end
+            local slotFrame = rowSlots[slotIndex]
+            if not slotFrame then
+                slotFrame = CreateFrame("Button", nil, rowFrame)
+                slotFrame._wnMouseDefault = slotFrame:IsMouseEnabled()
+                slotFrame._wnWheelDefault = slotFrame:IsMouseWheelEnabled()
+                rowSlots[slotIndex] = slotFrame
+            else
+                -- Re-used slot: back to its created state; the branches below set these conditionally.
+                slotFrame:SetScript("OnClick", nil)
+                slotFrame:SetScript("OnMouseDown", nil)
+                slotFrame:SetScript("OnMouseUp", nil)
+                slotFrame:SetScript("OnEnter", nil)
+                slotFrame:SetScript("OnLeave", nil)
+                slotFrame:SetScript("OnMouseWheel", nil)
+                slotFrame:EnableMouse(slotFrame._wnMouseDefault)
+                slotFrame:EnableMouseWheel(slotFrame._wnWheelDefault)
+                slotFrame:SetAlpha(1)
+                slotFrame:ClearAllPoints()
+            end
             slotFrame:SetSize(VAULT_SLOT_W, btnH)
             slotFrame:SetPoint("TOPLEFT", rowFrame, "TOPLEFT", xOffset, yOffset)
+            slotFrame:Show()
+            local slotPools = ns.PvEUI.DetailPoolBegin(slotFrame)
 
             -- Slot base: very dark bg, no visible border yet (state sets it below)
             if not slotFrame.bg then
@@ -1025,7 +1176,7 @@ function WarbandNexus:PaintPvEVaultGridOnCard(vaultCard, opt)
                 slotFrame:SetScript("OnMouseDown", function(self) self:SetAlpha(compactSlotStyle and 0.88 or 0.65) end)
                 slotFrame:SetScript("OnMouseUp", function(self) self:SetAlpha(1) end)
                 if compactSlotStyle then
-                    local hlTex = slotFrame:CreateTexture(nil, "HIGHLIGHT")
+                    local hlTex = ns.PvEUI.DetailTexture(slotPools, "hlCompact", slotFrame, "HIGHLIGHT")
                     hlTex:SetBlendMode("ADD")
                     hlTex:SetAllPoints()
                     hlTex:SetColorTexture(1, 1, 1, 0.07)
@@ -1038,7 +1189,7 @@ function WarbandNexus:PaintPvEVaultGridOnCard(vaultCard, opt)
                     elseif IsClassicVaultSlotChrome() then
                         EnsureVaultSlotClassicPanel(slotFrame)
                     end
-                    local hl = slotFrame:CreateTexture(nil, "HIGHLIGHT")
+                    local hl = ns.PvEUI.DetailTexture(slotPools, "hl", slotFrame, "HIGHLIGHT")
                     hl:SetAllPoints()
                     hl:SetColorTexture(ac[1], ac[2], ac[3], 0.14)
                 end
@@ -1068,7 +1219,7 @@ function WarbandNexus:PaintPvEVaultGridOnCard(vaultCard, opt)
                 -- ALL slot text uses identical width + centered position (equal everywhere)
                 local textW = VAULT_SLOT_W - 12
 
-                local tierText = FontManager:CreateFontString(slotFrame, slotFontKey, "OVERLAY")
+                local tierText = ns.PvEUI.DetailFontString(slotPools, "tierText", slotFrame, slotFontKey)
                 tierText:SetPoint("CENTER", slotFrame, "CENTER", 0, slotTierYOffset)
                 tierText:SetWidth(textW)
                 tierText:SetJustifyH("CENTER")
@@ -1076,7 +1227,7 @@ function WarbandNexus:PaintPvEVaultGridOnCard(vaultCard, opt)
                 tierText:SetText(string.format(HEX.green .. "%s|r", displayText))
 
                 if rewardIlvl and rewardIlvl > 0 then
-                    local ilvlText = FontManager:CreateFontString(slotFrame, slotFontKey, "OVERLAY")
+                    local ilvlText = ns.PvEUI.DetailFontString(slotPools, "ilvlText", slotFrame, slotFontKey)
                     ilvlText:SetPoint("TOP", tierText, "BOTTOM", 0, -2)
                     ilvlText:SetWidth(textW)
                     ilvlText:SetJustifyH("CENTER")
@@ -1087,7 +1238,7 @@ function WarbandNexus:PaintPvEVaultGridOnCard(vaultCard, opt)
 
                 -- Upgrade arrow: registry `upgrade` (green art, neutral vertex, as the Gear tab); sublayer 7 so slot text stays underneath
                 if hasArrow and slotFrame.stripe then
-                    local arrowTexture = slotFrame:CreateTexture(nil, "OVERLAY", nil, 7)
+                    local arrowTexture = ns.PvEUI.DetailTexture(slotPools, "arrow", slotFrame, "OVERLAY", 7)
                     arrowTexture:SetSize(compactSlotStyle and 18 or 22, compactSlotStyle and 18 or 22)
                     arrowTexture:SetPoint("LEFT", slotFrame.stripe, "RIGHT", 2, 0)
                     ns.UI_SetIcon(arrowTexture, "upgrade")
@@ -1193,7 +1344,7 @@ function WarbandNexus:PaintPvEVaultGridOnCard(vaultCard, opt)
                     SetVaultSlotFill(slotFrame, 0.10, 0.08, 0.02, 0.95)
                 end
 
-                local progressText = FontManager:CreateFontString(slotFrame, slotFontKey, "OVERLAY")
+                local progressText = ns.PvEUI.DetailFontString(slotPools, "progressText", slotFrame, slotFontKey)
                 progressText:SetPoint("CENTER", slotFrame, "CENTER", 0, 0)
                 progressText:SetWidth(VAULT_SLOT_W - 12)
                 progressText:SetJustifyH("CENTER")
@@ -1312,7 +1463,7 @@ function WarbandNexus:PaintPvEVaultGridOnCard(vaultCard, opt)
                     slotFrame.stripe:SetColorTexture(borderC[1], borderC[2], borderC[3], 0.60)
                 end
 
-                local emptyText = FontManager:CreateFontString(slotFrame, slotFontKey, "OVERLAY")
+                local emptyText = ns.PvEUI.DetailFontString(slotPools, "emptyText", slotFrame, slotFontKey)
                 emptyText:SetPoint("CENTER", slotFrame, "CENTER", 0, 0)
                 emptyText:SetWidth(VAULT_SLOT_W - 12)
                 emptyText:SetJustifyH("CENTER")
@@ -1379,5 +1530,14 @@ function WarbandNexus:PaintPvEVaultGridOnCard(vaultCard, opt)
     end
 
     return cardHeight, cardWidth
+end
+
+--- Hide the painted rows of a vault card (no vault data, or until the deferred grid paint re-shows them).
+function ns.PvEUI.HideVaultGridRows(vaultCard)
+    local rows = vaultCard and vaultCard._wnVaultRows
+    if not rows then return end
+    for i = 1, #rows do
+        rows[i]:Hide()
+    end
 end
 assert(ns.PvEUI and ns.PvEUI.FormatVaultTrackColumn, "PvEUI_VaultGrid: load before PvEUI.lua")

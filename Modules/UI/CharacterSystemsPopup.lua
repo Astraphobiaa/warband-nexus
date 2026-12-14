@@ -25,7 +25,6 @@ local ADDON_NAME, ns = ...
 local CreateFrame = function(...) return (ns.UI_CreateFrame or _G.CreateFrame)(...) end
 local WarbandNexus = ns.WarbandNexus
 local FontManager = ns.FontManager
-local CreateExternalWindow = ns.UI_CreateExternalWindow
 local CreateIcon = ns.UI_CreateIcon
 local Factory = ns.UI and ns.UI.Factory
 
@@ -127,20 +126,59 @@ local function AcquireIconCell(host, pool, index, size)
     return cell
 end
 
---- Clear the content frame between opens: children to the recycle bin, FontStrings hidden.
-local function ResetContent(content)
-    local children = { content:GetChildren() }
-    local bin = ns.UI_RecycleBin
-    for i = 1, #children do
-        children[i]:Hide()
-        if bin then children[i]:SetParent(bin) else children[i]:SetParent(nil) end
+--[[
+    One persistent shell per popup kind (ns.UI_AcquirePersistentWindow), built once and re-shown.
+    A non-persistent external window built a whole new dialog on every open and parked the old
+    one in the recycle bin with every FontString, scroll and pane these popups drew in it: frames
+    are never freed, so each open was a permanent leak. The shells keep their content; each open
+    repaints it.
+]]
+local Shell = {}
+
+--- The shell for `name`, shown, or nil while it is already open (as preventDuplicates did).
+---@return table|nil shell { dialog, content, ... } -- callers cache their widgets on it
+function Shell.Acquire(name, title, icon, width, height)
+    return (ns.UI_AcquirePersistentWindow({
+        name = name,
+        title = title,
+        icon = icon,
+        width = width,
+        height = height,
+        preventDuplicates = true,
+    }))
+end
+
+--- A FontString from `host`'s pool for one fixed role (same font and same static setup every
+--- time), so a repaint reuses the last paint's strings instead of adding new ones.
+function Shell.Fs(host, role, font)
+    local pools = host._wnFsPools
+    if not pools then pools = {}; host._wnFsPools = pools end
+    local p = pools[role]
+    if not p then p = { n = 0 }; pools[role] = p end
+    p.n = p.n + 1
+    local fs = p[p.n]
+    if not fs then
+        fs = FontManager:CreateFontString(host, font, "OVERLAY")
+        p[p.n] = fs
     end
-    local regions = { content:GetRegions() }
-    for i = 1, #regions do
-        local region = regions[i]
-        if region.GetObjectType and region:GetObjectType() == "FontString" then
-            region:Hide()
-        end
+    fs:ClearAllPoints()
+    fs:Show()
+    return fs
+end
+
+--- Width a BuildScroll child gets inside a `width`-wide host (bar lane reserved).
+function Shell.ContentW(width, pad)
+    local barW = ns.UI_GetScrollbarColumnWidth and ns.UI_GetScrollbarColumnWidth() or 26
+    return width - (pad or PAD) - SCROLL_EDGE - (barW + SCROLL_GAP)
+end
+
+--- Hide every pooled FontString on `host` before a repaint.
+function Shell.ResetFs(host)
+    local pools = host and host._wnFsPools
+    if not pools then return end
+    for _, p in pairs(pools) do
+        for i = 1, #p do p[i]:Hide() end
+        p.n = 0
     end
 end
 
@@ -184,8 +222,7 @@ local function BuildScroll(content, width, topInset, pad)
         Factory:EnsureScrollBarColumnSync(scroll, column, { width = barW, gap = SCROLL_GAP })
     end
 
-    local lane = barW + SCROLL_GAP
-    local contentW = width - pad - SCROLL_EDGE - lane
+    local contentW = Shell.ContentW(width, pad)
     local child = Factory:CreateContainer(scroll, contentW, 1, false)
     if not child then return nil end
     child:SetWidth(contentW)
@@ -319,7 +356,7 @@ local function DrawTalentTab(host, tab, pools, counters, left)
     -- Centred over this tree's own node columns (top centre), not pinned to its left edge.
     local cols = math.max(1, tonumber(tab.columns) or 1)
     local span = cols * (TALENT_ICON + TALENT_GAP) - TALENT_GAP
-    local header = FontManager:CreateFontString(host, "subtitle", "OVERLAY")
+    local header = Shell.Fs(host, "talentHeader", "subtitle")
     header:SetPoint("TOP", host, "TOPLEFT", left + TIER_LABEL_W + span / 2, 0)
     header:SetJustifyH("CENTER")
     -- The scan names the bands from the spellbook where it can prove the pairing; the numbered
@@ -333,7 +370,7 @@ local function DrawTalentTab(host, tab, pools, counters, left)
         local tier = tab.tiers[tab.tierOrder[k]]
         local y = top - (k - 1) * TALENT_ROW_H
 
-        local label = FontManager:CreateFontString(host, "small", "OVERLAY")
+        local label = Shell.Fs(host, "talentLabel", "small")
         label:SetPoint("TOPLEFT", host, "TOPLEFT", left, y - 12)
         label:SetWidth(TIER_LABEL_W - 6)
         label:SetJustifyH("RIGHT")
@@ -420,21 +457,20 @@ function WarbandNexus:ShowTalentTreePopup(charKey, charName)
     local gridH = 24 + tiers * TALENT_ROW_H
     local height = SYSTEMS_POPUP_H
 
-    local dialog, content = CreateExternalWindow({
-        name = "CharacterTalentTreePopup",
-        title = charName and (charName .. " - " .. L("CHARS_COL_TALENTS", "Talents"))
+    local s = Shell.Acquire("CharacterTalentTreePopup",
+        charName and (charName .. " - " .. L("CHARS_COL_TALENTS", "Talents"))
             or L("CHARS_COL_TALENTS", "Talents"),
-        icon = ns.UI_GetIconFile("talents"),
-        width = width,
-        height = height,
-        preventDuplicates = true,
-    })
-    if not dialog then return end
-    ResetContent(content)
+        ns.UI_GetIconFile("talents"), width, height)
+    if not s then return end
+    local dialog, content = s.dialog, s.content
 
-    local summary = FontManager:CreateFontString(content, "body", "OVERLAY")
-    summary:SetPoint("TOPLEFT", content, "TOPLEFT", PAD, -PAD)
-    summary:SetJustifyH("LEFT")
+    local summary = s.summary
+    if not summary then
+        summary = FontManager:CreateFontString(content, "body", "OVERLAY")
+        summary:SetPoint("TOPLEFT", content, "TOPLEFT", PAD, -PAD)
+        summary:SetJustifyH("LEFT")
+        s.summary = summary
+    end
     local parts = {}
     for i = 1, #talents.tabs do parts[#parts + 1] = tostring(talents.tabs[i].spent or 0) end
     local line = string.format("%s: %s", L("TALENTS_SPENT", "Points spent"), table.concat(parts, " / "))
@@ -444,8 +480,15 @@ function WarbandNexus:ShowTalentTreePopup(charKey, charName)
     summary:SetText(line)
     ns.UI_SetTextColorRole(summary, "Bright")
 
-    local scroll, child = BuildScroll(content, width, 24)
-    if not scroll then return end
+    -- Width changes with the class's tree; the child follows it, the viewport is the same one.
+    if not s.scroll then
+        s.scroll, s.child = BuildScroll(content, width, 24)
+        if not s.scroll then return end
+    end
+    local scroll, child = s.scroll, s.child
+    child:SetWidth(Shell.ContentW(width))
+    scroll:SetVerticalScroll(0)
+    Shell.ResetFs(child)
 
     dialog._wnPools = dialog._wnPools or { icons = {}, lines = {} }
     local pools = dialog._wnPools
@@ -745,7 +788,7 @@ local function SkillRankState(group, i) return group.ranks[i].state end
 
 local function DrawSkillTree(host, tree, pool, counters, left)
     local span = SKILL_TREE_COLS * (SKILL_ICON_SIZE + SKILL_NODE_GAP) - SKILL_NODE_GAP
-    local header = FontManager:CreateFontString(host, "subtitle", "OVERLAY")
+    local header = Shell.Fs(host, "skillHeader", "subtitle")
     header:SetPoint("TOP", host, "TOPLEFT", left + TIER_LABEL_W + span / 2, 0)
     header:SetJustifyH("CENTER")
     header:SetText(tostring(tree.title or ""))
@@ -766,7 +809,7 @@ local function DrawSkillTree(host, tree, pool, counters, left)
     local y = -SKILL_TREE_HEAD_H
     for bi = 1, #bandOrder do
         local list = bands[bandOrder[bi]]
-        local label = FontManager:CreateFontString(host, "small", "OVERLAY")
+        local label = Shell.Fs(host, "skillLabel", "small")
         label:SetPoint("TOPLEFT", host, "TOPLEFT", left, y - 12)
         label:SetWidth(TIER_LABEL_W - 6)
         label:SetJustifyH("RIGHT")
@@ -846,7 +889,7 @@ end
 
 --- Right-hand column: "Ready to train (n)", then one line per spell: icon, name, rank to buy.
 local function DrawReadyColumn(host, ready, pool, counters, left)
-    local header = FontManager:CreateFontString(host, "subtitle", "OVERLAY")
+    local header = Shell.Fs(host, "readyHeader", "subtitle")
     header:SetPoint("TOPLEFT", host, "TOPLEFT", left, 0)
     header:SetJustifyH("LEFT")
     header:SetText(string.format("%s  (%d)", L("SKILLS_READY_TO_TRAIN", "Ready to train"), #ready))
@@ -854,7 +897,7 @@ local function DrawReadyColumn(host, ready, pool, counters, left)
     local gr, gg, gb = ns.UI_GetSemanticGreenColor()
     local y = -SKILL_TREE_HEAD_H
     if #ready == 0 then
-        local none = FontManager:CreateFontString(host, "small", "OVERLAY")
+        local none = Shell.Fs(host, "readyNone", "small")
         none:SetPoint("TOPLEFT", host, "TOPLEFT", left, y)
         none:SetWidth(SKILL_READY_W)
         none:SetJustifyH("LEFT")
@@ -872,6 +915,12 @@ local function DrawReadyColumn(host, ready, pool, counters, left)
             if cell.texture then
                 cell.texture:SetTexture(g.icon or 134400)
                 cell.texture:SetDesaturated(false)
+                -- The pool outlives one paint: this cell may have been a dimmed tree square last time.
+                cell.texture:SetAlpha(1)
+            end
+            local d = cell._wnDefaultBorder
+            if d and cell.SetBackdropBorderColor then
+                cell:SetBackdropBorderColor(d[1], d[2], d[3], d[4] or 1)
             end
             cell.caption:SetText("")
             if cell._wnPips then
@@ -880,7 +929,7 @@ local function DrawReadyColumn(host, ready, pool, counters, left)
             cell._wnGroup = g
             cell:SetScript("OnEnter", SkillNodeOnEnter)
         end
-        local name = FontManager:CreateFontString(host, "body", "OVERLAY")
+        local name = Shell.Fs(host, "readyName", "body")
         name:SetPoint("TOPLEFT", host, "TOPLEFT", left + SKILL_READY_ICON + 8, y - 1)
         name:SetWidth(SKILL_READY_W - SKILL_READY_ICON - 8)
         name:SetJustifyH("LEFT")
@@ -893,7 +942,7 @@ local function DrawReadyColumn(host, ready, pool, counters, left)
             local rk = g.ranks[r]
             if rk.state == "ready" and rk.n then buy[#buy + 1] = string.format(L("SKILLS_RANK_FMT", "Rank %d"), rk.n) end
         end
-        local sub = FontManager:CreateFontString(host, "small", "OVERLAY")
+        local sub = Shell.Fs(host, "readySub", "small")
         sub:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 0, -2)
         sub:SetWidth(SKILL_READY_W - SKILL_READY_ICON - 8)
         sub:SetJustifyH("LEFT")
@@ -909,22 +958,21 @@ function WarbandNexus:ShowSkillsPopup(charKey, charName, classFile, level)
     local model = BuildSkillModel(self, charKey, classFile, level)
     if #model.trees == 0 and not model.hasTrainerData then return end
 
-    local dialog, content = CreateExternalWindow({
-        name = "CharacterSkillsPopup",
-        title = charName and (charName .. " - " .. L("CHARS_COL_SKILLS", "Skills"))
+    local s = Shell.Acquire("CharacterSkillsPopup",
+        charName and (charName .. " - " .. L("CHARS_COL_SKILLS", "Skills"))
             or L("CHARS_COL_SKILLS", "Skills"),
-        icon = ns.UI_GetIconFile("skills"),
-        width = SYSTEMS_POPUP_W,
-        height = SYSTEMS_POPUP_H,
-        preventDuplicates = true,
-    })
-    if not dialog then return end
-    ResetContent(content)
+        ns.UI_GetIconFile("skills"), SYSTEMS_POPUP_W, SYSTEMS_POPUP_H)
+    if not s then return end
+    local dialog, content = s.dialog, s.content
 
     -- Summary line above the trees: the answer to "is there anything to go train?".
-    local summaryFs = FontManager:CreateFontString(content, "body", "OVERLAY")
-    summaryFs:SetPoint("TOPLEFT", content, "TOPLEFT", PAD, -PAD)
-    summaryFs:SetJustifyH("LEFT")
+    local summaryFs = s.summary
+    if not summaryFs then
+        summaryFs = FontManager:CreateFontString(content, "body", "OVERLAY")
+        summaryFs:SetPoint("TOPLEFT", content, "TOPLEFT", PAD, -PAD)
+        summaryFs:SetJustifyH("LEFT")
+        s.summary = summaryFs
+    end
     if not model.hasTrainerData then
         summaryFs:SetText(L("SKILLS_VISIT_TRAINER", "Visit your class trainer once to list trainable skills"))
         ns.UI_SetTextColorRole(summaryFs, "Muted")
@@ -937,8 +985,13 @@ function WarbandNexus:ShowSkillsPopup(charKey, charName, classFile, level)
         summaryFs:SetTextColor(ns.UI_GetSemanticGreenColor())
     end
 
-    local scroll, child, contentW = BuildScroll(content, SYSTEMS_POPUP_W, SKILL_SUMMARY_H)
-    if not scroll then return end
+    if not s.scroll then
+        s.scroll, s.child, s.contentW = BuildScroll(content, SYSTEMS_POPUP_W, SKILL_SUMMARY_H)
+        if not s.scroll then return end
+    end
+    local scroll, child, contentW = s.scroll, s.child, s.contentW
+    scroll:SetVerticalScroll(0)
+    Shell.ResetFs(child)
 
     dialog._wnSkillPool = dialog._wnSkillPool or {}
     local pool = dialog._wnSkillPool
@@ -2078,72 +2131,32 @@ local function FindRecipe(entry, id)
     return nil
 end
 
-function WarbandNexus:ShowProfessionRecipesPopup(charKey, charName, professionID)
-    local entry = self.GetProfessionRecipes and self:GetProfessionRecipes(charKey, professionID)
-    if not entry or not Factory then return end
-
-    local stateKey = tostring(charKey) .. ":" .. tostring(professionID)
-    local state = recipeViewState[stateKey]
-    if not state then
-        state = { collapsed = {}, showUnlearned = true, query = nil, selectedID = nil }
-        recipeViewState[stateKey] = state
-    end
-
-    local title = entry.name or L("TAB_PROFESSIONS", "Professions")
-    local dialog, content = CreateExternalWindow({
-        name = "CharacterProfessionRecipesPopup",
-        title = charName and (charName .. " - " .. title) or title,
-        icon = ns.UI_GetIconFile("anvil"),
-        width = RECIPE_WIN_W,
-        height = RECIPE_WIN_H,
-        preventDuplicates = true,
-    })
-    if not dialog then return end
-    ResetContent(content)
+--[[
+    The recipe window's static widgets and its list machinery, built once per shell. Each open
+    binds its entry / state / character on `ui` and repaints; nothing built here captures one
+    open's data, so the same widgets serve every profession and character.
+]]
+function Shell.BuildRecipeUI(s)
+    local dialog, content = s.dialog, s.content
+    local ui = { dialog = dialog }
 
     -- Top strip: rank bar like the retail header, known count, search and the unlearned filter.
     local rank = FontManager:CreateFontString(content, "subtitle", "OVERLAY")
     rank:SetPoint("TOPLEFT", content, "TOPLEFT", PAD, -PAD)
     rank:SetJustifyH("LEFT")
-    -- Retail draws the active expansion tier's rank, not the base skill line's.
-    local tier = type(entry.activeTier) == "table" and entry.activeTier or nil
-    rank:SetText((tier and tier.name) or title)
-    ns.UI_SetTextColorRole(rank, "Bright")
+    ui.rank = rank
 
     local bar = Factory.CreateProgressBar and Factory:CreateProgressBar(content, RECIPE_RANK_W, RECIPE_RANK_H)
-    local src = tier or entry
-    local skill, maxSkill = tonumber(src.skillLevel) or 0, tonumber(src.maxSkillLevel) or 0
-    if bar then
-        bar:SetPoint("LEFT", rank, "RIGHT", 12, 0)
-        if bar.SetMinMaxValues then
-            bar:SetMinMaxValues(0, math.max(1, maxSkill))
-            bar:SetValue(math.min(skill, math.max(1, maxSkill)))
-        end
-        -- The factory bar fills white; the retail rank bar is a coloured fill.
-        if bar.SetStatusBarColor then
-            local a = AccentRGB()
-            bar:SetStatusBarColor(a[1], a[2], a[3], 1)
-        end
-        bar:Show()
-    end
+    if bar then bar:SetPoint("LEFT", rank, "RIGHT", 12, 0) end
+    ui.bar = bar
     local rankText = FontManager:CreateFontString(content, "small", "OVERLAY")
     rankText:SetPoint("LEFT", bar or rank, "RIGHT", 8, 0)
-    local bonus = tonumber(src.skillModifier)
-    rankText:SetText((bonus and bonus > 0)
-        and string.format("%d %s(+%d)|r / %d", skill, ns.UI_HEX.green, bonus, maxSkill)
-        or string.format("%d / %d", skill, maxSkill))
-    ns.UI_SetTextColorRole(rankText, "Bright")
+    ui.rankText = rankText
 
     local known = FontManager:CreateFontString(content, "small", "OVERLAY")
     known:SetPoint("TOPLEFT", rank, "BOTTOMLEFT", 0, -4)
     known:SetJustifyH("LEFT")
-    local captured = ""
-    if entry.scannedAt and date then
-        captured = "   " .. string.format(L("RECIPES_CAPTURED", "Saved %s"), date("%Y-%m-%d %H:%M", entry.scannedAt))
-    end
-    known:SetText(string.format("%s %d / %d", L("RECIPES_KNOWN", "Known recipes"),
-        tonumber(entry.known) or 0, #entry.recipes) .. captured)
-    ns.UI_SetTextColorRole(known, "Muted")
+    ui.known = known
 
     -- Panes.
     local paneTop = PAD + RECIPE_TOP_H
@@ -2160,6 +2173,7 @@ function WarbandNexus:ShowProfessionRecipesPopup(charKey, charName, professionID
     -- detail draws into a scroll child, the same lane the other WN windows use.
     local detail = ns.RecipeDetailUI.Create(detailPane,
         RECIPE_WIN_W - PAD * 4 - RECIPE_LIST_W - RECIPE_PANE_GAP, dialog)
+    ui.detail = detail
 
     local searchH = (ns.UI_CONSTANTS and ns.UI_CONSTANTS.SEARCH_BOX_HEIGHT) or 32
     local filterBtn = Factory:CreateButton(listPane, 10, searchH)
@@ -2178,24 +2192,17 @@ function WarbandNexus:ShowProfessionRecipesPopup(charKey, charName, professionID
     end
 
     local scroll, child = BuildScroll(listPane, RECIPE_LIST_W, searchH + RECIPE_LIST_PAD, RECIPE_LIST_PAD)
-    if not scroll then return end
+    if not scroll then return nil end
+    ui.scroll, ui.child = scroll, child
 
-    dialog._wnRecipeRows = dialog._wnRecipeRows or {}
-    local pool = dialog._wnRecipeRows
-    local visible = {}
-    local Redraw
+    local pool, visible, tops, used = {}, {}, {}, {}
+    local poolMax = 0
 
-    detail.charKey = charKey
-    -- Have-counts are read once per open and shared by the list's craftable counts and the detail.
-    state.charKey = charKey
-    state.tipHost = dialog
-    state.haveMemo = {}
-    detail.haveMemo = state.haveMemo
-    local function Select(recipe)
-        state.selectedID = recipe and recipe.id or nil
+    function ui.Select(recipe)
+        ui.state.selectedID = recipe and recipe.id or nil
         -- New token per selection: item loads still in flight for the previous pick drop out.
         detail.token = (detail.token or 0) + 1
-        PaintRecipeDetail(detail, recipe, entry)
+        PaintRecipeDetail(detail, recipe, ui.entry)
     end
 
     local function RowOnClick(row)
@@ -2203,56 +2210,87 @@ function WarbandNexus:ShowProfessionRecipesPopup(charKey, charName, professionID
         if not item then return end
         if item.kind == "category" then
             local id = item.node.id
-            state.collapsed[id] = not state.collapsed[id] or nil
+            ui.state.collapsed[id] = not ui.state.collapsed[id] or nil
         else
-            Select(item.recipe)
+            ui.Select(item.recipe)
         end
-        Redraw()
+        ui.Redraw()
     end
 
-    -- Virtual list: only the rows inside the viewport exist as frames. A retail profession lists
-    -- well over a thousand recipes, and a frame per recipe made every scroll step re-lay them all.
-    local tops = {}
-    local function Fill()
-        for i = 1, #pool do pool[i]:Hide() end
+    --[[
+        Virtual list: only the rows inside the viewport exist as frames. A retail profession lists
+        well over a thousand recipes, and a frame per recipe made every scroll step re-lay them all.
+
+        Row i always lands in pool slot ((i - 1) % cap) + 1, cap being one viewport of rows plus
+        two, so a scroll step moves the window by a row or two and only the rows that came into
+        view repaint; the rest keep their paint. A Redraw flattens into new item tables, so every
+        row repaints after one.
+    ]]
+    function ui.Fill()
+        wipe(used)
         local n = #visible
-        if n == 0 then return end
-        local offset = scroll:GetVerticalScroll() or 0
-        local viewH = scroll:GetHeight() or 0
-        if viewH < RECIPE_ROW_H then viewH = RECIPE_WIN_H end
-        -- First row whose bottom is below the top edge (binary search over the row tops).
-        local lo, hi = 1, n
-        while lo < hi do
-            local mid = math.floor((lo + hi) / 2)
-            if tops[mid + 1] and tops[mid + 1] <= offset then lo = mid + 1 else hi = mid end
-        end
-        local slot = 0
-        for i = lo, n do
-            if tops[i] > offset + viewH then break end
-            local item = visible[i]
-            slot = slot + 1
-            local row = AcquireRecipeRow(child, pool, slot)
-            if row then
-                row._wnItem = item
-                row:SetScript("OnClick", RowOnClick)
-                row:ClearAllPoints()
-                row:SetPoint("TOPLEFT", child, "TOPLEFT", 0, -tops[i])
-                row:SetPoint("TOPRIGHT", child, "TOPRIGHT", 0, -tops[i])
-                if item.kind == "category" then
-                    PaintCategoryRow(row, item, state)
-                else
-                    PaintRecipeRow(row, item, state)
+        if n > 0 then
+            local offset = scroll:GetVerticalScroll() or 0
+            local viewH = scroll:GetHeight() or 0
+            if viewH < RECIPE_ROW_H then viewH = RECIPE_WIN_H end
+            local cap = math.ceil(viewH / RECIPE_ROW_H) + 2
+            if cap ~= ui.cap then
+                ui.cap = cap
+                for j = 1, poolMax do
+                    if pool[j] then pool[j]._wnItem = nil end
+                end
+            end
+            -- First row whose bottom is below the top edge (binary search over the row tops).
+            local lo, hi = 1, n
+            while lo < hi do
+                local mid = math.floor((lo + hi) / 2)
+                if tops[mid + 1] and tops[mid + 1] <= offset then lo = mid + 1 else hi = mid end
+            end
+            for i = lo, n do
+                local top = tops[i]
+                if top > offset + viewH then break end
+                local item = visible[i]
+                local slot = ((i - 1) % cap) + 1
+                local row = AcquireRecipeRow(child, pool, slot)
+                if row then
+                    used[slot] = true
+                    if slot > poolMax then poolMax = slot end
+                    if row._wnItem ~= item or row._wnTop ~= top then
+                        row._wnItem = item
+                        row._wnTop = top
+                        row:SetScript("OnClick", RowOnClick)
+                        row:ClearAllPoints()
+                        row:SetPoint("TOPLEFT", child, "TOPLEFT", 0, -top)
+                        row:SetPoint("TOPRIGHT", child, "TOPRIGHT", 0, -top)
+                        if item.kind == "category" then
+                            PaintCategoryRow(row, item, ui.state)
+                        else
+                            PaintRecipeRow(row, item, ui.state)
+                        end
+                    end
                 end
             end
         end
+        for j = 1, poolMax do
+            local row = pool[j]
+            if row and not used[j] then
+                row:Hide()
+                row._wnItem = nil
+            end
+        end
     end
-    scroll:HookScript("OnVerticalScroll", Fill)
+    scroll:HookScript("OnVerticalScroll", function() ui.Fill() end)
 
-    Redraw = function()
+    function ui.Redraw()
+        local state = ui.state
         wipe(visible)
         wipe(tops)
-        local roots = BuildRecipeTree(entry, state.query)
-        FlattenRecipeTree(roots, state, visible)
+        -- The tree depends on the entry and the query only; collapse and filter re-flatten it.
+        if not ui.roots or ui.rootsQuery ~= state.query then
+            ui.roots = BuildRecipeTree(ui.entry, state.query)
+            ui.rootsQuery = state.query
+        end
+        FlattenRecipeTree(ui.roots, state, visible)
         local y, w = 0, child:GetWidth()
         for i = 1, #visible do
             tops[i] = -y
@@ -2274,7 +2312,7 @@ function WarbandNexus:ShowProfessionRecipesPopup(charKey, charName, professionID
         -- A collapse or filter can shrink the list under the current offset.
         local maxOff = math.max(0, -y - (scroll:GetHeight() or 0))
         if (scroll:GetVerticalScroll() or 0) > maxOff then scroll:SetVerticalScroll(maxOff) end
-        Fill()
+        ui.Fill()
         if filterLabel then
             filterLabel:SetText(state.showUnlearned and L("RECIPES_FILTER_ALL", "All recipes")
                 or L("RECIPES_FILTER_LEARNED", "Learned only"))
@@ -2283,22 +2321,106 @@ function WarbandNexus:ShowProfessionRecipesPopup(charKey, charName, professionID
 
     if filterBtn then
         filterBtn:SetScript("OnClick", function()
-            state.showUnlearned = not state.showUnlearned
-            Redraw()
+            ui.state.showUnlearned = not ui.state.showUnlearned
+            ui.Redraw()
         end)
     end
 
-    local search = Factory:CreateSearchBox(listPane, RECIPE_SEARCH_W,
+    local search, clearSearch = Factory:CreateSearchBox(listPane, RECIPE_SEARCH_W,
         L("RECIPES_SEARCH", "Search recipes..."), function(text)
             if issecretvalue and issecretvalue(text) then return end
             local q = type(text) == "string" and text:lower():gsub("^%s+", ""):gsub("%s+$", "") or ""
-            state.query = (q ~= "") and q or nil
-            Redraw()
-        end, state.query)
+            ui.state.query = (q ~= "") and q or nil
+            ui.Redraw()
+        end, nil)
     if search then
         search:SetPoint("TOPLEFT", listPane, "TOPLEFT", RECIPE_LIST_PAD, -RECIPE_LIST_PAD)
         search:Show()
+        ui.search, ui.clearSearch = search, clearSearch
+        local kids = { search:GetChildren() }
+        for i = 1, #kids do
+            if kids[i].GetObjectType and kids[i]:GetObjectType() == "EditBox" then ui.searchEdit = kids[i] break end
+        end
     end
+    return ui
+end
+
+function WarbandNexus:ShowProfessionRecipesPopup(charKey, charName, professionID)
+    local entry = self.GetProfessionRecipes and self:GetProfessionRecipes(charKey, professionID)
+    if not entry or not Factory then return end
+
+    local stateKey = tostring(charKey) .. ":" .. tostring(professionID)
+    local state = recipeViewState[stateKey]
+    if not state then
+        state = { collapsed = {}, showUnlearned = true, query = nil, selectedID = nil }
+        recipeViewState[stateKey] = state
+    end
+
+    local title = entry.name or L("TAB_PROFESSIONS", "Professions")
+    local s = Shell.Acquire("CharacterProfessionRecipesPopup",
+        charName and (charName .. " - " .. title) or title,
+        ns.UI_GetIconFile("anvil"), RECIPE_WIN_W, RECIPE_WIN_H)
+    if not s then return end
+    local ui = s.recipeUI
+    if not ui then
+        ui = Shell.BuildRecipeUI(s)
+        if not ui then return end
+        s.recipeUI = ui
+    end
+    local dialog = s.dialog
+    ui.entry, ui.state = entry, state
+    ui.roots = nil
+
+    -- Retail draws the active expansion tier's rank, not the base skill line's.
+    local tier = type(entry.activeTier) == "table" and entry.activeTier or nil
+    ui.rank:SetText((tier and tier.name) or title)
+    ns.UI_SetTextColorRole(ui.rank, "Bright")
+
+    local src = tier or entry
+    local skill, maxSkill = tonumber(src.skillLevel) or 0, tonumber(src.maxSkillLevel) or 0
+    local bar = ui.bar
+    if bar then
+        if bar.SetMinMaxValues then
+            bar:SetMinMaxValues(0, math.max(1, maxSkill))
+            bar:SetValue(math.min(skill, math.max(1, maxSkill)))
+        end
+        -- The factory bar fills white; the retail rank bar is a coloured fill.
+        if bar.SetStatusBarColor then
+            local a = AccentRGB()
+            bar:SetStatusBarColor(a[1], a[2], a[3], 1)
+        end
+        bar:Show()
+    end
+    local bonus = tonumber(src.skillModifier)
+    ui.rankText:SetText((bonus and bonus > 0)
+        and string.format("%d %s(+%d)|r / %d", skill, ns.UI_HEX.green, bonus, maxSkill)
+        or string.format("%d / %d", skill, maxSkill))
+    ns.UI_SetTextColorRole(ui.rankText, "Bright")
+
+    local captured = ""
+    if entry.scannedAt and date then
+        captured = "   " .. string.format(L("RECIPES_CAPTURED", "Saved %s"), date("%Y-%m-%d %H:%M", entry.scannedAt))
+    end
+    ui.known:SetText(string.format("%s %d / %d", L("RECIPES_KNOWN", "Known recipes"),
+        tonumber(entry.known) or 0, #entry.recipes) .. captured)
+    ns.UI_SetTextColorRole(ui.known, "Muted")
+
+    local detail = ui.detail
+    detail.charKey = charKey
+    -- Have-counts are read once per open and shared by the list's craftable counts and the detail.
+    state.charKey = charKey
+    state.tipHost = dialog
+    state.haveMemo = {}
+    detail.haveMemo = state.haveMemo
+
+    -- This profession's own query in the box (the shell served another one last time); setting
+    -- it from code does not fire the search callback.
+    if ui.clearSearch then ui.clearSearch(false) end
+    if state.query and ui.searchEdit then
+        ui.searchEdit:SetText(state.query)
+        if ui.search._wnSearchPlaceholder then ui.search._wnSearchPlaceholder:Hide() end
+    end
+    ui.scroll:SetVerticalScroll(0)
 
     -- First open: pick the first learned recipe so the right pane is never blank by accident.
     if not state.selectedID then
@@ -2306,8 +2428,8 @@ function WarbandNexus:ShowProfessionRecipesPopup(charKey, charName, professionID
             if entry.recipes[i].learned then state.selectedID = entry.recipes[i].id break end
         end
     end
-    Select(FindRecipe(entry, state.selectedID))
-    Redraw()
+    ui.Select(FindRecipe(entry, state.selectedID))
+    ui.Redraw()
 end
 
 --[[

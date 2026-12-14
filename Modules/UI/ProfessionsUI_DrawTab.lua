@@ -92,6 +92,22 @@ local function FinishProfessionsTabChrome(parent)
     end
 end
 
+--- Cached title card revisit: re-apply the per-paint subtitle and toolbar text reserve the way
+--- UI_CreateStandardTabTitleCard lays them out on a fresh build.
+local function RebindProfessionsTitleText(titleCard, textContainer, subLine, textRightInset)
+    if not textContainer then return end
+    local subtitleFs = textContainer._wnSubtitleFs
+    if subtitleFs then subtitleFs:SetText(subLine or "") end
+    local textRightPad = (textRightInset and textRightInset > 0) and textRightInset
+        or textContainer._wnTitleContentPadH
+    if textRightPad then
+        textContainer:SetPoint("RIGHT", titleCard, "RIGHT", -textRightPad, 0)
+    end
+    if textContainer._wnTitleFs and ns.UI_LayoutTitleCardTextStack then
+        ns.UI_LayoutTitleCardTextStack(textContainer, textContainer._wnTitleFs, subtitleFs)
+    end
+end
+
 function WarbandNexus:DrawProfessionsTab(parent)
     local mf = WarbandNexus.UI and WarbandNexus.UI.mainFrame
     -- Invalidate any in-flight chunked row paint from a prior draw (tab switch uses AbortTabOperations too).
@@ -173,33 +189,58 @@ function WarbandNexus:DrawProfessionsTab(parent)
         FormatNumber(totalProfChars),
         FormatNumber(profDataCharCount)
     )
-    local titleCard = select(1, ns.UI_CreateStandardTabTitleCard(headerParent, {
+    -- Midnight-only expansion data (no toolbar selector).
+    self.db.profile.professionExpansionFilter = "Midnight"
+
+    -- Sort / section-filter profile defaults: every paint, cached header or not.
+    if ns.UI_CreateCharacterTabAdvancedFilterButton then
+        if ns.CharacterService and ns.CharacterService.EnsureCustomCharacterSectionsProfile then
+            ns.CharacterService:EnsureCustomCharacterSectionsProfile(self.db.profile)
+        end
+        if not self.db.profile.professionSort then self.db.profile.professionSort = {} end
+        if not self.db.profile.professionSectionFilter then self.db.profile.professionSectionFilter = { sectionKey = "all" } end
+    elseif ns.UI_CreateCharacterSortDropdown then
+        if not self.db.profile.professionSort then self.db.profile.professionSort = {} end
+    end
+
+    -- PopulateContent parks every fixedHeader child in the recycle bin; re-adopt the cached title
+    -- card (sort + Columns buttons are its children) instead of building new frames each paint.
+    -- The sort button binds the profile tables at creation, so a profile switch / reset rebuilds it.
+    -- Chrome and the accent-coloured title are baked in at creation (theme, Classic, accent): a
+    -- change builds the header once more, as Currency and Gear do.
+    local headerSig = ((ns.UI_IsLightMode and ns.UI_IsLightMode()) and "light" or "dark")
+        .. "|" .. ((ns.UI_IsClassicMode and ns.UI_IsClassicMode()) and "classic" or "modern")
+        .. "|" .. tostring(GetAccentHexColor())
+    local hdrCache = mf and mf._profFixedHeaderCache
+    if hdrCache and (hdrCache.dbSortTable ~= self.db.profile.professionSort
+        or hdrCache.dbSectionFilter ~= self.db.profile.professionSectionFilter
+        or hdrCache.sig ~= headerSig) then
+        hdrCache = nil
+    end
+
+    local titleCard, filterBtn
+    if hdrCache and hdrCache.titleCard then
+        titleCard = hdrCache.titleCard
+        filterBtn = hdrCache.filterBtn
+        titleCard:SetParent(headerParent)
+        RebindProfessionsTitleText(titleCard, hdrCache.textContainer, subLine, profToolbarReserve)
+        if hdrCache.sortBtn then hdrCache.sortBtn:Show() end
+        if filterBtn then filterBtn:Show() end
+    else
+    local headerIcon, textContainer
+    titleCard, headerIcon, textContainer = ns.UI_CreateStandardTabTitleCard(headerParent, {
         tabKey = "professions",
         titleText = "|cff" .. GetAccentHexColor() .. ((ns.L and ns.L["YOUR_PROFESSIONS"]) or "Warband Professions") .. "|r",
         subtitleText = subLine,
         textRightInset = profToolbarReserve,
-    }))
-    if chrome and ns.UI_AnchorTabTitleCard then
-        ns.UI_AnchorTabTitleCard(titleCard, chrome)
-    else
-        titleCard:SetPoint("TOPLEFT", contentSide, -headerYOffset)
-        titleCard:SetPoint("TOPRIGHT", -contentSide, -headerYOffset)
-    end
-
-    -- Midnight-only expansion data (no toolbar selector).
-    self.db.profile.professionExpansionFilter = "Midnight"
+    })
 
     local toolbarLeft = titleCard
 
     local sortBtn
     if ns.UI_CreateCharacterTabAdvancedFilterButton then
-        if ns.CharacterService and ns.CharacterService.EnsureCustomCharacterSectionsProfile then
-            ns.CharacterService:EnsureCustomCharacterSectionsProfile(self.db.profile)
-        end
         local sortOptions = (ns.UI_BuildCharacterSortOptions and ns.UI_BuildCharacterSortOptions())
             or {}
-        if not self.db.profile.professionSort then self.db.profile.professionSort = {} end
-        if not self.db.profile.professionSectionFilter then self.db.profile.professionSectionFilter = { sectionKey = "all" } end
         sortBtn = ns.UI_CreateCharacterTabAdvancedFilterButton(titleCard, {
             sortOptions = sortOptions,
             dbSortTable = self.db.profile.professionSort,
@@ -222,7 +263,6 @@ function WarbandNexus:DrawProfessionsTab(parent)
     elseif ns.UI_CreateCharacterSortDropdown then
         local sortOptions = (ns.UI_BuildCharacterSortOptions and ns.UI_BuildCharacterSortOptions())
             or {}
-        if not self.db.profile.professionSort then self.db.profile.professionSort = {} end
         sortBtn = ns.UI_CreateCharacterSortDropdown(titleCard, sortOptions, self.db.profile.professionSort, function()
             WarbandNexus:SendMessage(E.UI_MAIN_REFRESH_REQUESTED, { skipCooldown = true })
         end, "professions")
@@ -232,7 +272,7 @@ function WarbandNexus:DrawProfessionsTab(parent)
         end
     end
 
-    local filterBtn = ns.UI_CreateTitleToolbarTextButton(titleCard, {
+    filterBtn = ns.UI_CreateTitleToolbarTextButton(titleCard, {
         preset = "columns",
         localeKey = "COLUMNS_BUTTON",
         onClick = function(btn)
@@ -247,6 +287,27 @@ function WarbandNexus:DrawProfessionsTab(parent)
     })
     if filterBtn and toolbarLeft then
         ns.UI_ChainTitleToolbarControl(titleCard, filterBtn, toolbarLeft)
+    end
+
+    if mf then
+        mf._profFixedHeaderCache = {
+            sig = headerSig,
+            titleCard = titleCard,
+            textContainer = textContainer,
+            sortBtn = sortBtn,
+            filterBtn = filterBtn,
+            dbSortTable = self.db.profile.professionSort,
+            dbSectionFilter = self.db.profile.professionSectionFilter,
+        }
+    end
+    end -- cached header
+
+    if chrome and ns.UI_AnchorTabTitleCard then
+        ns.UI_AnchorTabTitleCard(titleCard, chrome)
+    else
+        titleCard:ClearAllPoints()
+        titleCard:SetPoint("TOPLEFT", contentSide, -headerYOffset)
+        titleCard:SetPoint("TOPRIGHT", -contentSide, -headerYOffset)
     end
 
     if filterBtn and WarbandNexus._wnProfColumnPickerMenu and WarbandNexus._wnProfColumnPickerMenu:IsShown() then
