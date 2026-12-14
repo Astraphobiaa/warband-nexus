@@ -138,18 +138,27 @@ function ToastChrome.ApplyCompactIconBorder(iconSlot, iconTex, iconSize, accentR
 
     -- Same whole-pixel stroke as every WN border (UI_GetBorderThickness).
     local edgeSize = (ns.UI_GetBorderThickness and ns.UI_GetBorderThickness(iconSlot)) or 1
-    local border = CreateFrame("Frame", nil, iconSlot, "BackdropTemplate")
+    -- One border per icon slot: toast hosts are pooled, so the slot is painted again on reuse.
+    local border = iconSlot._wnIconBorder
+    if not border then
+        border = CreateFrame("Frame", nil, iconSlot, "BackdropTemplate")
+        iconSlot._wnIconBorder = border
+    end
     border:SetFrameLevel((iconSlot.GetFrameLevel and iconSlot:GetFrameLevel() or 2) + 2)
     border:SetSize(iconSize + edgeSize * 2, iconSize + edgeSize * 2)
+    border:ClearAllPoints()
     border:SetPoint("CENTER", iconTex, "CENTER", 0, 0)
     border:EnableMouse(false)
-    border:SetBackdrop({
-        bgFile = "Interface\\BUTTONS\\WHITE8X8",
-        edgeFile = "Interface\\BUTTONS\\WHITE8X8",
-        tile = false,
-        edgeSize = edgeSize,
-        insets = { left = edgeSize, right = edgeSize, top = edgeSize, bottom = edgeSize },
-    })
+    if border._wnEdgeSize ~= edgeSize then
+        border._wnEdgeSize = edgeSize
+        border:SetBackdrop({
+            bgFile = "Interface\\BUTTONS\\WHITE8X8",
+            edgeFile = "Interface\\BUTTONS\\WHITE8X8",
+            tile = false,
+            edgeSize = edgeSize,
+            insets = { left = edgeSize, right = edgeSize, top = edgeSize, bottom = edgeSize },
+        })
+    end
     border:SetBackdropColor(0, 0, 0, 0)
     border:SetBackdropBorderColor(r, g, b, 0.88)
 end

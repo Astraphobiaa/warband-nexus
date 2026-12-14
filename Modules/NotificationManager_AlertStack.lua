@@ -51,6 +51,69 @@ local RequestDismissToast
 local RemoveAlert
 local BeginDismissToast
 
+-- Toast host pool, one free list per layout kind ("compact", "full"). WoW never frees a frame,
+-- so a finished toast is kept for the next one instead of being parked in the recycle bin;
+-- ShowModalNotification repaints every layer and region on reuse. Past the cap the host is
+-- parked as before (at most NOTIFICATION_MAX_VISIBLE_ALERTS are alive at once, so it rarely is).
+local TOAST_HOST_POOL_CAP = 8
+local toastHostPool = { compact = {}, full = {} }
+-- Per-toast fields written by the paint, stack and dismiss code; a reused host starts with
+-- none of them, exactly like a new one.
+local TOAST_HOST_STATE_KEYS = {
+    "currentYOffset", "achievementID", "openTarget", "alertIndex",
+    "_toastLane", "_anchorPoint", "_baseX", "_baseY", "_anchorX", "_lastAnchorX", "_direction",
+    "_alertHeight", "_toastTier", "_toastWidth",
+    "_entranceStartY", "_entranceTargetY", "_entranceStartTime",
+    "isEntering", "isAnimating", "isClosing", "_removed",
+    "dismissTimer", "_dismissTimerPaused", "_dismissPausedRemaining", "_dismissDeadline",
+    "_effectTimer", "_entranceFxPlayed",
+    "_toastFxTier", "_toastFxIcon", "_toastFxBackdrop", "_toastFxAccent",
+    "_toastFxWidth", "_toastFxHeight", "_toastFxSheenPeak", "_toastFxSunScale",
+}
+
+---@param kind string "compact" | "full"
+---@return Frame host, boolean reused
+local function AcquireToastHost(kind, width, height)
+    local free = toastHostPool[kind]
+    local host = free and free[#free]
+    if host then
+        free[#free] = nil
+        for i = 1, #TOAST_HOST_STATE_KEYS do
+            host[TOAST_HOST_STATE_KEYS[i]] = nil
+        end
+        host._wnToastGen = (host._wnToastGen or 0) + 1
+        -- Back to the state CreateToastHost leaves a new host in (BeginDismissToast drops the
+        -- level and mouse; ShowModalNotification sets alpha, scale and points itself).
+        host:ClearAllPoints()
+        host:SetAlpha(1)
+        host:SetSize(width, height)
+        host:SetFrameStrata("HIGH")
+        host:SetFrameLevel(1000)
+        host:EnableMouse(true)
+        host:Show()
+        return host, true
+    end
+    host = ns.NotificationToastFactory:CreateToastHost(UIParent, width, height, { strata = "HIGH", frameLevel = 1000 })
+    host._wnPoolKind = kind
+    host._wnToastGen = 1
+    return host, false
+end
+
+---Keep a removed toast's host for reuse. Caller has hidden it and cleared its scripts.
+---@return boolean pooled false when the host has no kind or its free list is full
+local function ReleaseToastHost(host)
+    local free = host and toastHostPool[host._wnPoolKind]
+    if not free or #free >= TOAST_HOST_POOL_CAP then
+        return false
+    end
+    for i = 1, #free do
+        if free[i] == host then return true end
+    end
+    host:ClearAllPoints()
+    free[#free + 1] = host
+    return true
+end
+
 local function HasQueuedAlerts()
     return WarbandNexus.alertQueueHead <= #WarbandNexus.alertQueue
 end
@@ -146,6 +209,67 @@ local function NM_CreateToastFontString(parent, category, layer, colorType, prog
     return fs
 end
 
+-- Toast hosts are pooled, so their regions are too: one region per (frame, key), created on
+-- first use and handed back on reuse. A key always gets the same creation arguments, so a
+-- reused region only needs the per-toast state the paint code sets to be cleared first.
+-- HideToastRegions runs when the owning layer is reacquired; each acquire shows its region.
+local function GetToastRegionCache(frame)
+    local regions = frame._wnRegions
+    if not regions then
+        regions = {}
+        frame._wnRegions = regions
+    end
+    return regions
+end
+
+local function AcquireToastTexture(frame, key, layer, sublevel)
+    local regions = GetToastRegionCache(frame)
+    local tex = regions[key]
+    if not tex then
+        if sublevel then
+            tex = frame:CreateTexture(nil, layer, nil, sublevel)
+        else
+            tex = frame:CreateTexture(nil, layer)
+        end
+        regions[key] = tex
+        return tex
+    end
+    tex:ClearAllPoints()
+    tex:SetTexture(nil)
+    tex:SetTexCoord(0, 1, 0, 1)
+    tex:SetVertexColor(1, 1, 1, 1)
+    tex:SetDesaturated(false)
+    tex:SetBlendMode("BLEND")
+    tex:SetAlpha(1)
+    tex:Show()
+    return tex
+end
+
+local function AcquireToastFontString(frame, key, category, layer, progressLane)
+    local regions = GetToastRegionCache(frame)
+    local fs = regions[key]
+    if not fs then
+        fs = NM_CreateToastFontString(frame, category, layer, nil, progressLane)
+        regions[key] = fs
+        return fs
+    end
+    -- The compact layout reparents its header line to the content frame.
+    fs:SetParent(frame)
+    fs:ClearAllPoints()
+    fs:SetText("")
+    NM_ApplyToastFont(fs, category, progressLane)
+    fs:Show()
+    return fs
+end
+
+local function HideToastRegions(frame)
+    local regions = frame and frame._wnRegions
+    if not regions then return end
+    for _, region in pairs(regions) do
+        region:Hide()
+    end
+end
+
 -- Collection toasts: full card width. Progress lane (criteria / Traveler's Log): narrow criteria-bar sizing.
 local ALERT_HEIGHT = ToastPx(64)
 local ALERT_GAP = ToastPx(6)
@@ -224,7 +348,7 @@ local function NM_CreateAchievementShieldSlot(iconSlotCompact, points, accentRGB
     local hasPoints = numPts ~= nil and numPts > 0
     local atlas = hasPoints and ACHIEVEMENT_SHIELD_ATLAS_POINTS or ACHIEVEMENT_SHIELD_ATLAS_EMPTY
 
-    local shieldTex = iconSlotCompact:CreateTexture(nil, "ARTWORK")
+    local shieldTex = AcquireToastTexture(iconSlotCompact, "shieldTex", "ARTWORK")
     shieldTex:SetSize(ACHIEVEMENT_TOAST_SHIELD_ONLY_SIZE, ACHIEVEMENT_TOAST_SHIELD_ONLY_SIZE)
     shieldTex:SetPoint("CENTER", iconSlotCompact, "CENTER", 0, 0)
     local ok = pcall(function()
@@ -237,7 +361,7 @@ local function NM_CreateAchievementShieldSlot(iconSlotCompact, points, accentRGB
     shieldTex:SetAlpha(1)
 
     if hasPoints then
-        local ptsFs = NM_CreateToastFontString(iconSlotCompact, "body", "OVERLAY")
+        local ptsFs = AcquireToastFontString(iconSlotCompact, "shieldPts", "body", "OVERLAY")
         ptsFs:SetPoint("CENTER", shieldTex, "CENTER", 0, 1)
         ptsFs:SetJustifyH("CENTER")
         ptsFs:SetJustifyV("MIDDLE")
@@ -788,6 +912,7 @@ BeginDismissToast = function(toast)
         toast:SetFrameLevel(math.max(1, toast:GetFrameLevel() - 100))
     end
     local t0 = GetTime()
+    local toastGen = toast._wnToastGen
     toast:SetScript("OnUpdate", function(self, elapsed)
         local p = math.min(1, (GetTime() - t0) / TOAST_FADE_OUT_SEC)
         self:SetAlpha(math.max(0, 1 - p))
@@ -795,7 +920,8 @@ BeginDismissToast = function(toast)
             self:SetScript("OnUpdate", nil)
             self:SetAlpha(0)
             C_Timer.After(TOAST_COLLAPSE_DELAY_SEC, function()
-                if self and not self._removed then
+                -- Generation check: a pooled host may already be showing another toast.
+                if self and not self._removed and self._wnToastGen == toastGen then
                     RemoveAlert(self)
                 end
             end)
@@ -861,9 +987,18 @@ RemoveAlert = function(alert)
             break
         end
     end
+    -- A pooled host comes back as a new toast; a stale dismiss request must not close it.
+    for i = #dismissQueue, dismissQueueHead, -1 do
+        if dismissQueue[i] == alert then
+            table.remove(dismissQueue, i)
+        end
+    end
     
     alert:Hide()
-    do
+    if ns.NotificationToastFx and ns.NotificationToastFx.StopHostFx then
+        ns.NotificationToastFx.StopHostFx(alert)
+    end
+    if not ReleaseToastHost(alert) then
         local bin = ns.UI_RecycleBin
         if bin then alert:SetParent(bin) else alert:SetParent(nil) end
     end
@@ -912,6 +1047,11 @@ AS.NOTIFICATION_MAX_VISIBLE_ALERTS = NOTIFICATION_MAX_VISIBLE_ALERTS
 AS.EnqueueAlert = EnqueueAlert
 AS.ToastPx = ToastPx
 AS.NM_CreateToastFontString = NM_CreateToastFontString
+AS.AcquireToastTexture = AcquireToastTexture
+AS.AcquireToastFontString = AcquireToastFontString
+AS.HideToastRegions = HideToastRegions
+AS.AcquireToastHost = AcquireToastHost
+AS.ReleaseToastHost = ReleaseToastHost
 AS.NM_ToastFontSize = NM_ToastFontSize
 AS.NM_CreateAchievementShieldSlot = NM_CreateAchievementShieldSlot
 AS.NM_ResolveAchievementToastPoints = NM_ResolveAchievementToastPoints

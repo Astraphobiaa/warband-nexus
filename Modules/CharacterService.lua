@@ -1663,13 +1663,14 @@ local GOLD_MODES = { deposit = true, withdraw = true, both = true }
 ---@param charKey string
 ---@return boolean
 function CharacterService:IsCurrentCharacterKey(addon, charKey)
+    if issecretvalue and issecretvalue(charKey) then return false end
     if not charKey or charKey == "" then return false end
     local current = self:ResolveCharactersTableKey(addon)
     if not current and ns.Utilities and ns.Utilities.GetCharacterStorageKey then
         current = ns.Utilities:GetCharacterStorageKey(addon)
     end
+    if issecretvalue and issecretvalue(current) then return false end
     if not current or current == "" then return false end
-    if issecretvalue and (issecretvalue(current) or issecretvalue(charKey)) then return false end
     return CanonCharKey(current) == CanonCharKey(charKey)
 end
 

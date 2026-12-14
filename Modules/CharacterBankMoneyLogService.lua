@@ -259,7 +259,9 @@ end
 ---@param amountCopper number Amount in copper
 ---@param expectedCharMoney number|nil After-transfer character copper (prevents double-log from events)
 ---@param expectedWarbandMoney number|nil After-transfer warband copper
-function WarbandNexus:LogMoneyTransactionImmediate(txType, amountCopper, expectedCharMoney, expectedWarbandMoney)
+---@param gold table|nil Gold Management decision { source = "character"|"group"|"profile", target = copper }
+---       saved on the entry, so a report shows which target drove an automatic move
+function WarbandNexus:LogMoneyTransactionImmediate(txType, amountCopper, expectedCharMoney, expectedWarbandMoney, gold)
     if not txType or (txType ~= "deposit" and txType ~= "withdraw") or not amountCopper or amountCopper <= 0 then
         return
     end
@@ -275,6 +277,10 @@ function WarbandNexus:LogMoneyTransactionImmediate(txType, amountCopper, expecte
         characterName = GetCurrentCharacterLogLabel(),
         classFile = classFile,
     }
+    if type(gold) == "table" then
+        entry.goldSource = gold.source
+        entry.goldTarget = tonumber(gold.target)
+    end
     PushLogEntry(charKey, entry)
     if self.SendMessage then
         self:SendMessage(E.CHARACTER_BANK_MONEY_LOG_UPDATED, charKey)

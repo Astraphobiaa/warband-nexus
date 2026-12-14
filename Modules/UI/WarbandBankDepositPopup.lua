@@ -30,54 +30,69 @@ local CATEGORY_KEYS = {
     { key = "warbound",    icon = "Interface\\Icons\\INV_Chest_Plate_06",            locKey = "REAGENT_CAT_WARBOUND", default = "Warbound Gear (WuE)" },
 }
 
----Shows the Reagent Deposit configuration popup
----@param anchorFrame Frame|nil Optional frame to anchor near
-function WarbandNexus:ShowReagentDepositPopup(anchorFrame)
-    -- No account bank and no character reagent bank on this client (WoW Forever), so both
-    -- deposit destinations are dead. Stop at the entry point rather than failing deeper in.
-    if self.SupportsFeature and not self:SupportsFeature("warbandBank") then return end
-    local isPerChar = self.db.char.reagentDeposit and self.db.char.reagentDeposit.perCharacter or false
+--[[
+    One persistent shell, built once and re-shown (same pattern as CharacterSystemsPopup's Shell).
 
-    local profileDefaults = {
-        enabled           = true,
-        autoDepositOnOpen = false,
-        ignoreFood        = true,
-        destination       = "warband",
-        categories        = WarbandNexus:GetDefaultReagentCategories(),
-    }
+    A non-persistent external window builds a whole new dialog (header, overlay, content) on every
+    open and parks the old one in the recycle bin; frames are never freed, so each open leaked the
+    whole popup. The shell keeps its widgets and each open repaints their state. A theme change
+    rebuilds the shell once, because its chrome and separators were coloured at build time.
+]]
+-- One persistent shell per window name: ns.UI_AcquirePersistentWindow (WindowFactory.lua).
+local Shell = {}
+function Shell.Acquire(config) return ns.UI_AcquirePersistentWindow(config) end
 
-    if not self.db.profile.reagentDeposit then
-        self.db.profile.reagentDeposit = CopyTable(profileDefaults)
-    end
+local function SetToggle(cb, on)
+    on = on and true or false
+    cb:SetChecked(on)
+    if cb.checkTexture then cb.checkTexture:SetShown(on) end
+end
 
-    local settings
-    if isPerChar then
-        settings = self.db.char.reagentDeposit
+--- Every control from `s.settings` (open, and after the per-character switch).
+local function SyncDepositControls(s)
+    local settings = s.settings
+    SetToggle(s.enabledCB, settings.enabled)
+    SetToggle(s.autoCB, settings.autoDepositOnOpen)
+    SetToggle(s.ignoreFoodCB, settings.ignoreFood ~= false)
+    if settings.destination == "reagent" then
+        s.reagentRadio.innerDot:Show()
+        s.warbandRadio.innerDot:Hide()
     else
-        settings = self.db.profile.reagentDeposit
+        s.warbandRadio.innerDot:Show()
+        s.reagentRadio.innerDot:Hide()
     end
-    if not settings.categories then
-        settings.categories = CopyTable(profileDefaults.categories)
+    for k, cb in pairs(s.categoryCheckboxes) do
+        SetToggle(cb, settings.categories and settings.categories[k] ~= false)
     end
-    if settings.ignoreFood == nil then
-        settings.ignoreFood = true
-    end
+end
 
-    local dialog, contentFrame, header = CreateExternalWindow({
-        name = "WarbandBankDepositPopup",
-        title = (L and L["REAGENT_DEPOSIT_TITLE"]) or "Reagent Deposit Manager",
-        icon = ns.UI_GetIconFile("bag"),
-        width = 460,
-        height = 566,
-        preventDuplicates = true,
-        onClose = function()
-            if self.SendMessage then
-                self:SendMessage(E.REAGENT_DEPOSIT_CHANGED)
+local function UpdateDepositNowButtonState(s)
+    local depositNowBtn = s.depositNowBtn
+    local bankOpen = (WarbandNexus and WarbandNexus.bankIsOpen)
+    if bankOpen then
+        depositNowBtn:Enable()
+        depositNowBtn:SetAlpha(1.0)
+        depositNowBtn:SetScript("OnEnter", nil)
+        -- The shell outlives one open: drop the closed-bank tooltip a previous open left here.
+        depositNowBtn:SetScript("OnLeave", nil)
+    else
+        depositNowBtn:Disable()
+        depositNowBtn:SetAlpha(0.45)
+        depositNowBtn:SetScript("OnEnter", function(b)
+            if ns.UI_SafeSetGameTooltipOwner(b, "ANCHOR_TOP") then
+                local tr, tg, tb = 1, 0.82, 0.2
+                if ns.UI_GetTooltipDescColor then tr, tg, tb = ns.UI_GetTooltipDescColor() end
+                GameTooltip:SetText((L and L["REAGENT_DEPOSIT_BANK_CLOSED_TIP"]) or "Open your bank or Warband bank to deposit items now.", tr, tg, tb, 1, true)
+                GameTooltip:Show()
             end
-        end,
-    })
+        end)
+        depositNowBtn:SetScript("OnLeave", ns.UI_SafeHideGameTooltip)
+    end
+end
 
-    if not dialog then return end
+--- Static widgets, built once per shell. Handlers read `s.settings`, which each open re-points.
+local function BuildDepositContent(s)
+    local contentFrame = s.content
 
     -- One side pad for every popup (UI_LAYOUT.PAGE_STACK.SIDE); body starts one pad below the header.
     local pageStack = (ns.UI_LAYOUT and ns.UI_LAYOUT.PAGE_STACK) or {}
@@ -88,8 +103,9 @@ function WarbandNexus:ShowReagentDepositPopup(anchorFrame)
     local colW = math.floor((contentWidth - PADDING * 2) / 2)
 
     -- Master Enable Checkbox
-    local enabledCB = CreateThemedCheckbox(contentFrame, settings.enabled)
+    local enabledCB = CreateThemedCheckbox(contentFrame, s.settings.enabled)
     enabledCB:SetPoint("TOPLEFT", PADDING, -yOffset)
+    s.enabledCB = enabledCB
 
     local enabledLabel = FontManager:CreateFontString(contentFrame, "body", "OVERLAY")
     enabledLabel:SetPoint("LEFT", enabledCB, "RIGHT", 8, 0)
@@ -99,8 +115,9 @@ function WarbandNexus:ShowReagentDepositPopup(anchorFrame)
     yOffset = yOffset + 28
 
     -- Auto-deposit on Bank Open Checkbox
-    local autoCB = CreateThemedCheckbox(contentFrame, settings.autoDepositOnOpen)
+    local autoCB = CreateThemedCheckbox(contentFrame, s.settings.autoDepositOnOpen)
     autoCB:SetPoint("TOPLEFT", PADDING, -yOffset)
+    s.autoCB = autoCB
 
     local autoLabel = FontManager:CreateFontString(contentFrame, "body", "OVERLAY")
     autoLabel:SetPoint("LEFT", autoCB, "RIGHT", 8, 0)
@@ -120,8 +137,9 @@ function WarbandNexus:ShowReagentDepositPopup(anchorFrame)
     yOffset = yOffset + 28
 
     -- Ignore Food & Drinks Checkbox (including Warbound hearty meals)
-    local ignoreFoodCB = CreateThemedCheckbox(contentFrame, settings.ignoreFood ~= false)
+    local ignoreFoodCB = CreateThemedCheckbox(contentFrame, s.settings.ignoreFood ~= false)
     ignoreFoodCB:SetPoint("TOPLEFT", PADDING, -yOffset)
+    s.ignoreFoodCB = ignoreFoodCB
 
     local ignoreFoodLabel = FontManager:CreateFontString(contentFrame, "body", "OVERLAY")
     ignoreFoodLabel:SetPoint("LEFT", ignoreFoodCB, "RIGHT", 8, 0)
@@ -140,17 +158,15 @@ function WarbandNexus:ShowReagentDepositPopup(anchorFrame)
 
     yOffset = yOffset + 28
 
-    -- Per-character Checkbox
-    local perCharCB = CreateThemedCheckbox(contentFrame, isPerChar)
+    -- Per-character Checkbox (state and the name in its label are painted per open)
+    local perCharCB = CreateThemedCheckbox(contentFrame, false)
     perCharCB:SetPoint("TOPLEFT", PADDING, -yOffset)
+    s.perCharCB = perCharCB
 
-    local un = (ns.Utilities and ns.Utilities.GetLivePlayerDisplayName and ns.Utilities:GetLivePlayerDisplayName())
-        or UnitName("player")
-    local charName = (un and not (issecretvalue and issecretvalue(un))) and un or "?"
     local perCharLabel = FontManager:CreateFontString(contentFrame, "body", "OVERLAY")
     perCharLabel:SetPoint("LEFT", perCharCB, "RIGHT", 8, 0)
-    perCharLabel:SetText(string.format((L and L["REAGENT_DEPOSIT_CHAR_ONLY"]) or "Only For This Character (%s)", charName))
     ns.UI_SetTextColorRole(perCharLabel, "Bright")
+    s.perCharLabel = perCharLabel
 
     yOffset = yOffset + 32
 
@@ -171,8 +187,9 @@ function WarbandNexus:ShowReagentDepositPopup(anchorFrame)
 
     yOffset = yOffset + 24
 
-    local warbandRadio = ns.UI_CreateThemedRadioButton(contentFrame, settings.destination ~= "reagent")
+    local warbandRadio = ns.UI_CreateThemedRadioButton(contentFrame, s.settings.destination ~= "reagent")
     warbandRadio:SetPoint("TOPLEFT", PADDING, -yOffset)
+    s.warbandRadio = warbandRadio
 
     local warbandBtn = CreateButton(contentFrame, colW, 20, nil, nil, true)
     warbandBtn:SetPoint("TOPLEFT", PADDING, -yOffset)
@@ -183,8 +200,9 @@ function WarbandNexus:ShowReagentDepositPopup(anchorFrame)
     warbandLabel:SetText((L and L["REAGENT_DEPOSIT_DEST_WARBAND"]) or "Warband Bank (Account)")
     ns.UI_SetTextColorRole(warbandLabel, "Bright")
 
-    local reagentRadio = ns.UI_CreateThemedRadioButton(contentFrame, settings.destination == "reagent")
+    local reagentRadio = ns.UI_CreateThemedRadioButton(contentFrame, s.settings.destination == "reagent")
     reagentRadio:SetPoint("TOPLEFT", PADDING + colW, -yOffset)
+    s.reagentRadio = reagentRadio
 
     local reagentBtn = CreateButton(contentFrame, colW, 20, nil, nil, true)
     reagentBtn:SetPoint("TOPLEFT", PADDING + colW, -yOffset)
@@ -216,7 +234,7 @@ function WarbandNexus:ShowReagentDepositPopup(anchorFrame)
     warbandBtn:SetScript("OnClick", function()
         warbandRadio.innerDot:Show()
         reagentRadio.innerDot:Hide()
-        settings.destination = "warband"
+        s.settings.destination = "warband"
     end)
     warbandBtn:SetScript("OnEnter", function(b)
         local title = (L and L["REAGENT_DEPOSIT_DEST_WARBAND"]) or "Warband Bank (Account)"
@@ -229,7 +247,7 @@ function WarbandNexus:ShowReagentDepositPopup(anchorFrame)
     reagentBtn:SetScript("OnClick", function()
         reagentRadio.innerDot:Show()
         warbandRadio.innerDot:Hide()
-        settings.destination = "reagent"
+        s.settings.destination = "reagent"
     end)
     reagentBtn:SetScript("OnEnter", function(b)
         local title = (L and L["REAGENT_DEPOSIT_DEST_REAGENT"]) or "Personal Reagent Bank"
@@ -276,6 +294,7 @@ function WarbandNexus:ShowReagentDepositPopup(anchorFrame)
 
     -- Category Checkbox Grid (2 columns x 6 rows)
     local categoryCheckboxes = {}
+    s.categoryCheckboxes = categoryCheckboxes
     local rowH = 26
 
     for i = 1, #CATEGORY_KEYS do
@@ -285,7 +304,7 @@ function WarbandNexus:ShowReagentDepositPopup(anchorFrame)
         local posX = PADDING + (col * colW)
         local posY = yOffset + (row * rowH)
 
-        local isChecked = settings.categories[catDef.key] ~= false
+        local isChecked = s.settings.categories[catDef.key] ~= false
         local cb = CreateThemedCheckbox(contentFrame, isChecked)
         cb:SetPoint("TOPLEFT", posX, -posY)
 
@@ -303,7 +322,7 @@ function WarbandNexus:ShowReagentDepositPopup(anchorFrame)
         cb:SetScript("OnClick", function(self)
             local v = self:GetChecked() and true or false
             if self.checkTexture then self.checkTexture:SetShown(v) end
-            settings.categories[catDef.key] = v
+            s.settings.categories[catDef.key] = v
         end)
 
         categoryCheckboxes[catDef.key] = cb
@@ -313,7 +332,7 @@ function WarbandNexus:ShowReagentDepositPopup(anchorFrame)
         for k, cb in pairs(categoryCheckboxes) do
             cb:SetChecked(true)
             if cb.checkTexture then cb.checkTexture:SetShown(true) end
-            settings.categories[k] = true
+            s.settings.categories[k] = true
         end
     end)
 
@@ -321,41 +340,19 @@ function WarbandNexus:ShowReagentDepositPopup(anchorFrame)
         for k, cb in pairs(categoryCheckboxes) do
             cb:SetChecked(false)
             if cb.checkTexture then cb.checkTexture:SetShown(false) end
-            settings.categories[k] = false
+            s.settings.categories[k] = false
         end
     end)
 
     -- Bottom Action: Deposit Now Button
     local depositNowBtn = CreateButton(contentFrame, contentWidth - (PADDING * 2), 34)
     depositNowBtn:SetPoint("BOTTOM", contentFrame, "BOTTOM", 0, pageStack.BOTTOM_PAD or 12)
+    s.depositNowBtn = depositNowBtn
 
     local btnText = FontManager:CreateFontString(depositNowBtn, "subtitle", "OVERLAY")
     btnText:SetPoint("CENTER", 0, 0)
-    btnText:SetText((L and L["REAGENT_DEPOSIT_NOW"]) or "Deposit Items Now")
     ns.UI_SetTextColorRole(btnText, "Bright")
-
-    local function UpdateDepositNowButtonState()
-        local bankOpen = (WarbandNexus and WarbandNexus.bankIsOpen)
-        if bankOpen then
-            depositNowBtn:Enable()
-            depositNowBtn:SetAlpha(1.0)
-            depositNowBtn:SetScript("OnEnter", nil)
-        else
-            depositNowBtn:Disable()
-            depositNowBtn:SetAlpha(0.45)
-            depositNowBtn:SetScript("OnEnter", function(b)
-                if ns.UI_SafeSetGameTooltipOwner(b, "ANCHOR_TOP") then
-                    local tr, tg, tb = 1, 0.82, 0.2
-                    if ns.UI_GetTooltipDescColor then tr, tg, tb = ns.UI_GetTooltipDescColor() end
-                    GameTooltip:SetText((L and L["REAGENT_DEPOSIT_BANK_CLOSED_TIP"]) or "Open your bank or Warband bank to deposit items now.", tr, tg, tb, 1, true)
-                    GameTooltip:Show()
-                end
-            end)
-            depositNowBtn:SetScript("OnLeave", ns.UI_SafeHideGameTooltip)
-        end
-    end
-
-    UpdateDepositNowButtonState()
+    s.depositNowText = btnText
 
     depositNowBtn:SetScript("OnClick", function()
         if not WarbandNexus.bankIsOpen then return end
@@ -374,19 +371,19 @@ function WarbandNexus:ShowReagentDepositPopup(anchorFrame)
     enabledCB:SetScript("OnClick", function(self)
         local checked = self:GetChecked() and true or false
         if self.checkTexture then self.checkTexture:SetShown(checked) end
-        settings.enabled = checked
+        s.settings.enabled = checked
     end)
 
     autoCB:SetScript("OnClick", function(self)
         local checked = self:GetChecked() and true or false
         if self.checkTexture then self.checkTexture:SetShown(checked) end
-        settings.autoDepositOnOpen = checked
+        s.settings.autoDepositOnOpen = checked
     end)
 
     ignoreFoodCB:SetScript("OnClick", function(self)
         local checked = self:GetChecked() and true or false
         if self.checkTexture then self.checkTexture:SetShown(checked) end
-        settings.ignoreFood = checked
+        s.settings.ignoreFood = checked
     end)
 
     perCharCB:SetScript("OnClick", function(self)
@@ -394,31 +391,76 @@ function WarbandNexus:ShowReagentDepositPopup(anchorFrame)
         if self.checkTexture then self.checkTexture:SetShown(checked) end
         -- db.char writes live in WarbandBankDepositService (2026-10-22).
         if checked then
-            settings = WarbandNexus:SetReagentDepositPerCharacter(true, WarbandNexus.db.profile.reagentDeposit or profileDefaults) or settings
+            s.settings = WarbandNexus:SetReagentDepositPerCharacter(true, WarbandNexus.db.profile.reagentDeposit or s.profileDefaults) or s.settings
         else
-            settings = WarbandNexus:SetReagentDepositPerCharacter(false) or WarbandNexus.db.profile.reagentDeposit
+            s.settings = WarbandNexus:SetReagentDepositPerCharacter(false) or WarbandNexus.db.profile.reagentDeposit
         end
         -- Refresh UI
-        enabledCB:SetChecked(settings.enabled)
-        if enabledCB.checkTexture then enabledCB.checkTexture:SetShown(settings.enabled) end
-        autoCB:SetChecked(settings.autoDepositOnOpen)
-        if autoCB.checkTexture then autoCB.checkTexture:SetShown(settings.autoDepositOnOpen) end
-        local foodIgnored = (settings.ignoreFood ~= false)
-        ignoreFoodCB:SetChecked(foodIgnored)
-        if ignoreFoodCB.checkTexture then ignoreFoodCB.checkTexture:SetShown(foodIgnored) end
-        if settings.destination == "reagent" then
-            reagentRadio.innerDot:Show()
-            warbandRadio.innerDot:Hide()
-        else
-            warbandRadio.innerDot:Show()
-            reagentRadio.innerDot:Hide()
-        end
-        for k, cb in pairs(categoryCheckboxes) do
-            local on = settings.categories and settings.categories[k] ~= false
-            cb:SetChecked(on)
-            if cb.checkTexture then cb.checkTexture:SetShown(on) end
-        end
+        SyncDepositControls(s)
     end)
+end
 
-    dialog:Show()
+---Shows the Reagent Deposit configuration popup
+---@param anchorFrame Frame|nil Optional frame to anchor near
+function WarbandNexus:ShowReagentDepositPopup(anchorFrame)
+    -- No account bank and no character reagent bank on this client (WoW Forever), so both
+    -- deposit destinations are dead. Stop at the entry point rather than failing deeper in.
+    if self.SupportsFeature and not self:SupportsFeature("warbandBank") then return end
+    local isPerChar = self.db.char.reagentDeposit and self.db.char.reagentDeposit.perCharacter or false
+
+    local profileDefaults = {
+        enabled           = true,
+        autoDepositOnOpen = false,
+        ignoreFood        = true,
+        destination       = "warband",
+        categories        = WarbandNexus:GetDefaultReagentCategories(),
+    }
+
+    if not self.db.profile.reagentDeposit then
+        self.db.profile.reagentDeposit = CopyTable(profileDefaults)
+    end
+
+    local settings
+    if isPerChar then
+        settings = self.db.char.reagentDeposit
+    else
+        settings = self.db.profile.reagentDeposit
+    end
+    if not settings.categories then
+        settings.categories = CopyTable(profileDefaults.categories)
+    end
+    if settings.ignoreFood == nil then
+        settings.ignoreFood = true
+    end
+
+    local s, fresh = Shell.Acquire({
+        name = "WarbandBankDepositPopup",
+        title = (L and L["REAGENT_DEPOSIT_TITLE"]) or "Reagent Deposit Manager",
+        icon = ns.UI_GetIconFile("bag"),
+        width = 460,
+        height = 566,
+        preventDuplicates = true,
+        onClose = function()
+            if self.SendMessage then
+                self:SendMessage(E.REAGENT_DEPOSIT_CHANGED)
+            end
+        end,
+    })
+
+    if not s then return end
+    s.settings = settings
+    s.profileDefaults = profileDefaults
+    if fresh then BuildDepositContent(s) end
+
+    -- Per-open paint: every control the last open (or a click) may have left changed.
+    SyncDepositControls(s)
+    SetToggle(s.perCharCB, isPerChar)
+    local un = (ns.Utilities and ns.Utilities.GetLivePlayerDisplayName and ns.Utilities:GetLivePlayerDisplayName())
+        or UnitName("player")
+    local charName = (un and not (issecretvalue and issecretvalue(un))) and un or "?"
+    s.perCharLabel:SetText(string.format((L and L["REAGENT_DEPOSIT_CHAR_ONLY"]) or "Only For This Character (%s)", charName))
+    s.depositNowText:SetText((L and L["REAGENT_DEPOSIT_NOW"]) or "Deposit Items Now")
+    UpdateDepositNowButtonState(s)
+
+    s.dialog:Show()
 end
