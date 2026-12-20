@@ -557,6 +557,48 @@ local function IsWorldQuest(questID)
     return ok and result == true
 end
 
+-- Language-free Prey / Special Assignment checks (2026-12-20). Titles are localized, so the
+-- English title matches only work on English clients. Sources: Blizzard API docs 12.1.7
+-- (C_QuestLog.GetActivePreyQuest, Enum.QuestTagType.Prey / .Capstone) and warcraft.wiki.gg
+-- (Special Assignments are "capstone world quests"; QuestTagInfo tagID 286 "Capstone World Quest").
+local QUEST_TAG_ID_CAPSTONE_WORLD_QUEST = 286
+
+local function GetQuestTagInfoSafe(questID)
+    if not questID or not C_QuestLog or not C_QuestLog.GetQuestTagInfo then return nil end
+    local ok, info = pcall(C_QuestLog.GetQuestTagInfo, questID)
+    if ok and type(info) == "table" then return info end
+    return nil
+end
+
+local function GetActivePreyQuestID()
+    if not C_QuestLog or not C_QuestLog.GetActivePreyQuest then return nil end
+    local ok, questID = pcall(C_QuestLog.GetActivePreyQuest)
+    if not ok or IsSecretValue(questID) or type(questID) ~= "number" or questID <= 0 then return nil end
+    return questID
+end
+
+---@param activePreyQuestID number|nil from GetActivePreyQuestID (read once per scan)
+local function IsPreyQuest(questID, activePreyQuestID)
+    if not questID then return false end
+    if activePreyQuestID and questID == activePreyQuestID then return true end
+    local preyType = Enum and Enum.QuestTagType and Enum.QuestTagType.Prey
+    if not preyType then return false end
+    local info = GetQuestTagInfoSafe(questID)
+    local wqType = info and info.worldQuestType
+    return wqType ~= nil and not IsSecretValue(wqType) and wqType == preyType
+end
+
+local function IsSpecialAssignmentQuest(questID)
+    local info = GetQuestTagInfoSafe(questID)
+    if not info then return false end
+    local tagID, wqType = info.tagID, info.worldQuestType
+    if tagID ~= nil and not IsSecretValue(tagID) and tagID == QUEST_TAG_ID_CAPSTONE_WORLD_QUEST then
+        return true
+    end
+    local capstoneType = Enum and Enum.QuestTagType and Enum.QuestTagType.Capstone
+    return capstoneType ~= nil and wqType ~= nil and not IsSecretValue(wqType) and wqType == capstoneType
+end
+
 local function IsCalling(questID)
     if not C_QuestLog or not C_QuestLog.IsQuestCalling then return false end
     local ok, result = pcall(C_QuestLog.IsQuestCalling, questID)
@@ -674,6 +716,14 @@ local function DetermineQuestCategory(questID, questTitle, flags)
         end
     end
 
+    -- Tag-based detection works on every client language; titles below are the English fallback.
+    if flags.isSpecialAssignment then
+        return "assignments"
+    end
+    if flags.isPrey then
+        return "weeklyQuests"
+    end
+
     local lowerTitle = ""
     if type(questTitle) == "string" and not IsSecretValue(questTitle) and questTitle ~= "" then
         lowerTitle = questTitle:lower()
@@ -750,6 +800,7 @@ function WarbandNexus:ScanMidnightQuests()
     }
 
     local addedIDs = {}
+    local activePreyQuestID = GetActivePreyQuestID()
 
     local function AddQuest(questID, mapID, zoneName, questInfo, forceCategory)
         if type(questID) ~= "number" or questID <= 0 or addedIDs[questID] then
@@ -770,8 +821,11 @@ function WarbandNexus:ScanMidnightQuests()
         local isBounty = (type(questInfo) == "table" and questInfo.isBounty == true)
         local isCampaign = (type(questInfo) == "table" and questInfo.campaignID and questInfo.campaignID > 0)
         local isBonusObjective = (type(questInfo) == "table" and questInfo.isBonusObjective == true)
+        local isPrey = IsPreyQuest(questID, activePreyQuestID)
 
         local category = forceCategory or DetermineQuestCategory(questID, title, {
+            isPrey          = isPrey,
+            isSpecialAssignment = IsSpecialAssignmentQuest(questID),
             isWorldQuest    = isWQ,
             isWeekly        = isWeekly,
             isDaily         = isDaily,
@@ -803,8 +857,8 @@ function WarbandNexus:ScanMidnightQuests()
         local questDesc = known and known.description or nil
         local displayTitle = (known and known.title) or title
 
-        -- Prey hunt auto-enrichment (dynamic quests with "Prey:" prefix)
-        if not known and title:lower():find("prey:", 1, true) then
+        -- Prey hunt auto-enrichment (tag / active prey quest; English "Prey:" prefix as fallback)
+        if not known and (isPrey or title:lower():find("prey:", 1, true)) then
             questIcon = questIcon or "Interface\\Icons\\Ability_Hunter_KillCommand"
             questDesc = questDesc or "Prey hunt contract. Defeat enemies to track and fight your target."
         end
@@ -981,7 +1035,7 @@ function WarbandNexus:ScanMidnightQuests()
                         local bTitle = GetQuestTitle(bi.questID, bi)
                         local lt = type(bTitle) == "string" and bTitle:lower() or ""
                         local isWQ = IsWorldQuest(bi.questID)
-                        if lt:find("assignment", 1, true) then
+                        if IsSpecialAssignmentQuest(bi.questID) or lt:find("assignment", 1, true) then
                             AddQuest(bi.questID, parentID, "Quel'Thalas", bi, "assignments")
                         elseif not isWQ then
                             AddQuest(bi.questID, parentID, "Quel'Thalas", bi)
@@ -1015,9 +1069,11 @@ function WarbandNexus:ScanMidnightQuests()
                 -- Never use info.title raw (may be secret); GetQuestTitle normalizes + fallback
                 local title = GetQuestTitle(info.questID, info)
                 local lTitle = title:lower()
-                local isPrey = lTitle:find("prey:", 1, true) or lTitle:find("prey hunt", 1, true)
+                local isPrey = IsPreyQuest(info.questID, activePreyQuestID)
+                    or lTitle:find("prey:", 1, true) or lTitle:find("prey hunt", 1, true)
                 local isMidnightSA = (inMidnight or inMidnightParent)
-                    and (lTitle:find("special assignment", 1, true) or lTitle:find("assignment:", 1, true))
+                    and (IsSpecialAssignmentQuest(info.questID)
+                        or lTitle:find("special assignment", 1, true) or lTitle:find("assignment:", 1, true))
 
                 if inMidnight or isPrey or isMidnightSA then
                     local zoneName = (entryMapID and MIDNIGHT_MAPS[entryMapID]) or ""
