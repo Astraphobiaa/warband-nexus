@@ -706,9 +706,9 @@ function WarbandNexus:HasActiveWeeklyPlan(characterName, characterRealm)
         return nil
     end
 
-    local getKey = ns.Utilities and ns.Utilities.GetCharacterKey
-    if getKey then
-        local pk = getKey(characterName, characterRealm)
+    local U = ns.Utilities
+    if U and U.GetCharacterKey then
+        local pk = U:GetCharacterKey(characterName, characterRealm)
         local vlist = pk and self._weeklyVaultPlansByCharKey and self._weeklyVaultPlansByCharKey[pk]
         if vlist then
             for i = 1, #vlist do

@@ -54,7 +54,12 @@ local function BaseNs()
     ns.IsDebugModeEnabled = function() return false end
     ns.Profiler = { enabled = false, CAT = {}, Start = function() end, Stop = function() end, SliceLabel = function() return "" end }
     ns.Utilities = {
-        GetCharacterKey = function() return "Alpha-Kazzak" end,
+        -- Method like the real one: a dot call (no self) raised in-game and aborted the P0 init batch,
+        -- so the collection store never loaded and every reload rescanned all collections.
+        GetCharacterKey = function(self)
+            assert(type(self) == "table", "Utilities:GetCharacterKey must be called as a method")
+            return "Alpha-Kazzak"
+        end,
         GetCharacterStorageKey = function() return "Player-3674-0000000A" end,
         GetCanonicalCharacterKey = function(_, k) return k end,
         IsModuleEnabled = function() return true end,
