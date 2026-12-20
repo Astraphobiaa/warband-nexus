@@ -537,6 +537,10 @@ local RefreshButtonSettings = function()
         S.menuFrame = nil
     end
     ApplyTheme()
+    if S.button then
+        local buttonPx = GetButtonPixelSize()
+        S.button:SetSize(buttonPx, buttonPx)
+    end
     ApplyButtonVisibility(false)
     if tableWasShown and S.button and S.button:IsShown() then
         RefreshTable()
@@ -547,7 +551,8 @@ function M.BuildButton()
     if S.button then return end
 
     local btn = CreateFrame("Button", "WarbandNexusVaultButton", UIParent, "BackdropTemplate")
-    btn:SetSize(BUTTON_SIZE, BUTTON_SIZE)
+    local buttonPx = GetButtonPixelSize()
+    btn:SetSize(buttonPx, buttonPx)
     btn:SetClampedToScreen(true)
     btn:SetFrameStrata("MEDIUM")
     btn:SetFrameLevel(50)

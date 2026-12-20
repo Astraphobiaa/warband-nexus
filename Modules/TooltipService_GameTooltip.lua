@@ -1269,8 +1269,10 @@ function GT.InitializeGameTooltipHook(service)
             end
         end
 
-        -- Container collectible drops (paragon caches, etc.)
-        if itemID and (tooltip == GameTooltip or tooltip == ItemRefTooltip) then
+        -- Container collectible drops (paragon caches, etc.); Settings > Show Container Contents.
+        local dropsProfile = WarbandNexus and WarbandNexus.db and WarbandNexus.db.profile
+        local showContainerDrops = not dropsProfile or dropsProfile.showTooltipContainerDrops ~= false
+        if showContainerDrops and itemID and (tooltip == GameTooltip or tooltip == ItemRefTooltip) then
             local sourceDB = ns.CollectibleSourceDB
             if sourceDB and sourceDB.containers then
                 local containerData = sourceDB.containers[itemID]

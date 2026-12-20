@@ -265,6 +265,8 @@ local defaults = {
         showItemCount = true, -- legacy fallback when showTooltipItemCount is nil
         showTooltipItemCount = true,
         showTooltipItemID = true,
+        --- Item tooltips: list the collectibles a container can give (owned ones get a checkmark).
+        showTooltipContainerDrops = true,
         --- Characters tab: summed gold per section header (last recorded value per character).
         showSectionGoldTotal = true,
         recipeCompanionEnabled = true,
