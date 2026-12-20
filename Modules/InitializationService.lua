@@ -210,10 +210,15 @@ function InitializationService:InitializeCoreInfrastructure(addon)
             if addon and addon.InitializeDailyQuestManager then
                 addon:InitializeDailyQuestManager()
             end
+        end, "P0:DailyQuestManager")
+
+        -- Own SafeInit: an error in another P0 init must not skip the collection store load. An empty
+        -- RAM store rescans everything on every reload and SaveCollectionStore refuses to persist it.
+        SafeInit(function()
             if addon and addon.InitializeCollectionCache then
                 addon:InitializeCollectionCache()
             end
-        end, "P0:LightweightInits")
+        end, "P0:CollectionCache")
 
         -- Character Tracking Confirmation: Check for new characters (same delay + retry)
         -- After /reload, GetNormalizedRealmName() can be empty briefly; deciding then used GetRealmName-only

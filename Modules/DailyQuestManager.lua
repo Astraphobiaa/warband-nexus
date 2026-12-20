@@ -31,14 +31,15 @@ local function SyncDailyQuestPlanIndexes()
     local db = WarbandNexus.db
     if not db or not db.global or not db.global.plans then return end
     local plans = db.global.plans
-    local getKey = ns.Utilities and ns.Utilities.GetCharacterKey
-    if not getKey then return end
+    local U = ns.Utilities
+    if not (U and U.GetCharacterKey) then return end
 
     for i = 1, #plans do
         local p = plans[i]
         if p and p.type == "daily_quests" then
             WarbandNexus._hasDailyQuestPlanCache = true
-            local pk = getKey(p.characterName, p.characterRealm)
+            -- Method call: a dot call passed the name as self and raised, aborting the P0 init batch.
+            local pk = U:GetCharacterKey(p.characterName, p.characterRealm)
             if pk and pk ~= "" then
                 local arr = idx[pk]
                 if not arr then
@@ -63,9 +64,9 @@ local function FindDailyPlanForCharacter(characterName, characterRealm)
     local db = WarbandNexus.db
     if not db or not db.global or not db.global.plans then return nil end
     local plans = db.global.plans
-    local getKey = ns.Utilities and ns.Utilities.GetCharacterKey
-    if not getKey then return nil end
-    local pk = getKey(characterName, characterRealm)
+    local U = ns.Utilities
+    if not (U and U.GetCharacterKey) then return nil end
+    local pk = U:GetCharacterKey(characterName, characterRealm)
     local list = GetDailyQuestPlansForCharKey(pk)
     if list then
         for i = 1, #list do
