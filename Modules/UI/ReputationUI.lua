@@ -622,6 +622,10 @@ end
 -- Phase 2.4: Cache for filtered search results
 local cachedSearchText = nil
 local cachedFilteredResults = {} -- [headerName|scope|searchText] = filteredFactionList
+-- Entries since the last wipe. Every typed prefix adds one per header and nothing but a
+-- WN_REPUTATION_* message cleared them, so a long search session grew the table without bound.
+local cachedFilteredCount = 0
+local CACHED_FILTERED_MAX = 256
 
 -- Aggregate snapshot cache (header groups + AW/CB split); invalidated on WN_REPUTATION_*.
 local charLookupScratch = {}
@@ -644,6 +648,7 @@ local function InvalidateRepDrawCaches()
             cachedFilteredResults[k] = nil
         end
     end
+    cachedFilteredCount = 0
     cachedSearchText = nil
 end
 
@@ -2143,6 +2148,11 @@ function WarbandNexus:DrawReputationList(container, width)
             end
         end
 
+        if cachedFilteredCount >= CACHED_FILTERED_MAX then
+            if table_wipe then table_wipe(cachedFilteredResults) else cachedFilteredResults = {} end
+            cachedFilteredCount = 0
+        end
+        cachedFilteredCount = cachedFilteredCount + 1
         cachedFilteredResults[cacheKey] = {
             searchText = searchTextKey,
             filteredList = filtered

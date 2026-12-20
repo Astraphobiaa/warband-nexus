@@ -262,44 +262,28 @@ local HEADER_STRIP_OPTS = {
     labelColorFn = HeaderLabelInk,
 }
 
-function WarbandNexus:ShowCharacterBankMoneyLogPopup()
-    local dialog, contentFrame = CreateExternalWindow({
-        name = "CharacterBankMoneyLogPopup",
-        title = (ns.L and ns.L["MONEY_LOGS_TITLE"]) or "Money Logs",
-        icon = ns.UI_GetIconFile("money_gold"),
-        width = WINDOW_W,
-        height = WINDOW_H,
-        preventDuplicates = true,
-    })
+--[[
+    One persistent shell, built once and re-shown (same pattern as CharacterSystemsPopup's Shell).
 
-    if not dialog then return end
+    A non-persistent external window builds a whole new dialog (header, overlay, content) on every
+    open and parks the old one in the recycle bin; frames are never freed, so each open leaked the
+    whole popup, tab bar, both tables and every row. The shell keeps its widgets and row pools; each
+    open repaints the tab. A theme change rebuilds the shell once, because its chrome, tab buttons
+    and header rows were coloured at build time.
+]]
+-- One persistent shell per window name: ns.UI_AcquirePersistentWindow (WindowFactory.lua).
+local Shell = {}
+function Shell.Acquire(config) return ns.UI_AcquirePersistentWindow(config) end
 
-    if dialog.SetSize then
-        dialog:SetSize(WINDOW_W, WINDOW_H)
-    end
-
-    local children = { contentFrame:GetChildren() }
-    local bin = ns.UI_RecycleBin
-    for i = 1, #children do
-        children[i]:Hide()
-        if bin then children[i]:SetParent(bin) else children[i]:SetParent(nil) end
-    end
-
-    local charKey = (ns.CharacterService and ns.CharacterService.ResolveSubsidiaryCharacterKey and WarbandNexus
-        and ns.CharacterService:ResolveSubsidiaryCharacterKey(WarbandNexus, nil))
-        or (ns.Utilities and ns.Utilities.GetCharacterStorageKey and ns.Utilities:GetCharacterStorageKey(WarbandNexus))
-        or nil
+--- Tab bar, both table panels, scroll hosts and row pools: built once per shell.
+local function BuildMoneyLogContent(s)
+    local dialog, contentFrame = s.dialog, s.content
     local headerHeight = TABLE.HEADER_H.text
     local rowHeight = TABLE.ROW_H.compact
     local rowSpacing = 2
-    moneyLogCharKey = charKey
-    ApplyMoneyLogColumnLabels(LOG_COLS)
-    ApplyMoneyLogColumnLabels(SUM_COLS)
-    -- Pools live per open: the scroll children are rebuilt with the dialog content.
+    -- Pools live with the shell: each paint reuses rows by index and hides the rest.
     local logRowPool = TK.CreateRowPool(rowHeight)
     local contribRowPool = TK.CreateRowPool(rowHeight)
-
-    dialog._moneyLogTab = dialog._moneyLogTab or "all"
 
     -- DATA HELPERS
     local function getFilteredEntries(filter)
@@ -806,24 +790,73 @@ function WarbandNexus:ShowCharacterBankMoneyLogPopup()
         end)
     end
 
-    dialog:SetScript("OnShow", refreshCurrentTab)
+    -- The shell re-shows on every open: keep the factory's OnShow (click-outside overlay) and
+    -- repaint the current tab after it.
+    local baseOnShow = dialog:GetScript("OnShow")
+    dialog:SetScript("OnShow", function(...)
+        if baseOnShow then baseOnShow(...) end
+        refreshCurrentTab()
+    end)
     -- Theme refresh hooks (ns.CharacterBankMoneyLogPopup.RefreshTheme): header ink + row ink repaint.
     dialog._wnMoneyLogHeaderStrips = { logHeaderStrip, contribHeaderStrip }
     dialog._wnMoneyLogRefresh = refreshCurrentTab
+    s.switchTab = switchTab
 
+    local oldOnHide = dialog:GetScript("OnHide")
+    dialog:SetScript("OnHide", function()
+        if oldOnHide then oldOnHide() end
+        WarbandNexus.UnregisterMessage(dialog, E.CHARACTER_BANK_MONEY_LOG_UPDATED)
+    end)
+end
+
+function WarbandNexus:ShowCharacterBankMoneyLogPopup()
+    local charKey = (ns.CharacterService and ns.CharacterService.ResolveSubsidiaryCharacterKey and WarbandNexus
+        and ns.CharacterService:ResolveSubsidiaryCharacterKey(WarbandNexus, nil))
+        or (ns.Utilities and ns.Utilities.GetCharacterStorageKey and ns.Utilities:GetCharacterStorageKey(WarbandNexus))
+        or nil
+    -- Set before the shell shows: a reused shell paints from its OnShow.
+    moneyLogCharKey = charKey
+    ApplyMoneyLogColumnLabels(LOG_COLS)
+    ApplyMoneyLogColumnLabels(SUM_COLS)
+
+    local wasBuilt = ns.UI_GetPersistentWindow and ns.UI_GetPersistentWindow("CharacterBankMoneyLogPopup")
+    if wasBuilt and not wasBuilt.dialog:IsShown() then
+        -- Every open starts on "All", as a freshly built window did.
+        wasBuilt.dialog._moneyLogTab = "all"
+    end
+
+    local s, fresh = Shell.Acquire({
+        name = "CharacterBankMoneyLogPopup",
+        title = (ns.L and ns.L["MONEY_LOGS_TITLE"]) or "Money Logs",
+        icon = ns.UI_GetIconFile("money_gold"),
+        width = WINDOW_W,
+        height = WINDOW_H,
+        preventDuplicates = true,
+    })
+
+    if not s then return end
+    local dialog = s.dialog
+
+    if fresh then
+        if dialog.SetSize then
+            dialog:SetSize(WINDOW_W, WINDOW_H)
+        end
+        dialog._moneyLogTab = dialog._moneyLogTab or "all"
+        BuildMoneyLogContent(s)
+    end
+
+    local refreshCurrentTab = dialog._wnMoneyLogRefresh
     WarbandNexus.UnregisterMessage(dialog, E.CHARACTER_BANK_MONEY_LOG_UPDATED)
     WarbandNexus.RegisterMessage(dialog, E.CHARACTER_BANK_MONEY_LOG_UPDATED, function()
         if dialog:IsShown() then
             refreshCurrentTab()
         end
     end)
-    local oldOnHide = dialog:GetScript("OnHide")
-    dialog:SetScript("OnHide", function()
-        if oldOnHide then oldOnHide() end
-        WarbandNexus.UnregisterMessage(dialog, E.CHARACTER_BANK_MONEY_LOG_UPDATED)
-    end)
 
-    switchTab(dialog._moneyLogTab or "all")
+    -- A reused shell already painted from its OnShow (Acquire showed it).
+    if fresh then
+        s.switchTab(dialog._moneyLogTab or "all")
+    end
     dialog:Show()
 end
 

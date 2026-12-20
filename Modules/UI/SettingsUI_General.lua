@@ -97,6 +97,13 @@ function M.AppendGeneralPanel(ctx)
             set = function(value) WarbandNexus.db.profile.showTooltipItemID = value end,
         },
         {
+            key = "showTooltipContainerDrops",
+            label = (ns.L and ns.L["CONFIG_SHOW_TOOLTIP_CONTAINER_DROPS"]) or "Show Container Contents",
+            tooltip = (ns.L and ns.L["CONFIG_SHOW_TOOLTIP_CONTAINER_DROPS_DESC"]) or "List the mounts, pets and toys a container item can give in its tooltip, with a checkmark on the ones you already own.",
+            get = function() return WarbandNexus.db.profile.showTooltipContainerDrops ~= false end,
+            set = function(value) WarbandNexus.db.profile.showTooltipContainerDrops = value end,
+        },
+        {
             key = "showSectionGoldTotal",
             label = (ns.L and ns.L["CONFIG_SECTION_GOLD_TOTAL"]) or "Section Gold Total",
             tooltip = (ns.L and ns.L["CONFIG_SECTION_GOLD_TOTAL_DESC"]) or "Show the summed gold of each section on its header in the Characters tab. Uses the last amount recorded for each character, so a character you have not played since installing adds nothing.",

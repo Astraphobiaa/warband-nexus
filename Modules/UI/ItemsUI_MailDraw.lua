@@ -151,7 +151,7 @@ local function MailHeaderLabel(msg, scannedAt)
     local sender = (MS and MS.ResolveDisplaySender and MS.ResolveDisplaySender(msg)) or msg.sender or "?"
     local parts = { sender }
     local subject = msg.subject
-    if type(subject) == "string" and subject ~= "" and not (issecretvalue and issecretvalue(subject)) then
+    if not (issecretvalue and issecretvalue(subject)) and type(subject) == "string" and subject ~= "" then
         parts[#parts + 1] = Dim(subject)
     end
     local label = table.concat(parts, "  -  ")
@@ -447,8 +447,8 @@ function WarbandNexus:DrawMailResults(parent, yOffset, width, searchText)
     -- Every path drops the last draw's scroll updater, or scrolling an empty card repaints old rows.
     if mainFrame and VLM and VLM.ClearVirtualScroll then VLM.ClearVirtualScroll(mainFrame) end
     if shownMails == 0 then
-        local searching = type(searchText) == "string" and searchText ~= ""
-            and not (issecretvalue and issecretvalue(searchText))
+        local searching = not (issecretvalue and issecretvalue(searchText))
+            and type(searchText) == "string" and searchText ~= ""
         if B.SearchStateManager then B.SearchStateManager:UpdateResults("items", 0) end
         if searching and #characters > 0 then
             return B.ShowItemsSearchEmptyState(parent, searchText, yOffset)

@@ -234,6 +234,8 @@ local function CreateExternalWindow(config)
     local titleText = FontManager:CreateFontString(header, FontManager:GetFontRole("windowChromeTitle"), "OVERLAY")
     titleText:SetPoint("LEFT", iconFrame, "RIGHT", 10, 0)
     titleText:SetText(config.title)
+    -- Persistent shells re-title on reuse (CharacterSystemsPopup: one shell per popup kind).
+    dialog._wnTitleText = titleText
     if ns.UI_SetTextColorRole then
         ns.UI_SetTextColorRole(titleText, "Bright")
     else
@@ -783,7 +785,76 @@ end
 
 -- NAMESPACE EXPORTS
 
+--[[
+    Persistent windows: one shell per window name, built once and re-shown.
+
+    A non-persistent CreateExternalWindow builds a whole new dialog (header, click-outside overlay,
+    content) on every open and parks the old one in the recycle bin; frames are never freed, so
+    every open leaked a window. A caller that keeps its content on the returned shell builds it
+    once (`fresh`) and repaints it on later opens. A theme, classic-mode or accent change lets the
+    shell go once and builds a new one, because its chrome was coloured at build time.
+]]
+local persistentShells = {}
+
+local function PersistentShellThemeStamp()
+    local addon = ns.WarbandNexus
+    local profile = addon and addon.db and addon.db.profile
+    local classic = ns.UI_IsClassicMode and ns.UI_IsClassicMode()
+    local colors = ns.UI_COLORS or COLORS
+    local ac = colors and colors.accent
+    return (profile and profile.themeMode or "") .. (classic and ":classic" or "")
+        .. (ac and (":" .. ac[1] .. "," .. ac[2] .. "," .. ac[3]) or "")
+end
+
+--- The persistent shell for `config.name`, shown; nil while it is already open (as
+--- preventDuplicates did). Reuse re-titles and, when config carries width and height, re-sizes it.
+---@param config ExternalWindowConfig
+---@return table|nil shell { dialog, content, stamp } -- callers cache their widgets on it
+---@return boolean|nil fresh true when the caller has to build the content
+local function AcquirePersistentWindow(config)
+    local s = persistentShells[config.name]
+    if s and s.dialog:IsShown() then return nil end
+    local stamp = PersistentShellThemeStamp()
+    if s and s.stamp ~= stamp then
+        -- Built under another theme: let it go once and build fresh.
+        local d = s.dialog
+        d:Hide()
+        local bin = ns.UI_RecycleBin
+        local overlay = d._clickOutsideFrame
+        if overlay then
+            overlay:SetScript("OnMouseDown", nil)
+            if bin then overlay:SetParent(bin) end
+        end
+        if ns.UI_UnregisterScaledFrame then ns.UI_UnregisterScaledFrame(d) end
+        if ns.WindowManager and ns.WindowManager.Unregister then ns.WindowManager:Unregister(d) end
+        if bin then d:SetParent(bin) end
+        s = nil
+        persistentShells[config.name] = nil
+    end
+    if s then
+        if config.width and config.height then s.dialog:SetSize(config.width, config.height) end
+        local titleText = s.dialog._wnTitleText
+        if titleText then
+            titleText:SetText(config.title)
+            if ns.UI_SetTextColorRole then ns.UI_SetTextColorRole(titleText, "Bright") end
+        end
+        s.dialog:Show()
+        return s, false
+    end
+    config.persistent = true
+    local dialog, content = CreateExternalWindow(config)
+    if not dialog or not content then return nil end
+    s = { dialog = dialog, content = content, stamp = stamp }
+    persistentShells[config.name] = s
+    return s, true
+end
+
 ns.UI_CreateExternalWindow = CreateExternalWindow
+ns.UI_AcquirePersistentWindow = AcquirePersistentWindow
+--- The cached persistent shell for `name`, or nil before its first open.
+function ns.UI_GetPersistentWindow(name)
+    return persistentShells[name]
+end
 ns.UI_RefreshExternalWindowChrome = RefreshExternalWindowChrome
 ns.UI_ShowAchievementPopup = ShowAchievementPopup
 ns.UI_HideAchievementPopup = HideAchievementPopup

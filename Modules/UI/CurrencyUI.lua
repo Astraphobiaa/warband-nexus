@@ -1546,6 +1546,42 @@ function WarbandNexus:RedrawCurrencyResultsOnly(animateHeight)
     end
 end
 
+-- Toolbar autoWidth padding for the ShowZero button; passed at creation and reused on relabel.
+local SHOW_ZERO_BTN_PAD_H = 12
+
+---Set the ShowZero toolbar label; `fitWidth` re-applies autoWidth (a fresh build sizes to its text).
+local function SetCurrencyShowZeroLabel(btn, showZero, fitWidth)
+    local text = showZero and ((ns.L and ns.L["CURRENCY_HIDE_EMPTY"]) or "Hide Empty") or ((ns.L and ns.L["CURRENCY_SHOW_EMPTY"]) or "Show Empty")
+    local fs = btn._toolbarLabel
+    if fs then
+        fs:SetText(text)
+    elseif btn._wnBlizzardButton and btn.SetText then
+        btn:SetText(text)
+        fs = btn.GetFontString and btn:GetFontString()
+    end
+    if fitWidth and fs and fs.GetStringWidth then
+        local w = fs:GetStringWidth()
+        if w and w > 0 then btn:SetWidth(w + SHOW_ZERO_BTN_PAD_H * 2) end
+    end
+end
+
+---Reused search box: show the saved query, as a fresh build seeds it (initialValue). A hide during
+---the debounce window cancels the pending callback, so the box can hold text the query never got.
+local function SyncCurrencySearchBoxText(searchBox, query)
+    local placeholder = searchBox._wnSearchPlaceholder
+    local edit = placeholder and placeholder:GetParent()
+    if not edit or not edit.GetText or (edit.HasFocus and edit:HasFocus()) then return end
+    if SafeLower(edit:GetText()) == query then return end
+    edit:SetText(query)
+    if query == "" then placeholder:Show() else placeholder:Hide() end
+end
+
+---Hide a superseded cached header (theme / Classic / accent changed) before it is rebuilt.
+local function HideCurrencyFixedHeader(hdrCache)
+    if hdrCache.titleCard then hdrCache.titleCard:Hide() end
+    if hdrCache.searchBox then hdrCache.searchBox:Hide() end
+end
+
 -- CURRENCY TAB WRAPPER (Fixes focus issue)
 
 function WarbandNexus:DrawCurrencyTab(parent)
@@ -1667,28 +1703,54 @@ function WarbandNexus:DrawCurrencyTab(parent)
     local currencyToolbarReserve = (ns.UI_ComputeTitleToolbarReserve and ns.UI_ComputeTitleToolbarReserve({
         tm.actionW or 100,
     })) or 118
-    local titleCard, _, _, _, _ = ns.UI_CreateStandardTabTitleCard(headerParent, {
+    -- Header chrome is built once and re-placed on every paint (Statistics / Reputation pattern):
+    -- PopulateContent parks fixedHeader children in the recycle bin, so building them per paint
+    -- leaked a title card, ShowZero button and search box on every repaint.
+    -- Chrome baked in at creation (theme, Classic, accent): a change builds the header once more (Gear).
+    local headerSig = ((ns.UI_IsLightMode and ns.UI_IsLightMode()) and "light" or "dark")
+        .. "|" .. ((ns.UI_IsClassicMode and ns.UI_IsClassicMode()) and "classic" or "modern")
+        .. "|" .. hexColor
+    local hdrCache = mf and mf._currencyFixedHeaderCache
+    if hdrCache and hdrCache.sig ~= headerSig then
+        HideCurrencyFixedHeader(hdrCache)
+        mf._currencyFixedHeaderCache = nil
+        hdrCache = nil
+    end
+    local titleCard, showZeroBtn
+    if hdrCache and hdrCache.titleCard then
+        titleCard = hdrCache.titleCard
+        showZeroBtn = hdrCache.showZeroBtn
+        -- Re-bind per-paint state so the reused header matches a fresh build.
+        if hdrCache.subtitleFs then hdrCache.subtitleFs:SetText(subtitle) end
+        if showZeroBtn then
+            SetCurrencyShowZeroLabel(showZeroBtn, showZero, true)
+            if moduleEnabled then showZeroBtn:Show() else showZeroBtn:Hide() end
+        end
+    else
+    local newTitleCard, _, _, _, subtitleFs = ns.UI_CreateStandardTabTitleCard(headerParent, {
         tabKey = "currency",
         titleText = "|cff" .. hexColor .. ((ns.L and ns.L["CURRENCY_TITLE"]) or "Currency Tracker") .. "|r",
         subtitleText = subtitle,
         textRightInset = currencyToolbarReserve,
     })
-    headerYOffset = ns.UI_PageStack_Place(chrome, titleCard)
-    
-    local showZeroBtn = ns.UI_CreateTitleToolbarTextButton(titleCard, {
+    titleCard = newTitleCard
+
+    showZeroBtn = ns.UI_CreateTitleToolbarTextButton(titleCard, {
         preset = "action",
         autoWidth = true,
+        padH = SHOW_ZERO_BTN_PAD_H,
         text = showZero and ((ns.L and ns.L["CURRENCY_HIDE_EMPTY"]) or "Hide Empty") or ((ns.L and ns.L["CURRENCY_SHOW_EMPTY"]) or "Show Empty"),
     })
     if showZeroBtn then
         ns.UI_AnchorTitleToolbarControlRight(titleCard, showZeroBtn)
         if not moduleEnabled then showZeroBtn:Hide() end
+        -- Reads the saved flag: the button outlives this paint, a captured local would go stale.
         showZeroBtn:SetScript("OnClick", function(btn)
-            showZero = not showZero
-            self.db.profile.currencyShowZero = showZero
-            if btn._toolbarLabel then
-                btn._toolbarLabel:SetText(showZero and ((ns.L and ns.L["CURRENCY_HIDE_EMPTY"]) or "Hide Empty") or ((ns.L and ns.L["CURRENCY_SHOW_EMPTY"]) or "Show Empty"))
-            end
+            local nextShowZero = self.db.profile.currencyShowZero
+            if nextShowZero == nil then nextShowZero = true end
+            nextShowZero = not nextShowZero
+            self.db.profile.currencyShowZero = nextShowZero
+            SetCurrencyShowZeroLabel(btn, nextShowZero, false)
             WarbandNexus:SendMessage(E.UI_MAIN_REFRESH_REQUESTED, {
                 tab = "currency",
                 skipCooldown = true,
@@ -1696,6 +1758,11 @@ function WarbandNexus:DrawCurrencyTab(parent)
             })
         end)
     end
+
+    hdrCache = { sig = headerSig, titleCard = titleCard, subtitleFs = subtitleFs, showZeroBtn = showZeroBtn }
+    if mf then mf._currencyFixedHeaderCache = hdrCache end
+    end
+    headerYOffset = ns.UI_PageStack_Place(chrome, titleCard)
 
     if ns.UI_HideTitleCardExpandCollapseControls then
         ns.UI_HideTitleCardExpandCollapseControls(parent)
@@ -1709,6 +1776,8 @@ function WarbandNexus:DrawCurrencyTab(parent)
             ns.UI_HideTitleCardExpandCollapseControls(parent)
         end
         if ns.UI_CommitTabFixedHeader then ns.UI_CommitTabFixedHeader(mf, headerYOffset) elseif fixedHeader then fixedHeader:SetHeight(headerYOffset) end
+        -- No search row on this paint: a cached box must not stay up from an earlier one.
+        if hdrCache.searchBox then hdrCache.searchBox:Hide() end
         local CreateDisabledCard = ns.UI_CreateDisabledModuleCard
         local cardHeight = CreateDisabledCard(parent, bodyTop, (ns.L and ns.L["CURRENCY_DISABLED_TITLE"]) or "Currency Tracking")
         return bodyTop + cardHeight
@@ -1718,23 +1787,35 @@ function WarbandNexus:DrawCurrencyTab(parent)
         if ns.UI_CommitTabFixedHeader then ns.UI_CommitTabFixedHeader(mf, headerYOffset) elseif fixedHeader then fixedHeader:SetHeight(headerYOffset) end
         local UI_CreateLoadingStateCard = ns.UI_CreateLoadingStateCard
         if UI_CreateLoadingStateCard then
+            if hdrCache.searchBox then hdrCache.searchBox:Hide() end
             local newYOffset = UI_CreateLoadingStateCard(parent, bodyTop, ns.CurrencyLoadingState, (ns.L and ns.L["CURRENCY_LOADING_TITLE"]) or "Loading Currency Data")
             return newYOffset
         end
     end
     
-    -- Search Box (in fixedHeader - non-scrolling)
+    -- Search Box (in fixedHeader - non-scrolling). Cached with the title card: its callback reads
+    -- self and this paint's results parent (hdrCache.resultsParent, refreshed every paint), and its
+    -- text is re-seeded from the saved query below.
+    hdrCache.resultsParent = parent
+    local searchBox = hdrCache.searchBox
+    if searchBox then
+        SyncCurrencySearchBoxText(searchBox, SearchStateManager:GetQuery("currency"))
+    else
     local CreateSearchBox = ns.UI_CreateSearchBox
     local currencySearchText = SearchStateManager:GetQuery("currency")
-    
-    local searchBox = CreateSearchBox(headerParent, contentWidth, (ns.L and ns.L["CURRENCY_SEARCH"]) or "Search currencies...", function(text)
+
+    searchBox = CreateSearchBox(headerParent, contentWidth, (ns.L and ns.L["CURRENCY_SEARCH"]) or "Search currencies...", function(text)
         SearchStateManager:SetSearchQuery("currency", text)
-        if parent.resultsContainer then
-            SearchResultsRenderer:PrepareContainer(parent.resultsContainer)
+        local resultsParent = hdrCache.resultsParent
+        if resultsParent and resultsParent.resultsContainer then
+            SearchResultsRenderer:PrepareContainer(resultsParent.resultsContainer)
             self:RedrawCurrencyResultsOnly(false)
         end
     end, nil, currencySearchText, "currency")
-    
+    hdrCache.searchBox = searchBox
+    end
+    searchBox:Show()
+
     headerYOffset = ns.UI_PageStack_Place(chrome, searchBox, PAGE_STACK.SEARCH_HEIGHT or 32)
     
     -- Set fixedHeader height so scroll area starts below it

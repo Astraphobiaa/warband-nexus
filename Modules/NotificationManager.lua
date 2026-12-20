@@ -374,6 +374,7 @@ local function NM_IgnoreParentAlpha(fxFrame)
 end
 
 ---Sun-like radial burst + warm full-panel wash on toast appear.
+---Built once per host (hosts are pooled) and replayed with this toast's size and peaks.
 local function NM_PlayToastSunGlow(toastHost, toastWidth, toastHeight)
     if not toastHost or not toastWidth or not toastHeight then
         return
@@ -388,103 +389,122 @@ local function NM_PlayToastSunGlow(toastHost, toastWidth, toastHeight)
     end
     local washPeak = NM_SUN_WASH_PEAK * sunScaleMult
     local corePeak = math.min(1, NM_SUN_CORE_PEAK * sunScaleMult)
-
-    local fxRoot = NMToastLayer(toastHost, toastWidth, toastHeight)
-    fxRoot:SetFrameLevel(3)
-    fxRoot:SetAllPoints(toastHost)
-    fxRoot:SetClipsChildren(true)
-    fxRoot:EnableMouse(false)
-    NM_IgnoreParentAlpha(fxRoot)
-
-    local wash = fxRoot:CreateTexture(nil, "ARTWORK", nil, 0)
-    wash:SetAllPoints(fxRoot)
-    wash:SetTexture("Interface\\BUTTONS\\WHITE8X8")
-    wash:SetBlendMode("ADD")
-    wash:SetVertexColor(NM_SUN_WASH_RGB[1], NM_SUN_WASH_RGB[2], NM_SUN_WASH_RGB[3], 1)
-
     local sunSize = math.floor(math.max(toastWidth, toastHeight) * 1.25)
-    local sunHost = NMToastLayer(fxRoot, sunSize, sunSize)
-    sunHost:SetPoint("CENTER", fxRoot, "CENTER", 0, 0)
 
-    local sunHalo = sunHost:CreateTexture(nil, "BACKGROUND", nil, -1)
-    sunHalo:SetSize(sunSize * 1.35, sunSize * 1.35)
-    sunHalo:SetPoint("CENTER", sunHost, "CENTER", 0, 0)
-    sunHalo:SetTexture("Interface\\Cooldown\\star4")
-    sunHalo:SetBlendMode("ADD")
-    sunHalo:SetVertexColor(NM_SUN_WASH_RGB[1], NM_SUN_WASH_RGB[2], NM_SUN_WASH_RGB[3], 0.85)
+    local fx = toastHost._wnSunFx
+    if fx then
+        fx.ag:Stop()
+        fx.root:SetSize(toastWidth, toastHeight)
+        fx.root:SetFrameLevel(3)
+        fx.root:Show()
+    else
+        fx = {}
+        local fxRoot = NMToastLayer(toastHost, toastWidth, toastHeight)
+        fxRoot:SetFrameLevel(3)
+        fxRoot:SetAllPoints(toastHost)
+        fxRoot:SetClipsChildren(true)
+        fxRoot:EnableMouse(false)
+        NM_IgnoreParentAlpha(fxRoot)
+        fx.root = fxRoot
 
-    local sunCore = sunHost:CreateTexture(nil, "ARTWORK", nil, 1)
-    sunCore:SetSize(sunSize * 0.72, sunSize * 0.72)
-    sunCore:SetPoint("CENTER", sunHost, "CENTER", 0, 0)
-    sunCore:SetTexture("Interface\\Cooldown\\star4")
-    sunCore:SetBlendMode("ADD")
-    sunCore:SetVertexColor(NM_SUN_CORE_RGB[1], NM_SUN_CORE_RGB[2], NM_SUN_CORE_RGB[3], 1)
+        local wash = fxRoot:CreateTexture(nil, "ARTWORK", nil, 0)
+        wash:SetAllPoints(fxRoot)
+        wash:SetTexture("Interface\\BUTTONS\\WHITE8X8")
+        wash:SetBlendMode("ADD")
+        wash:SetVertexColor(NM_SUN_WASH_RGB[1], NM_SUN_WASH_RGB[2], NM_SUN_WASH_RGB[3], 1)
 
-    fxRoot:SetAlpha(0)
-    sunHost:SetAlpha(0)
+        local sunHost = NMToastLayer(fxRoot, sunSize, sunSize)
+        sunHost:SetPoint("CENTER", fxRoot, "CENTER", 0, 0)
+        fx.sunHost = sunHost
 
-    local ag = fxRoot:CreateAnimationGroup()
-    ag:SetScript("OnFinished", function()
-        fxRoot:Hide()
-    end)
+        local sunHalo = sunHost:CreateTexture(nil, "BACKGROUND", nil, -1)
+        sunHalo:SetPoint("CENTER", sunHost, "CENTER", 0, 0)
+        sunHalo:SetTexture("Interface\\Cooldown\\star4")
+        sunHalo:SetBlendMode("ADD")
+        sunHalo:SetVertexColor(NM_SUN_WASH_RGB[1], NM_SUN_WASH_RGB[2], NM_SUN_WASH_RGB[3], 0.85)
+        fx.sunHalo = sunHalo
 
-    local washIn = ag:CreateAnimation("Alpha")
-    washIn:SetTarget(fxRoot)
-    washIn:SetFromAlpha(0)
-    washIn:SetToAlpha(washPeak)
-    washIn:SetDuration(0.09)
-    washIn:SetSmoothing("OUT")
+        local sunCore = sunHost:CreateTexture(nil, "ARTWORK", nil, 1)
+        sunCore:SetPoint("CENTER", sunHost, "CENTER", 0, 0)
+        sunCore:SetTexture("Interface\\Cooldown\\star4")
+        sunCore:SetBlendMode("ADD")
+        sunCore:SetVertexColor(NM_SUN_CORE_RGB[1], NM_SUN_CORE_RGB[2], NM_SUN_CORE_RGB[3], 1)
+        fx.sunCore = sunCore
 
-    local sunIn = ag:CreateAnimation("Alpha")
-    sunIn:SetTarget(sunHost)
-    sunIn:SetFromAlpha(0)
-    sunIn:SetToAlpha(corePeak)
-    sunIn:SetDuration(0.07)
-    sunIn:SetSmoothing("OUT")
+        local ag = fxRoot:CreateAnimationGroup()
+        ag:SetScript("OnFinished", function()
+            fxRoot:Hide()
+        end)
+        fx.ag = ag
 
-    local sunScale = ag:CreateAnimation("Scale")
-    sunScale:SetTarget(sunHost)
-    sunScale:SetOrigin("CENTER", 0, 0)
-    sunScale:SetScale(1.55, 1.55)
-    sunScale:SetDuration(0.48)
-    sunScale:SetSmoothing("OUT")
+        fx.washIn = ag:CreateAnimation("Alpha")
+        fx.washIn:SetTarget(fxRoot)
+        fx.washIn:SetFromAlpha(0)
+        fx.washIn:SetDuration(0.09)
+        fx.washIn:SetSmoothing("OUT")
 
-    local washHold = ag:CreateAnimation("Alpha")
-    washHold:SetTarget(fxRoot)
-    washHold:SetFromAlpha(washPeak)
-    washHold:SetToAlpha(washPeak * 0.78)
-    washHold:SetDuration(0.14)
-    washHold:SetStartDelay(0.09)
-    washHold:SetSmoothing("NONE")
+        fx.sunIn = ag:CreateAnimation("Alpha")
+        fx.sunIn:SetTarget(sunHost)
+        fx.sunIn:SetFromAlpha(0)
+        fx.sunIn:SetDuration(0.07)
+        fx.sunIn:SetSmoothing("OUT")
 
-    local sunHold = ag:CreateAnimation("Alpha")
-    sunHold:SetTarget(sunHost)
-    sunHold:SetFromAlpha(corePeak)
-    sunHold:SetToAlpha(corePeak * 0.55)
-    sunHold:SetDuration(0.16)
-    sunHold:SetStartDelay(0.07)
-    sunHold:SetSmoothing("NONE")
+        local sunScale = ag:CreateAnimation("Scale")
+        sunScale:SetTarget(sunHost)
+        sunScale:SetOrigin("CENTER", 0, 0)
+        sunScale:SetScale(1.55, 1.55)
+        sunScale:SetDuration(0.48)
+        sunScale:SetSmoothing("OUT")
 
-    local washOut = ag:CreateAnimation("Alpha")
-    washOut:SetTarget(fxRoot)
-    washOut:SetFromAlpha(washPeak * 0.78)
-    washOut:SetToAlpha(0)
-    washOut:SetDuration(0.4)
-    washOut:SetStartDelay(0.23)
-    washOut:SetSmoothing("IN")
+        fx.washHold = ag:CreateAnimation("Alpha")
+        fx.washHold:SetTarget(fxRoot)
+        fx.washHold:SetDuration(0.14)
+        fx.washHold:SetStartDelay(0.09)
+        fx.washHold:SetSmoothing("NONE")
 
-    local sunOut = ag:CreateAnimation("Alpha")
-    sunOut:SetTarget(sunHost)
-    sunOut:SetFromAlpha(corePeak * 0.55)
-    sunOut:SetToAlpha(0)
-    sunOut:SetDuration(0.42)
-    sunOut:SetStartDelay(0.2)
-    sunOut:SetSmoothing("IN")
+        fx.sunHold = ag:CreateAnimation("Alpha")
+        fx.sunHold:SetTarget(sunHost)
+        fx.sunHold:SetDuration(0.16)
+        fx.sunHold:SetStartDelay(0.07)
+        fx.sunHold:SetSmoothing("NONE")
 
-    ag:Play()
+        fx.washOut = ag:CreateAnimation("Alpha")
+        fx.washOut:SetTarget(fxRoot)
+        fx.washOut:SetToAlpha(0)
+        fx.washOut:SetDuration(0.4)
+        fx.washOut:SetStartDelay(0.23)
+        fx.washOut:SetSmoothing("IN")
+
+        fx.sunOut = ag:CreateAnimation("Alpha")
+        fx.sunOut:SetTarget(sunHost)
+        fx.sunOut:SetToAlpha(0)
+        fx.sunOut:SetDuration(0.42)
+        fx.sunOut:SetStartDelay(0.2)
+        fx.sunOut:SetSmoothing("IN")
+
+        toastHost._wnSunFx = fx
+        ToastFx.TrackHostFx(toastHost, ag, fxRoot)
+    end
+
+    fx.sunHost:SetSize(sunSize, sunSize)
+    fx.sunHalo:SetSize(sunSize * 1.35, sunSize * 1.35)
+    fx.sunCore:SetSize(sunSize * 0.72, sunSize * 0.72)
+    fx.washIn:SetToAlpha(washPeak)
+    fx.sunIn:SetToAlpha(corePeak)
+    fx.washHold:SetFromAlpha(washPeak)
+    fx.washHold:SetToAlpha(washPeak * 0.78)
+    fx.sunHold:SetFromAlpha(corePeak)
+    fx.sunHold:SetToAlpha(corePeak * 0.55)
+    fx.washOut:SetFromAlpha(washPeak * 0.78)
+    fx.sunOut:SetFromAlpha(corePeak * 0.55)
+
+    fx.root:SetAlpha(0)
+    fx.sunHost:SetAlpha(0)
+    fx.ag:Play()
 end
 
 ---White horizontal sweep across toast (custom band, clipped to frame).
+---Built once per host (hosts are pooled) and replayed with this toast's size and peak.
 local function NM_PlayToastSweepShine(toastHost, toastWidth, toastHeight)
     if not toastHost or not toastWidth or not toastHeight then
         return
@@ -493,66 +513,93 @@ local function NM_PlayToastSweepShine(toastHost, toastWidth, toastHeight)
         return
     end
 
-    local clipFrame = NMToastLayer(toastHost, toastWidth, toastHeight)
-    clipFrame:SetFrameLevel(4)
-    clipFrame:SetAllPoints(toastHost)
-    clipFrame:SetClipsChildren(true)
-    clipFrame:EnableMouse(false)
-    NM_IgnoreParentAlpha(clipFrame)
-
     local shineH = toastHeight
     local shineW = math.max(72, math.floor(toastWidth * NM_SHEEN_WIDTH_RATIO))
-    local shineHost = NMToastLayer(clipFrame, toastWidth, toastHeight)
-    shineHost:SetSize(shineW, shineH)
-    shineHost:SetPoint("LEFT", clipFrame, "LEFT", -shineW, 0)
 
-    local function addBand(width, alpha, relPoint, relTo, xOff)
-        local band = shineHost:CreateTexture(nil, "ARTWORK")
-        band:SetSize(width, shineH)
-        band:SetPoint(relPoint, relTo, relPoint, xOff, 0)
-        band:SetTexture("Interface\\BUTTONS\\WHITE8X8")
-        band:SetVertexColor(1, 1, 0.95, alpha)
-        band:SetBlendMode("ADD")
-        return band
+    local fx = toastHost._wnShineFx
+    if fx then
+        fx.ag:Stop()
+        fx.clip:SetSize(toastWidth, toastHeight)
+        fx.clip:SetFrameLevel(4)
+        fx.clip:Show()
+        fx.shineHost:ClearAllPoints()
+        fx.shineHost:SetAlpha(1)
+    else
+        fx = {}
+        local clipFrame = NMToastLayer(toastHost, toastWidth, toastHeight)
+        clipFrame:SetFrameLevel(4)
+        clipFrame:SetAllPoints(toastHost)
+        clipFrame:SetClipsChildren(true)
+        clipFrame:EnableMouse(false)
+        NM_IgnoreParentAlpha(clipFrame)
+        fx.clip = clipFrame
+
+        local shineHost = NMToastLayer(clipFrame, toastWidth, toastHeight)
+        fx.shineHost = shineHost
+
+        -- Bands are sized per play; anchors and the call shape are unchanged from the
+        -- per-toast version (wing calls pass their relative point as xOff, as they always did).
+        local function addBand(alpha, relPoint, relTo, xOff)
+            local band = shineHost:CreateTexture(nil, "ARTWORK")
+            band:SetPoint(relPoint, relTo, relPoint, xOff, 0)
+            band:SetTexture("Interface\\BUTTONS\\WHITE8X8")
+            band:SetVertexColor(1, 1, 0.95, alpha)
+            band:SetBlendMode("ADD")
+            return band
+        end
+
+        fx.core = addBand(1, "CENTER", shineHost, 0)
+        fx.wingL = addBand(0.5, "RIGHT", fx.core, "LEFT", 0)
+        fx.wingR = addBand(0.5, "LEFT", fx.core, "RIGHT", 0)
+
+        local ag = clipFrame:CreateAnimationGroup()
+        ag:SetScript("OnFinished", function()
+            clipFrame:Hide()
+        end)
+        fx.ag = ag
+
+        fx.move = ag:CreateAnimation("Translation")
+        fx.move:SetTarget(shineHost)
+        fx.move:SetSmoothing("IN_OUT")
+
+        fx.fadeIn = ag:CreateAnimation("Alpha")
+        fx.fadeIn:SetTarget(shineHost)
+        fx.fadeIn:SetFromAlpha(0)
+        fx.fadeIn:SetDuration(0.05)
+        fx.fadeIn:SetSmoothing("OUT")
+
+        fx.fadeOut = ag:CreateAnimation("Alpha")
+        fx.fadeOut:SetTarget(shineHost)
+        fx.fadeOut:SetToAlpha(0)
+        fx.fadeOut:SetDuration(0.16)
+        fx.fadeOut:SetSmoothing("IN")
+
+        toastHost._wnShineFx = fx
+        ToastFx.TrackHostFx(toastHost, ag, clipFrame)
     end
+
+    local shineHost = fx.shineHost
+    shineHost:SetSize(shineW, shineH)
+    shineHost:SetPoint("LEFT", fx.clip, "LEFT", -shineW, 0)
 
     local coreW = math.max(28, math.floor(shineW * 0.36))
     local wingW = math.max(22, math.floor((shineW - coreW) * 0.5))
-    local core = addBand(coreW, 1, "CENTER", shineHost, 0)
-    addBand(wingW, 0.5, "RIGHT", core, "LEFT", 0)
-    addBand(wingW, 0.5, "LEFT", core, "RIGHT", 0)
+    fx.core:SetSize(coreW, shineH)
+    fx.wingL:SetSize(wingW, shineH)
+    fx.wingR:SetSize(wingW, shineH)
 
     local travel = toastWidth + shineW
     local duration = 0.58
-    local ag = clipFrame:CreateAnimationGroup()
-    ag:SetScript("OnFinished", function()
-        clipFrame:Hide()
-    end)
+    fx.move:SetOffset(travel, 0)
+    fx.move:SetDuration(duration)
 
-    local move = ag:CreateAnimation("Translation")
-    move:SetTarget(shineHost)
-    move:SetOffset(travel, 0)
-    move:SetDuration(duration)
-    move:SetSmoothing("IN_OUT")
-
-    local fadeIn = ag:CreateAnimation("Alpha")
-    fadeIn:SetTarget(shineHost)
-    fadeIn:SetFromAlpha(0)
     local sheenPeak = (toastHost._toastFxSheenPeak and type(toastHost._toastFxSheenPeak) == "number")
         and toastHost._toastFxSheenPeak or NM_SHEEN_PEAK_ALPHA
-    fadeIn:SetToAlpha(sheenPeak)
-    fadeIn:SetDuration(0.05)
-    fadeIn:SetSmoothing("OUT")
+    fx.fadeIn:SetToAlpha(sheenPeak)
+    fx.fadeOut:SetFromAlpha(sheenPeak)
+    fx.fadeOut:SetStartDelay(math.max(0, duration - 0.1))
 
-    local fadeOut = ag:CreateAnimation("Alpha")
-    fadeOut:SetTarget(shineHost)
-    fadeOut:SetFromAlpha(sheenPeak)
-    fadeOut:SetToAlpha(0)
-    fadeOut:SetDuration(0.16)
-    fadeOut:SetStartDelay(math.max(0, duration - 0.1))
-    fadeOut:SetSmoothing("IN")
-
-    ag:Play()
+    fx.ag:Play()
 end
 
 local function NM_ResolveToastFxSize(toastHost, toastWidth, toastHeight)
@@ -832,8 +879,11 @@ end
 local function MaybeScheduleTryCounterCelebration(config, toastHost)
     if not config or not config.deferScreenFlash or not toastHost then return end
     local flashDelay = tonumber(TOAST_TRY_COUNTER_FLASH_DELAY_SEC) or 0.35
+    local toastGen = toastHost._wnToastGen
     C_Timer.After(flashDelay, function()
         if not WarbandNexus or not toastHost or toastHost._removed or toastHost.isClosing then return end
+        -- Pooled host: skip if it has been reused for another toast since.
+        if toastHost._wnToastGen ~= toastGen then return end
         if not toastHost:IsShown() or toastHost:GetAlpha() < 0.05 then return end
         WarbandNexus:PlayScreenFlash(0.6)
         local db = WarbandNexus.db and WarbandNexus.db.profile and WarbandNexus.db.profile.notifications
@@ -943,6 +993,27 @@ function ns.UI_OpenAchievementInJournal(achievementID)
     else
         NotifyDebug("no achievement open path available")
     end
+end
+
+---Layer `key` of a pooled toast host: built on first use, then re-anchored, resized and shown
+---with its regions hidden, so the paint below starts from the same state as a new layer.
+local function NM_ToastLayerPart(host, key, parent, width, height)
+    local layers = host._wnLayers
+    if not layers then
+        layers = {}
+        host._wnLayers = layers
+    end
+    local layer = layers[key]
+    if not layer then
+        layer = NMToastLayer(parent, width, height)
+        layers[key] = layer
+        return layer
+    end
+    layer:ClearAllPoints()
+    layer:SetSize(width or 1, height or 1)
+    layer:Show()
+    AS.HideToastRegions(layer)
+    return layer
 end
 
 ---Left-click target for a toast: Blizzard achievement UI, or the Traveler's Log tab of the
@@ -1078,7 +1149,8 @@ function WarbandNexus:ShowModalNotification(config)
             iconTexture = AS.CRITERIA_TOAST_FALLBACK_ICON
         end
         local iconLaneWidth = ICON_SLOT_WIDTH_COMPACT
-        local compactPopup = ToastFactory:CreateToastHost(UIParent, popupWidthCompact, COMPACT_HEIGHT, { strata = "HIGH", frameLevel = 1000 })
+        -- Pooled host: every layer, region, script and field below is set again on reuse.
+        local compactPopup = AS.AcquireToastHost("compact", popupWidthCompact, COMPACT_HEIGHT)
         compactPopup:SetSize(popupWidthCompact, COMPACT_HEIGHT)
         compactPopup.currentYOffset = yOffset
         compactPopup.achievementID = config.achievementID
@@ -1093,26 +1165,31 @@ function WarbandNexus:ShowModalNotification(config)
         end
         
         -- Layer 0: effects (glow lines) behind the black frame
-        local effectsFrameCompact = NMToastLayer(compactPopup, popupWidthCompact, COMPACT_HEIGHT)
+        local effectsFrameCompact = NM_ToastLayerPart(compactPopup, "effects", compactPopup, popupWidthCompact, COMPACT_HEIGHT)
         effectsFrameCompact:SetFrameLevel(0)
         effectsFrameCompact:SetAllPoints(compactPopup)
         -- Layer 1: black background on top of effects
-        local backdropFrameCompact = NMToastLayer(compactPopup, popupWidthCompact, COMPACT_HEIGHT)
+        local backdropFrameCompact = NM_ToastLayerPart(compactPopup, "backdrop", compactPopup, popupWidthCompact, COMPACT_HEIGHT)
         backdropFrameCompact:SetFrameLevel(1)
         backdropFrameCompact:SetAllPoints(compactPopup)
         backdropFrameCompact:EnableMouse(false)
-        backdropFrameCompact:SetBackdrop({
-            bgFile = "Interface\\BUTTONS\\WHITE8X8",
-            edgeFile = "Interface\\BUTTONS\\WHITE8X8",
-            tile = false,
-            edgeSize = (ns.UI_GetBorderThickness and ns.UI_GetBorderThickness(backdropFrameCompact)) or 1,
-            insets = { left = 1, right = 1, top = 1, bottom = 1 },
-        })
+        -- The backdrop is identical for every toast but its edge; rebuild only when that changes.
+        local edgeSizeCompact = (ns.UI_GetBorderThickness and ns.UI_GetBorderThickness(backdropFrameCompact)) or 1
+        if backdropFrameCompact._wnEdgeSize ~= edgeSizeCompact then
+            backdropFrameCompact._wnEdgeSize = edgeSizeCompact
+            backdropFrameCompact:SetBackdrop({
+                bgFile = "Interface\\BUTTONS\\WHITE8X8",
+                edgeFile = "Interface\\BUTTONS\\WHITE8X8",
+                tile = false,
+                edgeSize = edgeSizeCompact,
+                insets = { left = 1, right = 1, top = 1, bottom = 1 },
+            })
+        end
         backdropFrameCompact:SetBackdropColor(NM_GetElevatedBackdropFillRGBA())
         ToastChrome.ApplyCompactBackdropChrome(backdropFrameCompact, titleColor, 0.38)
         
         -- Layer 2: icon slot (always reserved so stacked toasts share one left gutter)
-        local iconSlotCompact = NMToastLayer(compactPopup, iconLaneWidth, COMPACT_HEIGHT)
+        local iconSlotCompact = NM_ToastLayerPart(compactPopup, "iconSlot", compactPopup, iconLaneWidth, COMPACT_HEIGHT)
         iconSlotCompact:SetFrameLevel(2)
         iconSlotCompact:SetPoint("LEFT", compactPopup, "LEFT", laneIconLeadingPad, 0)
 
@@ -1122,7 +1199,7 @@ function WarbandNexus:ShowModalNotification(config)
             local achPts = AS.NM_ResolveAchievementToastPoints(config)
             iconCompact = AS.NM_CreateAchievementShieldSlot(iconSlotCompact, achPts, titleColor)
         else
-        iconCompact = iconSlotCompact:CreateTexture(nil, "ARTWORK")
+        iconCompact = AS.AcquireToastTexture(iconSlotCompact, "icon", "ARTWORK")
         iconCompact:SetSize(iconSizeCompact, iconSizeCompact)
         iconCompact:SetPoint("CENTER", iconSlotCompact, "CENTER", 0, 0)
         -- Use resolved atlas/fileID locals (IsAtlasName promotes config.icon â†’ iconAtlas; compact must not read config.iconAtlas only).
@@ -1147,7 +1224,7 @@ function WarbandNexus:ShowModalNotification(config)
         end
         
         -- Content frame (right): text only
-        local contentFrameCompact = NMToastLayer(compactPopup, 1, COMPACT_HEIGHT)
+        local contentFrameCompact = NM_ToastLayerPart(compactPopup, "content", compactPopup, 1, COMPACT_HEIGHT)
         contentFrameCompact:SetFrameLevel(2)
         contentFrameCompact:SetPoint("TOP", compactPopup, "TOP", 0, 0)
         contentFrameCompact:SetPoint("BOTTOM", compactPopup, "BOTTOM", 0, 0)
@@ -1196,7 +1273,7 @@ function WarbandNexus:ShowModalNotification(config)
         local categoryFirstLayout = useTwoLineCard
         local titleLine, headerLine
         -- Sized by the SetPoint pair below and the explicit SetSize once textUseW/stackH exist.
-        local textGroup = NMToastLayer(contentFrameCompact)
+        local textGroup = NM_ToastLayerPart(compactPopup, "textGroup", contentFrameCompact)
         textGroup:SetFrameLevel(1)
         textGroup:SetPoint("TOPLEFT", contentFrameCompact, "TOPLEFT", 0, 0)
         textGroup:SetPoint("BOTTOMRIGHT", contentFrameCompact, "BOTTOMRIGHT", 0, 0)
@@ -1204,7 +1281,8 @@ function WarbandNexus:ShowModalNotification(config)
         -- Balanced stack: small category + primary line; progress lane uses narrower body typography.
         local primaryFontRole = laneUsesProgressLane and "body" or "title"
         local maxPrimaryLines = laneUsesProgressLane and AS.ALERT_PROGRESS_PRIMARY_MAX_LINES or AS.ALERT_PRIMARY_MAX_LINES
-        titleLine = AS.NM_CreateToastFontString(textGroup, primaryFontRole, "OVERLAY", nil, laneUsesProgressLane)
+        titleLine = AS.AcquireToastFontString(textGroup, laneUsesProgressLane and "titleProgress" or "title",
+            primaryFontRole, "OVERLAY", laneUsesProgressLane)
         titleLine:SetJustifyH("LEFT")
         titleLine:SetWordWrap(true)
         titleLine:SetMaxLines(maxPrimaryLines)
@@ -1216,7 +1294,8 @@ function WarbandNexus:ShowModalNotification(config)
         NM_ApplyTextShadow(titleLine, 0.85)
 
         if useTwoLineCard then
-            headerLine = AS.NM_CreateToastFontString(textGroup, "small", "OVERLAY", nil, laneUsesProgressLane)
+            headerLine = AS.AcquireToastFontString(textGroup, laneUsesProgressLane and "headerProgress" or "header",
+                "small", "OVERLAY", laneUsesProgressLane)
             headerLine:SetJustifyH("LEFT")
             headerLine:SetWordWrap(false)
             headerLine:SetMaxLines(1)
@@ -1232,7 +1311,7 @@ function WarbandNexus:ShowModalNotification(config)
             end
         elseif config.emphasizeAction then
             -- Single prominent line (vault "unclaimed rewards"): larger + bright; centered below.
-            headerLine = AS.NM_CreateToastFontString(textGroup, "title", "OVERLAY", nil, false)
+            headerLine = AS.AcquireToastFontString(textGroup, "headerEmphasis", "title", "OVERLAY", false)
             headerLine:SetJustifyH("CENTER")
             headerLine:SetWordWrap(true)
             headerLine:SetMaxLines(2)
@@ -1240,7 +1319,8 @@ function WarbandNexus:ShowModalNotification(config)
             headerLine:SetShadowOffset(1, -1)
             NM_ApplyTextShadow(headerLine, 0.85)
         else
-            headerLine = AS.NM_CreateToastFontString(textGroup, "small", "OVERLAY", nil, laneUsesProgressLane)
+            headerLine = AS.AcquireToastFontString(textGroup, laneUsesProgressLane and "headerProgress" or "header",
+                "small", "OVERLAY", laneUsesProgressLane)
             headerLine:SetJustifyH("LEFT")
             headerLine:SetWordWrap(true)
             headerLine:SetMaxLines(2)
@@ -1257,7 +1337,7 @@ function WarbandNexus:ShowModalNotification(config)
         local detailLine = nil
 
         if isTryCounterToast and tryCounterCountLine and tryCounterCountLine ~= "" then
-            detailLine = AS.NM_CreateToastFontString(textGroup, "title", "OVERLAY", nil, false)
+            detailLine = AS.AcquireToastFontString(textGroup, "detailCount", "title", "OVERLAY", false)
             detailLine:SetWidth(textUseW)
             detailLine:SetJustifyH("LEFT")
             detailLine:SetWordWrap(false)
@@ -1266,7 +1346,7 @@ function WarbandNexus:ShowModalNotification(config)
             detailLine:SetShadowOffset(1, -1)
             NM_ApplyTextShadow(detailLine, 0.85)
         elseif useTwoLineCard and detailStr ~= "" and detailStr ~= (ACTION_TEXT[config.notifType] or "") then
-            detailLine = AS.NM_CreateToastFontString(textGroup, "small", "OVERLAY")
+            detailLine = AS.AcquireToastFontString(textGroup, "detail", "small", "OVERLAY")
             detailLine:SetWidth(textUseW)
             detailLine:SetJustifyH("LEFT")
             detailLine:SetWordWrap(false)
@@ -1387,7 +1467,8 @@ function WarbandNexus:ShowModalNotification(config)
     local ICON_SLOT_WIDTH = AS.ALERT_ICON_SLOT_FULL
     local contentFrameWidth = popupWidthFull - ICON_SLOT_WIDTH
     
-    local popup = ToastFactory:CreateToastHost(UIParent, popupWidthFull, AS.ALERT_HEIGHT, { strata = "HIGH", frameLevel = 1000 })
+    -- Pooled host: every layer, region, script and field below is set again on reuse.
+    local popup = AS.AcquireToastHost("full", popupWidthFull, AS.ALERT_HEIGHT)
     popup:SetSize(popupWidthFull, AS.ALERT_HEIGHT)
     popup:SetMouseClickEnabled(true)
     if ns.UI_ApplyAddonUIScale then
@@ -1395,32 +1476,37 @@ function WarbandNexus:ShowModalNotification(config)
     end
     
     -- Layer 0: glow / edge effects (behind backdrop)
-    local effectsFrame = NMToastLayer(popup, popupWidthFull, AS.ALERT_HEIGHT)
+    local effectsFrame = NM_ToastLayerPart(popup, "effects", popup, popupWidthFull, AS.ALERT_HEIGHT)
     effectsFrame:SetFrameLevel(0)
     effectsFrame:SetAllPoints(popup)
     
     -- Layer 1: single black background (drawn on top of effects)
-    local backdropFrame = NMToastLayer(popup, popupWidthFull, AS.ALERT_HEIGHT)
+    local backdropFrame = NM_ToastLayerPart(popup, "backdrop", popup, popupWidthFull, AS.ALERT_HEIGHT)
     backdropFrame:SetFrameLevel(1)
     backdropFrame:SetAllPoints(popup)
     backdropFrame:EnableMouse(false)
-    backdropFrame:SetBackdrop({
-        bgFile = "Interface\\BUTTONS\\WHITE8X8",
-        edgeFile = "Interface\\BUTTONS\\WHITE8X8",
-        tile = false,
-        edgeSize = (ns.UI_GetBorderThickness and ns.UI_GetBorderThickness(backdropFrame)) or 1,
-        insets = { left = 1, right = 1, top = 1, bottom = 1 },
-    })
+    -- The backdrop is identical for every toast but its edge; rebuild only when that changes.
+    local edgeSizeFull = (ns.UI_GetBorderThickness and ns.UI_GetBorderThickness(backdropFrame)) or 1
+    if backdropFrame._wnEdgeSize ~= edgeSizeFull then
+        backdropFrame._wnEdgeSize = edgeSizeFull
+        backdropFrame:SetBackdrop({
+            bgFile = "Interface\\BUTTONS\\WHITE8X8",
+            edgeFile = "Interface\\BUTTONS\\WHITE8X8",
+            tile = false,
+            edgeSize = edgeSizeFull,
+            insets = { left = 1, right = 1, top = 1, bottom = 1 },
+        })
+    end
     backdropFrame:SetBackdropColor(NM_GetElevatedBackdropFillRGBA())
     backdropFrame:SetBackdropBorderColor(titleColor[1], titleColor[2], titleColor[3], 1)
     
     -- Layer 2: icon slot (icon + bling only)
-    local iconSlot = NMToastLayer(popup, ICON_SLOT_WIDTH, AS.ALERT_HEIGHT)
+    local iconSlot = NM_ToastLayerPart(popup, "iconSlot", popup, ICON_SLOT_WIDTH, AS.ALERT_HEIGHT)
     iconSlot:SetFrameLevel(2)
     iconSlot:SetPoint("LEFT", popup, "LEFT", 0, 0)
     
     local iconSize = AS.ALERT_ICON_SIZE_FULL
-    local icon = iconSlot:CreateTexture(nil, "ARTWORK", nil, 0)
+    local icon = AS.AcquireToastTexture(iconSlot, "icon", "ARTWORK", 0)
     icon:SetSize(iconSize, iconSize)
     icon:SetPoint("LEFT", iconSlot, "LEFT", AS.ALERT_ICON_INSET_FULL, 0)
     if iconAtlas and iconAtlas ~= "" then
@@ -1439,7 +1525,7 @@ function WarbandNexus:ShowModalNotification(config)
         end
     end
     
-    local iconBling = iconSlot:CreateTexture(nil, "OVERLAY", nil, 7)
+    local iconBling = AS.AcquireToastTexture(iconSlot, "bling", "OVERLAY", 7)
     iconBling:SetSize(AS.ALERT_ICON_BLING_FULL, AS.ALERT_ICON_BLING_FULL)
     iconBling:SetPoint("CENTER", icon, "CENTER", 0, 0)
     iconBling:SetTexture("Interface\\AchievementFrame\\UI-Achievement-IconFrame")
@@ -1448,7 +1534,7 @@ function WarbandNexus:ShowModalNotification(config)
     iconBling:SetBlendMode("BLEND")
     
     -- Layer 2: content frame (text only)
-    local contentFrame = NMToastLayer(popup, contentFrameWidth, AS.ALERT_HEIGHT)
+    local contentFrame = NM_ToastLayerPart(popup, "content", popup, contentFrameWidth, AS.ALERT_HEIGHT)
     contentFrame:SetFrameLevel(2)
     contentFrame:SetSize(contentFrameWidth, AS.ALERT_HEIGHT)
     contentFrame:SetPoint("LEFT", popup, "LEFT", ICON_SLOT_WIDTH, 0)
@@ -1458,54 +1544,64 @@ function WarbandNexus:ShowModalNotification(config)
     if glowAtlas:find("TopBottom:") then
         local gInset = NM_GetShellContentInset()
         local baseAtlas = glowAtlas:gsub("TopBottom:", "")
-        local topLine = effectsFrame:CreateTexture(nil, "BACKGROUND", nil, 0)
+        local topLine = AS.AcquireToastTexture(effectsFrame, "glowTop", "BACKGROUND", 0)
         topLine:SetPoint("TOPLEFT", effectsFrame, "TOPLEFT", 0, gInset)
         topLine:SetPoint("TOPRIGHT", effectsFrame, "TOPRIGHT", 0, gInset)
         topLine:SetHeight(56)
         topLine:SetAtlas(baseAtlas .. "-Top", true)
         topLine:SetVertexColor(titleColor[1], titleColor[2], titleColor[3], 1)
         topLine:SetBlendMode("ADD")
-        local bottomLine = effectsFrame:CreateTexture(nil, "BACKGROUND", nil, 0)
+        local bottomLine = AS.AcquireToastTexture(effectsFrame, "glowBottom", "BACKGROUND", 0)
         bottomLine:SetPoint("BOTTOMLEFT", effectsFrame, "BOTTOMLEFT", 0, -gInset)
         bottomLine:SetPoint("BOTTOMRIGHT", effectsFrame, "BOTTOMRIGHT", 0, -gInset)
         bottomLine:SetHeight(56)
         bottomLine:SetAtlas(baseAtlas .. "-bottom", true)
         bottomLine:SetVertexColor(titleColor[1], titleColor[2], titleColor[3], 1)
         bottomLine:SetBlendMode("ADD")
-        local topGlowAg = effectsFrame:CreateAnimationGroup()
-        topGlowAg:SetLooping("REPEAT")
-        local topGlowIn = topGlowAg:CreateAnimation("Alpha")
-        topGlowIn:SetTarget(topLine)
-        topGlowIn:SetFromAlpha(0.6)
-        topGlowIn:SetToAlpha(1.0)
-        topGlowIn:SetDuration(1.4)
-        topGlowIn:SetSmoothing("IN_OUT")
-        local topGlowOut = topGlowAg:CreateAnimation("Alpha")
-        topGlowOut:SetTarget(topLine)
-        topGlowOut:SetFromAlpha(1.0)
-        topGlowOut:SetToAlpha(0.6)
-        topGlowOut:SetDuration(1.4)
-        topGlowOut:SetSmoothing("IN_OUT")
-        topGlowOut:SetStartDelay(1.4)
-        topGlowAg:Play()
-        local bottomGlowAg = effectsFrame:CreateAnimationGroup()
-        bottomGlowAg:SetLooping("REPEAT")
-        local bottomGlowIn = bottomGlowAg:CreateAnimation("Alpha")
-        bottomGlowIn:SetTarget(bottomLine)
-        bottomGlowIn:SetFromAlpha(0.6)
-        bottomGlowIn:SetToAlpha(1.0)
-        bottomGlowIn:SetDuration(1.4)
-        bottomGlowIn:SetSmoothing("IN_OUT")
-        local bottomGlowOut = bottomGlowAg:CreateAnimation("Alpha")
-        bottomGlowOut:SetTarget(bottomLine)
-        bottomGlowOut:SetFromAlpha(1.0)
-        bottomGlowOut:SetToAlpha(0.6)
-        bottomGlowOut:SetDuration(1.4)
-        bottomGlowOut:SetSmoothing("IN_OUT")
-        bottomGlowOut:SetStartDelay(1.4)
-        bottomGlowAg:Play()
+        -- Looping glow pulse: built once per host (stopped when the toast is removed), replayed here.
+        local glowAgs = effectsFrame._wnGlowAgs
+        if not glowAgs then
+            local topGlowAg = effectsFrame:CreateAnimationGroup()
+            topGlowAg:SetLooping("REPEAT")
+            local topGlowIn = topGlowAg:CreateAnimation("Alpha")
+            topGlowIn:SetTarget(topLine)
+            topGlowIn:SetFromAlpha(0.6)
+            topGlowIn:SetToAlpha(1.0)
+            topGlowIn:SetDuration(1.4)
+            topGlowIn:SetSmoothing("IN_OUT")
+            local topGlowOut = topGlowAg:CreateAnimation("Alpha")
+            topGlowOut:SetTarget(topLine)
+            topGlowOut:SetFromAlpha(1.0)
+            topGlowOut:SetToAlpha(0.6)
+            topGlowOut:SetDuration(1.4)
+            topGlowOut:SetSmoothing("IN_OUT")
+            topGlowOut:SetStartDelay(1.4)
+            local bottomGlowAg = effectsFrame:CreateAnimationGroup()
+            bottomGlowAg:SetLooping("REPEAT")
+            local bottomGlowIn = bottomGlowAg:CreateAnimation("Alpha")
+            bottomGlowIn:SetTarget(bottomLine)
+            bottomGlowIn:SetFromAlpha(0.6)
+            bottomGlowIn:SetToAlpha(1.0)
+            bottomGlowIn:SetDuration(1.4)
+            bottomGlowIn:SetSmoothing("IN_OUT")
+            local bottomGlowOut = bottomGlowAg:CreateAnimation("Alpha")
+            bottomGlowOut:SetTarget(bottomLine)
+            bottomGlowOut:SetFromAlpha(1.0)
+            bottomGlowOut:SetToAlpha(0.6)
+            bottomGlowOut:SetDuration(1.4)
+            bottomGlowOut:SetSmoothing("IN_OUT")
+            bottomGlowOut:SetStartDelay(1.4)
+            glowAgs = { topGlowAg, bottomGlowAg }
+            effectsFrame._wnGlowAgs = glowAgs
+            ToastFx.TrackHostFx(popup, topGlowAg)
+            ToastFx.TrackHostFx(popup, bottomGlowAg)
+        end
+        for i = 1, #glowAgs do
+            glowAgs[i]:Stop()
+            glowAgs[i]:Play()
+        end
     else
-        local borderGlow = effectsFrame:CreateTexture(nil, "BACKGROUND", nil, 0)
+        local borderGlow = AS.AcquireToastTexture(effectsFrame, "glowBorder", "BACKGROUND", 0)
         if glowAtlas:find("Line%-Top") then
             borderGlow:SetPoint("TOPLEFT", effectsFrame, "TOPLEFT", 0, 4)
             borderGlow:SetPoint("TOPRIGHT", effectsFrame, "TOPRIGHT", 0, 4)
@@ -1526,7 +1622,7 @@ function WarbandNexus:ShowModalNotification(config)
         borderGlow:SetAlpha(0.9)
     end
     -- Edge shine spans full toast top edge
-    local edgeShine = effectsFrame:CreateTexture(nil, "BACKGROUND", nil, 1)
+    local edgeShine = AS.AcquireToastTexture(effectsFrame, "edgeShine", "BACKGROUND", 1)
     if ns.UI_SetRuleThickness then ns.UI_SetRuleThickness(edgeShine, "horizontal", 1) else edgeShine:SetHeight(1) end
     edgeShine:SetPoint("TOPLEFT", effectsFrame, "TOPLEFT", 1, -1)
     edgeShine:SetPoint("TOPRIGHT", effectsFrame, "TOPRIGHT", -1, -1)
@@ -1534,7 +1630,7 @@ function WarbandNexus:ShowModalNotification(config)
     edgeShine:SetVertexColor(titleColor[1], titleColor[2], titleColor[3], 0.3)
     edgeShine:SetBlendMode("ADD")
     -- Bottom edge shine
-    local edgeShineBottom = effectsFrame:CreateTexture(nil, "BACKGROUND", nil, 1)
+    local edgeShineBottom = AS.AcquireToastTexture(effectsFrame, "edgeShineBottom", "BACKGROUND", 1)
     if ns.UI_SetRuleThickness then ns.UI_SetRuleThickness(edgeShineBottom, "horizontal", 1) else edgeShineBottom:SetHeight(1) end
     edgeShineBottom:SetPoint("BOTTOMLEFT", effectsFrame, "BOTTOMLEFT", 1, 1)
     edgeShineBottom:SetPoint("BOTTOMRIGHT", effectsFrame, "BOTTOMRIGHT", -1, 1)
@@ -1579,7 +1675,7 @@ function WarbandNexus:ShowModalNotification(config)
     -- NOTE: All text FontStrings use OVERLAY sublevel 7 to render above
     -- glow textures (TopBottom lines at sublevel 5, edgeShine at 6, iconBling at 7)
     if showCategory then
-        local category = AS.NM_CreateToastFontString(contentFrame, "small", "OVERLAY")
+        local category = AS.AcquireToastFontString(contentFrame, "category", "small", "OVERLAY")
         category:SetDrawLayer("OVERLAY", 7)
         category:SetPoint("CENTER", contentFrame, "BOTTOMLEFT", textCenterX, (popupHeight / 2) + startY)
         category:SetWidth(textAreaWidth)
@@ -1593,7 +1689,7 @@ function WarbandNexus:ShowModalNotification(config)
     
     -- LINE 2: Title (BIG, ACCENT COLOR, NORMAL FONT)
     if showTitle then
-        local title = AS.NM_CreateToastFontString(contentFrame, "title", "OVERLAY")
+        local title = AS.AcquireToastFontString(contentFrame, "title", "title", "OVERLAY")
         title:SetDrawLayer("OVERLAY", 7)
         title:SetPoint("CENTER", contentFrame, "BOTTOMLEFT", textCenterX, (popupHeight / 2) + startY)
         title:SetWidth(textAreaWidth)
@@ -1615,7 +1711,7 @@ function WarbandNexus:ShowModalNotification(config)
     
     -- LINE 3: Subtitle (MEDIUM SIZE, NORMAL FONT)
     if showSubtitle then
-        local subtitle = AS.NM_CreateToastFontString(contentFrame, "body", "OVERLAY")
+        local subtitle = AS.AcquireToastFontString(contentFrame, "subtitle", "body", "OVERLAY")
         subtitle:SetDrawLayer("OVERLAY", 7)
         subtitle:SetPoint("CENTER", contentFrame, "BOTTOMLEFT", textCenterX, (popupHeight / 2) + startY)
         subtitle:SetWidth(textAreaWidth)
@@ -1629,7 +1725,7 @@ function WarbandNexus:ShowModalNotification(config)
     
     -- Legacy subtitle support
     if not showSubtitle and subtitleText and subtitleText ~= "" then
-        local legacySub = AS.NM_CreateToastFontString(contentFrame, "body", "OVERLAY")
+        local legacySub = AS.AcquireToastFontString(contentFrame, "subtitle", "body", "OVERLAY")
         legacySub:SetDrawLayer("OVERLAY", 7)
         legacySub:SetPoint("CENTER", contentFrame, "BOTTOMLEFT", textCenterX, (popupHeight / 2) + startY)
         legacySub:SetWidth(textAreaWidth)

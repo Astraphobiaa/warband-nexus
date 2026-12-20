@@ -1641,6 +1641,7 @@ local function PvEUI_WipeExpandedDetailSurface(charDetailContent)
         if bin then ch:SetParent(bin) else ch:SetParent(nil) end
     end
     charDetailContent._pveCardContainer = nil
+    charDetailContent._wnDetailPools = nil
 end
 
 local function PvEUI_ExpandedDetailHasCards(charDetailContent)
@@ -1678,7 +1679,18 @@ local function PvEUI_PopulateExpandedCharacterDetail(self, parent, charDetailCon
                 charDetailContent._wnSectionFullH = PvEUI_MeasureExpandedDetailHeight(charDetailContent)
                 return
             end
-            PvEUI_WipeExpandedDetailSurface(charDetailContent)
+            -- Cards, icons and texts are re-used across paints (ns.PvEUI.Detail* role pools; frames are
+            -- never freed). Chrome that CreateCard / CreateIcon bake in at creation (classic panels,
+            -- light-mode icon wells) is the only reason to build the surface again.
+            local chromeKey = ((ns.UI_ShouldUseBlizzardChrome and ns.UI_ShouldUseBlizzardChrome()) and "classic" or "modern")
+                .. ((ns.UI_IsLightMode and ns.UI_IsLightMode()) and "-light" or "-dark")
+            if charDetailContent._wnDetailChromeKey ~= chromeKey then
+                PvEUI_WipeExpandedDetailSurface(charDetailContent)
+                charDetailContent._wnDetailChromeKey = chromeKey
+            end
+            local P = ns.PvEUI
+            local pools = P.DetailPoolBegin(charDetailContent)
+            charDetailContent._pveCardContainer = nil
             charDetailContent._wnPopulateKey = charExpandKey
             charDetailContent._wnPopulateBodyW = bodyW
 
@@ -1695,7 +1707,7 @@ local function PvEUI_PopulateExpandedCharacterDetail(self, parent, charDetailCon
                 return
             end
 
-            local cardContainer = ns.UI.Factory:CreateContainer(charDetailContent)
+            local cardContainer = P.DetailContainer(pools, "cardContainer", charDetailContent)
             charDetailContent._pveCardContainer = cardContainer
             cardContainer:SetPoint("TOPLEFT", charDetailContent, "TOPLEFT", 0, 0)
             cardContainer:SetPoint("TOPRIGHT", charDetailContent, "TOPRIGHT", 0, 0)
@@ -1717,7 +1729,7 @@ local function PvEUI_PopulateExpandedCharacterDetail(self, parent, charDetailCon
             local cardHeight = 200  -- Default fallback height
             
             local baseCardHeight = 200
-            local mplusCard = CreateCard(cardContainer, baseCardHeight)
+            local mplusCard = P.DetailCard(pools, "mplusCard", cardContainer, baseCardHeight)
             mplusCard:SetPoint("TOPLEFT", 0, 0)
             mplusCard:SetWidth(PixelSnap(card1Width - cardSpacing))
             
@@ -1728,7 +1740,7 @@ local function PvEUI_PopulateExpandedCharacterDetail(self, parent, charDetailCon
             end
             
             local totalScore = pve.mythicPlus.overallScore or 0
-            local scoreText = FontManager:CreateFontString(mplusCard, "title", "OVERLAY")
+            local scoreText = P.DetailFontString(pools, "mplusScore", mplusCard, "title")
             scoreText:SetPoint("TOP", mplusCard, "TOP", 0, -mplusY)
             
             local scoreColor
@@ -1809,7 +1821,7 @@ local function PvEUI_PopulateExpandedCharacterDetail(self, parent, charDetailCon
                         local dungeon = dungeons[colIndex]
                         local iconX = startX + ((colIndex - 1) * (iconSize + consistentSpacing))
                         
-                        local iconFrame = CreateIcon(mplusCard, dungeon.texture or ns.UI_GetIconFile("question"), iconSize, false, nil, false)
+                        local iconFrame, iconPools = P.DetailIcon(pools, "mplusDungeon", mplusCard, dungeon.texture or ns.UI_GetIconFile("question"), iconSize)
                         local roundedX = math.floor(iconX + 0.5)
                         local roundedY = math.floor(rowY + 0.5)
                         iconFrame:SetPoint("TOPLEFT", roundedX, -roundedY)
@@ -1841,20 +1853,20 @@ local function PvEUI_PopulateExpandedCharacterDetail(self, parent, charDetailCon
                         end
                     
                     if hasBestLevel then
-                        local backdrop = iconFrame:CreateTexture(nil, "BACKGROUND")
+                        local backdrop = P.DetailTexture(iconPools, "levelBackdrop", iconFrame, "BACKGROUND")
                         backdrop:SetSize(iconSize * 0.8, iconSize * 0.5)
                         backdrop:SetPoint("CENTER", iconFrame, "CENTER", 0, 0)
                         backdrop:SetColorTexture(0, 0, 0, 0.7)
                         
-                        local levelShadow = FontManager:CreateFontString(iconFrame, "header", "OVERLAY")
+                        local levelShadow = P.DetailFontString(iconPools, "levelShadow", iconFrame, "header")
                         levelShadow:SetPoint("CENTER", iconFrame, "CENTER", 1, -1)
                         levelShadow:SetText(string.format("|cff000000+%d|r", dungeon.bestLevel))
                         
-                        local levelText = FontManager:CreateFontString(iconFrame, "header", "OVERLAY")
+                        local levelText = P.DetailFontString(iconPools, "levelText", iconFrame, "header")
                         levelText:SetPoint("CENTER", iconFrame, "CENTER", 0, 0)
                         levelText:SetText(string.format(HEX.gold .. "+%d|r", dungeon.bestLevel))
                         
-                        local dungeonScore = FontManager:CreateFontString(iconFrame, "title", "OVERLAY")
+                        local dungeonScore = P.DetailFontString(iconPools, "dungeonScore", iconFrame, "title")
                         dungeonScore:SetPoint("TOP", iconFrame, "BOTTOM", 0, -3)
                         
                         local score = dungeon.score or 0
@@ -1878,11 +1890,11 @@ local function PvEUI_PopulateExpandedCharacterDetail(self, parent, charDetailCon
                         texture:SetDesaturated(true)
                         texture:SetAlpha(0.4)
                         
-                        local notDone = FontManager:CreateFontString(iconFrame, "header", "OVERLAY")
+                        local notDone = P.DetailFontString(iconPools, "notDone", iconFrame, "header")
                         notDone:SetPoint("CENTER", iconFrame, "CENTER", 0, 0)
                         notDone:SetText(ns.UI_GetThemedGreyHex(HEX.dim, "Dim") .. "?|r")
                         
-                        local zeroScore = FontManager:CreateFontString(iconFrame, "title", "OVERLAY")
+                        local zeroScore = P.DetailFontString(iconPools, "zeroScore", iconFrame, "title")
                         zeroScore:SetPoint("TOP", iconFrame, "BOTTOM", 0, -3)
                         zeroScore:SetText(HEX.dim .. "-|r")
                     end
@@ -1930,7 +1942,7 @@ local function PvEUI_PopulateExpandedCharacterDetail(self, parent, charDetailCon
                 local lastRowY = gridY + (numRows - 1) * (iconSize + rowSpacing)
                 mplusNeededH = math.max(baseCardHeight, lastRowY + iconSize + 34 + 10)
             else
-                local noData = FontManager:CreateFontString(mplusCard, "small", "OVERLAY")
+                local noData = P.DetailFontString(pools, "mplusNoData", mplusCard, "small")
                 noData:SetPoint("TOPLEFT", 15, -mplusY)
                 local noDataLabel = GetLocalizedText("NO_DATA", "No data")
                 noData:SetText(ns.UI_GetThemedGreyHex(HEX.dim, "Dim") .. noDataLabel .. "|r")
@@ -1940,7 +1952,7 @@ local function PvEUI_PopulateExpandedCharacterDetail(self, parent, charDetailCon
             mplusCard:SetHeight(mplusNeededH)
             mplusCard:Show()
             
-            local summaryCard = CreateCard(cardContainer, cardHeight)
+            local summaryCard = P.DetailCard(pools, "summaryCard", cardContainer, cardHeight)
             summaryCard:SetPoint("TOPLEFT", PixelSnap(card1Width), 0)
             summaryCard:SetWidth(PixelSnap(card2Width - cardSpacing))
             
@@ -1952,7 +1964,7 @@ local function PvEUI_PopulateExpandedCharacterDetail(self, parent, charDetailCon
             local col1X = cardPadding
             local col1Y = 12
             
-            local keystoneTitle = FontManager:CreateFontString(summaryCard, "body", "OVERLAY")
+            local keystoneTitle = P.DetailFontString(pools, "keystoneTitle", summaryCard, "body")
             keystoneTitle:SetPoint("TOP", summaryCard, "TOPLEFT", col1X + topColumnWidth / 2, -col1Y)
             local keystoneLabel = GetLocalizedText("KEYSTONE", "Keystone")
             keystoneTitle:SetText(PveBrightHex() .. keystoneLabel .. "|r")
@@ -1968,7 +1980,7 @@ local function PvEUI_PopulateExpandedCharacterDetail(self, parent, charDetailCon
                     local mapName, _, timeLimit, texture = C_ChallengeMode.GetMapUIInfo(keystoneMapID)
                     
                     local iconSize = 50
-                    local keystoneIcon = CreateIcon(summaryCard, texture or "Interface\\Icons\\Achievement_ChallengeMode_Gold", iconSize, false, nil, false)
+                    local keystoneIcon = P.DetailIcon(pools, "keystoneIcon", summaryCard, texture or "Interface\\Icons\\Achievement_ChallengeMode_Gold", iconSize)
                     keystoneIcon:SetPoint("TOP", keystoneTitle, "BOTTOM", 0, -5)
                     
                     if keystoneIcon.BorderTop then
@@ -1980,12 +1992,12 @@ local function PvEUI_PopulateExpandedCharacterDetail(self, parent, charDetailCon
                     end
                     keystoneIcon:Show()
                     
-                    local kLevelText = FontManager:CreateFontString(summaryCard, "header", "OVERLAY")
+                    local kLevelText = P.DetailFontString(pools, "keystoneLevel", summaryCard, "header")
                     kLevelText:SetPoint("TOP", keystoneIcon, "BOTTOM", 0, -3)
                     kLevelText:SetText(string.format(HEX.green .. "+%d|r", keystoneLevel))
                     kLevelText:SetJustifyH("CENTER")
                     
-                    local nameText = FontManager:CreateFontString(summaryCard, "body", "OVERLAY")
+                    local nameText = P.DetailFontString(pools, "keystoneName", summaryCard, "body")
                     nameText:SetPoint("TOP", kLevelText, "BOTTOM", 0, 0)
                     nameText:SetWidth(topColumnWidth - 10)
                     nameText:SetJustifyH("CENTER")
@@ -1993,14 +2005,14 @@ local function PvEUI_PopulateExpandedCharacterDetail(self, parent, charDetailCon
                     nameText:SetMaxLines(2)
                     nameText:SetText(mapName or (GetLocalizedText("KEYSTONE", "Keystone")))
                 else
-                    local noKeyText = FontManager:CreateFontString(summaryCard, "small", "OVERLAY")
+                    local noKeyText = P.DetailFontString(pools, "noKey", summaryCard, "small")
                     noKeyText:SetPoint("TOP", keystoneTitle, "BOTTOM", 0, -20)
                     local noKeyLabel = GetLocalizedText("NO_KEY", "No Key")
                     noKeyText:SetText(ns.UI_GetThemedGreyHex(HEX.dim, "Dim") .. noKeyLabel .. "|r")
                     noKeyText:SetJustifyH("CENTER")
                 end
             else
-                local noKeyText = FontManager:CreateFontString(summaryCard, "small", "OVERLAY")
+                local noKeyText = P.DetailFontString(pools, "noKey", summaryCard, "small")
                 noKeyText:SetPoint("TOP", keystoneTitle, "BOTTOM", 0, -20)
                 local noKeyLabel = GetLocalizedText("NO_KEY", "No Key")
                 noKeyText:SetText(ns.UI_GetThemedGreyHex(HEX.dim, "Dim") .. noKeyLabel .. "|r")
@@ -2012,7 +2024,7 @@ local function PvEUI_PopulateExpandedCharacterDetail(self, parent, charDetailCon
             local col2Y = col1Y
             local summaryAffixBottom = col2Y + 82
             
-            local affixesTitle = FontManager:CreateFontString(summaryCard, "body", "OVERLAY")
+            local affixesTitle = P.DetailFontString(pools, "affixesTitle", summaryCard, "body")
             affixesTitle:SetPoint("TOP", summaryCard, "TOPLEFT", col2X + topColumnWidth / 2, -col2Y)
             local affixesLabel = GetLocalizedText("AFFIXES", "Affixes")
             affixesTitle:SetText(PveBrightHex() .. affixesLabel .. "|r")
@@ -2041,7 +2053,7 @@ local function PvEUI_PopulateExpandedCharacterDetail(self, parent, charDetailCon
                             local xOffset = aStartX + ((i - 1) * (affixSize + affixSpacing))
                             local yOffset = aStartY
                             
-                            local affixIcon = CreateIcon(summaryCard, filedataid, affixSize, false, nil, false)
+                            local affixIcon = P.DetailIcon(pools, "affixIcon", summaryCard, filedataid, affixSize)
                             local roundedX = math.floor(xOffset + 0.5)
                             local roundedY = math.floor(yOffset + 0.5)
                             affixIcon:SetPoint("TOPLEFT", roundedX, -roundedY)
@@ -2077,7 +2089,7 @@ local function PvEUI_PopulateExpandedCharacterDetail(self, parent, charDetailCon
                 end
                 summaryAffixBottom = math.max(summaryAffixBottom, aStartY + affixSize + 22)
             else
-                local noAffixesText = FontManager:CreateFontString(summaryCard, "small", "OVERLAY")
+                local noAffixesText = P.DetailFontString(pools, "noAffixes", summaryCard, "small")
                 noAffixesText:SetPoint("TOP", affixesTitle, "BOTTOM", 0, -30)
                 local noAffixesLabel = GetLocalizedText("NO_AFFIXES", "No Affixes")
                 noAffixesText:SetText(ns.UI_GetThemedGreyHex(HEX.dim, "Dim") .. noAffixesLabel .. "|r")
@@ -2121,11 +2133,11 @@ local function PvEUI_PopulateExpandedCharacterDetail(self, parent, charDetailCon
                 local slotX = rowStartX + ((ci - 1) * (rowItemW + rowSpacing))
                 local iconCenterX = slotX + (rowItemW * 0.5)
 
-                local crestIcon = CreateIcon(summaryCard, iconFileID, rowIconSize, false, nil, false)
+                local crestIcon = P.DetailIcon(pools, "crestIcon", summaryCard, iconFileID, rowIconSize)
                 crestIcon:SetPoint("TOP", summaryCard, "TOPLEFT", math.floor(iconCenterX + 0.5), -rowTopY)
                 crestIcon:Show()
 
-                local amountText = FontManager:CreateFontString(summaryCard, "small", "OVERLAY")
+                local amountText = P.DetailFontString(pools, "crestAmount", summaryCard, "small")
                 amountText:SetPoint("TOP", crestIcon, "BOTTOM", 0, -2)
                 amountText:SetWidth(rowItemW + 8)
                 amountText:SetJustifyH("CENTER")
@@ -2166,8 +2178,6 @@ local function PvEUI_PopulateExpandedCharacterDetail(self, parent, charDetailCon
             summaryCard:SetHeight(summaryNeededH)
             summaryCard:Show()
             
-            local vaultCard = CreateCard(cardContainer, baseCardHeight)
-            vaultCard:SetPoint("TOPLEFT", PixelSnap(card1Width + card2Width), 0)
             local baseCardWidth = card3Width
             
             local function GetVaultTypeIcon(typeName)
@@ -2216,7 +2226,15 @@ local function PvEUI_PopulateExpandedCharacterDetail(self, parent, charDetailCon
                 end
             end
         end
-        
+
+        -- Two pooled vault cards: the grid paint re-skins its card (ApplyVisuals), so the "no vault
+        -- data" card must not be that one or it would keep the grid chrome after a weekly reset.
+        local vaultCard = P.DetailCard(pools, (#vaultActivities > 0) and "vaultCardGrid" or "vaultCardEmpty",
+            cardContainer, baseCardHeight)
+        -- Re-used card: the grid rows stay hidden until the deferred grid paint re-shows them.
+        P.HideVaultGridRows(vaultCard)
+        vaultCard:SetPoint("TOPLEFT", PixelSnap(card1Width + card2Width), 0)
+
         if #vaultActivities > 0 then
             local vaultByType = {}
             for i = 1, #vaultActivities do
@@ -2304,7 +2322,7 @@ local function PvEUI_PopulateExpandedCharacterDetail(self, parent, charDetailCon
             vaultCard:SetHeight(baseCardHeight)
             vaultCard:SetWidth(baseCardWidth)
             
-            local noVault = FontManager:CreateFontString(vaultCard, "small", "OVERLAY")
+            local noVault = P.DetailFontString(pools, "noVault", vaultCard, "small")
             noVault:SetPoint("CENTER", vaultCard, "CENTER", 0, 0)
             local noVaultLabel = GetLocalizedText("NO_VAULT_DATA", "No vault data")
             noVault:SetText(ns.UI_GetThemedGreyHex(HEX.dim, "Dim") .. noVaultLabel .. "|r")

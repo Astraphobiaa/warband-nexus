@@ -1447,6 +1447,17 @@ end
 
 -- ACTIVE PLANS DISPLAY
 
+--- A cached active-plan card that will not be shown again (plan gone, or card stale and about to
+--- be rebuilt). SectionPool.Discard marks it garbage so the theme registries drop it.
+local function DiscardActiveCard(card)
+    if ns.UI_SectionPool and ns.UI_SectionPool.Discard then
+        ns.UI_SectionPool.Discard(card)
+    else
+        card:Hide()
+        card:ClearAllPoints()
+    end
+end
+
 -- Weekly Progress view (DrawDailyTasksView): PlansUI_WeeklyProgress.lua
 
 function WarbandNexus:DrawActivePlans(parent, yOffset, width, category)
@@ -2009,7 +2020,9 @@ function WarbandNexus:DrawActivePlans(parent, yOffset, width, category)
         for i = 1, #plans do present[plans[i].id] = true end
         for pid, card in pairs(cardCache) do
             if not present[pid] then
-                if card then card:Hide(); card:ClearAllPoints() end
+                -- Dropped for good: Discard marks it garbage so the theme registries let it go
+                -- (a plain Hide kept it a live child of host with registry entries forever).
+                if card then DiscardActiveCard(card) end
                 cardCache[pid] = nil
                 heightByPlanId[pid] = nil
             end
@@ -2092,7 +2105,7 @@ function WarbandNexus:DrawActivePlans(parent, yOffset, width, category)
         local plan = slot.plan
         local card = cardCache[plan.id]
         if card and cardIsStale(card, plan.id) then
-            card:Hide(); card:ClearAllPoints()
+            DiscardActiveCard(card)
             cardCache[plan.id] = nil
             card = nil
         end

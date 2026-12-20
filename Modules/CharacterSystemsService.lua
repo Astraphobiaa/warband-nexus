@@ -1148,7 +1148,11 @@ function WarbandNexus:ScanCharacterSystems()
     local talents, spells
     if not dead then
         talents = self:ScanTalentTree()
-        spells = self:ScanSpellBook()
+        -- Only the Forever Skill column, its popup and TrainerService read `spells`, all behind
+        -- trainedSpells; retail would walk and store the whole spellbook for nothing.
+        if Supports("trainedSpells") then
+            spells = self:ScanSpellBook()
+        end
         -- A tree read short (some nodes not answering yet) is a partial read, not a smaller tree:
         -- a class tree never loses nodes, so the fuller stored copy wins.
         local prevTalents = carry and previous.talents

@@ -450,8 +450,19 @@ end
 
 ---@return number|nil count, nil when the recipe list was never scanned
 function PUI.GetForeverSkillUpCount(charKey, prof)
-    local list = PUI.GetForeverSkillUpRecipes(charKey, prof)
-    return list and #list or nil
+    -- Same filter as GetForeverSkillUpRecipes, counted in place: this runs per profession cell
+    -- per row on every paint, where the list and its sort were thrown away.
+    local skillLine = type(prof) == "table" and tonumber(prof.skillLine)
+    if not charKey or not skillLine or not WarbandNexus.GetProfessionRecipes then return nil end
+    local entry = WarbandNexus:GetProfessionRecipes(charKey, skillLine)
+    if type(entry) ~= "table" or type(entry.recipes) ~= "table" or #entry.recipes == 0 then return nil end
+    local count = 0
+    for i = 1, #entry.recipes do
+        local r = entry.recipes[i]
+        local diff = type(r) == "table" and tonumber(r.difficulty)
+        if r and r.learned and diff and diff < 3 then count = count + 1 end
+    end
+    return count
 end
 
 -- Blizzard trade skill colours per relative difficulty (optimal / medium / easy).
@@ -1832,6 +1843,35 @@ function PUI.OpenProfessionSlot(prof)
     end
 end
 
+-- Shared row-widget scripts: per-row data rides on the frame (_wn* fields set at paint), so each
+-- repaint re-binds one function instead of allocating a closure per row.
+function PUI.OnProfTooltipLeave()
+    if HideTooltip then HideTooltip() end
+end
+
+function PUI.OnProfOpenButtonEnter(self)
+    if ShowTooltip then ShowTooltip(self, { type = "custom", title = self._wnOpenTipTitle, lines = {} }) end
+end
+
+function PUI.OnProfFavStarClick() end
+
+function PUI.OnProfFavStarEnter(self)
+    if ShowTooltip then
+        ShowTooltip(self, { type = "custom", lines = {}, title = (ns.L and ns.L["FAVORITE_EDIT_ON_CHARACTER_TAB"])
+            or "Change favorites on the Character tab." })
+    end
+end
+
+function PUI.OnProfRowEnter(self) self:SetAlpha(0.9) end
+
+function PUI.OnProfRowLeave(self) self:SetAlpha(1) end
+
+function PUI.OnProfSecondaryHitEnter(self)
+    if ShowTooltip then
+        ShowTooltip(self, PUI.BuildForeverProfessionTooltip(self._wnSecCharKey, self._wnSecProf, self._wnSecSkill, self._wnSecMaxSkill))
+    end
+end
+
 function PUI.SetProfessionOpenButtonState(btn, enabled, tooltipTitle)
     if not btn then return end
     btn:Show()
@@ -1854,11 +1894,9 @@ function PUI.SetProfessionOpenButtonState(btn, enabled, tooltipTitle)
         btn:SetAlpha(0.45)
         if btn.label then ns.UI_SetTextColorRole(btn.label, "Dim") end
     end
-    local tipTitle = tooltipTitle or ((ns.L and ns.L["PROF_OPEN_RECIPE_TOOLTIP"]) or "Open recipe list")
-    btn:SetScript("OnEnter", function(self)
-        if ShowTooltip then ShowTooltip(self, { type = "custom", title = tipTitle, lines = {} }) end
-    end)
-    btn:SetScript("OnLeave", function() if HideTooltip then HideTooltip() end end)
+    btn._wnOpenTipTitle = tooltipTitle or ((ns.L and ns.L["PROF_OPEN_RECIPE_TOOLTIP"]) or "Open recipe list")
+    btn:SetScript("OnEnter", PUI.OnProfOpenButtonEnter)
+    btn:SetScript("OnLeave", PUI.OnProfTooltipLeave)
 end
 
 function PUI.WireProfessionLineOpenButton(row, prof, lineIndex, centerY, isCurrent)
@@ -2335,14 +2373,9 @@ function WarbandNexus:DrawProfessionRow(parent, char, index, width, yOffset, cur
         row.favBtn.charKey = charKey
         row.favBtn:SetSize(favColW, favColW)
         row.favBtn:SetChecked(isFavorite == true)
-        row.favBtn:SetScript("OnClick", function() end)
-        row.favBtn:SetScript("OnEnter", function(self)
-            if ShowTooltip then
-                ShowTooltip(self, { type = "custom", lines = {}, title = (ns.L and ns.L["FAVORITE_EDIT_ON_CHARACTER_TAB"])
-                    or "Change favorites on the Character tab." })
-            end
-        end)
-        row.favBtn:SetScript("OnLeave", function() if HideTooltip then HideTooltip() end end)
+        row.favBtn:SetScript("OnClick", PUI.OnProfFavStarClick)
+        row.favBtn:SetScript("OnEnter", PUI.OnProfFavStarEnter)
+        row.favBtn:SetScript("OnLeave", PUI.OnProfTooltipLeave)
         row.favBtn:ClearAllPoints()
         row.favBtn:SetPoint("CENTER", row, "LEFT", PUI.ColCenterX("favIcon"), 0)
         row.favBtn:Show()
@@ -2402,8 +2435,8 @@ function WarbandNexus:DrawProfessionRow(parent, char, index, width, yOffset, cur
     PUI.ApplyProfessionColumnDividers(row, ROW_HEIGHT)
 
     -- Row hover
-    row:SetScript("OnEnter", function(self) self:SetAlpha(0.9) end)
-    row:SetScript("OnLeave", function(self) self:SetAlpha(1) end)
+    row:SetScript("OnEnter", PUI.OnProfRowEnter)
+    row:SetScript("OnLeave", PUI.OnProfRowLeave)
 
     row._wnCharKey = charKey
     row._wnProfPaintCtx = {
@@ -2441,11 +2474,12 @@ function PUI.DrawSecondaryProfessionCells(row, char)
             local hit = PUI.AcquireColumnHitFrame(row, field .. "Hit", key, 0)
             hit:SetHeight(ROW_HEIGHT)
             if skill then
-                local sp, charKey = char.professions[key], GetCharKey(char)
-                hit:SetScript("OnEnter", function(self)
-                    if ShowTooltip then ShowTooltip(self, PUI.BuildForeverProfessionTooltip(charKey, sp, skill, maxSkill)) end
-                end)
-                hit:SetScript("OnLeave", function() if HideTooltip then HideTooltip() end end)
+                hit._wnSecCharKey = GetCharKey(char)
+                hit._wnSecProf = char.professions[key]
+                hit._wnSecSkill = skill
+                hit._wnSecMaxSkill = maxSkill
+                hit:SetScript("OnEnter", PUI.OnProfSecondaryHitEnter)
+                hit:SetScript("OnLeave", PUI.OnProfTooltipLeave)
             else
                 hit:Hide()
             end

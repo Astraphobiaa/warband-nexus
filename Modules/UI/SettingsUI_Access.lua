@@ -405,6 +405,21 @@ function M.AppendAccessPanel(ctx)
             end,
             valueFormat = function(v) return string.format("%d%%", v * 100) end,
         }, cy, sliderElements)
+        local VBs = ns.VaultButton
+        cy = CreateSliderWidget(inner, {
+            name = (ns.L and ns.L["CONFIG_VAULT_BUTTON_SIZE"]) or "Button Size",
+            desc = (ns.L and ns.L["CONFIG_VAULT_BUTTON_SIZE_DESC"]) or "Make the Easy Access button smaller or larger.",
+            min = (VBs and VBs.BUTTON_SCALE_MIN) or 0.5,
+            max = (VBs and VBs.BUTTON_SCALE_MAX) or 1.5,
+            step = 0.05,
+            get = function() return GetVaultButtonSettings().scale or 1.0 end,
+            set = function(_, value)
+                value = math.floor(value * 20 + 0.5) / 20
+                GetVaultButtonSettings().scale = value
+                RefreshVaultButton()
+            end,
+            valueFormat = function(v) return string.format("%d%%", v * 100 + 0.5) end,
+        }, cy, sliderElements)
         return cy
     end, { flat = true, noTrailingGap = true })
 

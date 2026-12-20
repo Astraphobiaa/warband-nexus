@@ -1210,36 +1210,34 @@ L["CONFIG_HIDE_PLAYED_TIME_CHAT"] = "在聊天中隐藏游戏时间"
 L["CONFIG_HIDE_PLAYED_TIME_CHAT_DESC"] = "过滤“总游戏时间”和“本等级游戏时间”等系统消息。关闭本项可再次显示（包括 /played）。"
 
 
-L["CHANGELOG_V3140"] = [=[v3.14.0 (2026-12-07)
+L["CHANGELOG_V3141"] = [=[v3.14.1 (2026-12-14)
 
-New Mail tab under Bank, plus fixes for alt gold, tooltips and the Professions tab.
-
-Added:
-- New Mail tab under Bank: every character's saved mail, with sender, subject, gold, COD, time left and each attached item. Open the mailbox once on a character to save its mail.
+Performance and memory fixes for long play sessions, plus a Gold Manager fix.
 
 Updated:
-- Every row on the Professions tab shows a favorite star, and the Character column header has an icon.
+- Windows, notifications and tab headers reuse what they already built instead of building new ones each time, so memory use stays flat over long sessions.
+- Less background work when you change talents, specs or spells.
+- The Professions, Currency and PvE tabs and the recipe window redraw faster.
+- Saved data is smaller: a spell list that only WoW Forever uses is no longer stored for every character.
 
 Fixed:
-- Your other characters no longer show 0 gold after you log in or out.
-- Tooltip lines keep their label and value on the same line.
-- The Professions tab section header now reads "Your Characters" instead of "Character".
+- Gold Manager: characters in a group with their own gold target no longer move gold to the account-wide target first.
+- Fixed a possible error in the Bank Mail tab.
 
 CurseForge: Warband Nexus]=]
-L["CHANGELOG_FOREVER_V120"] = [=[v1.2.0 (2026-12-07)
+L["CHANGELOG_FOREVER_V121"] = [=[v1.2.1 (2026-12-14)
 
-A new Professions tab and a Mail tab for all your characters.
+Performance and memory fixes for long play sessions.
 
-Added:
-- New Professions tab: skill, known recipes, and Cooking, First Aid and Fishing for every character.
-- The skill shows how many of your learned recipes still give skill points, for example 28 / 75 (1).
-- Hover a profession to see the recipes that still give skill, colored by difficulty, with the skill level where each one turns grey.
-- New Mail tab under Bank: every character's saved mail, with sender, subject, gold, COD, time left and each attached item. Open the mailbox once on a character to save its mail.
+Updated:
+- Windows, notifications and tab headers reuse what they already built instead of building new ones each time, so memory use stays flat over long sessions.
+- The Skills, Talents and recipe windows open faster, and the recipe list scrolls faster.
+- The Professions tab redraws faster, and less work runs during combat.
+- The Legacy tab no longer redraws once for every reward name while it loads.
 
 Fixed:
-- Your other characters no longer show 0 gold after you log in or out.
-- Tooltip lines keep their label and value on the same line.
-- Recipe window text colors now follow the light theme.
+- Achievements you earn count right away again in Collections and in the character's achievement points.
+- Fixed a possible error in the Bank Mail tab.
 
 CurseForge: Warband Nexus]=]
 
@@ -1383,6 +1381,8 @@ L["CONFIG_VAULT_COL_MANAFLUX"] = "黎明之光法力熔剂列表"
 L["CONFIG_VAULT_COL_MANAFLUX_DESC"] = "在快捷访问列表中显示黎明之光法力熔剂。"
 L["CONFIG_VAULT_BUTTON_OPACITY"] = "按钮不透明度"
 L["CONFIG_VAULT_BUTTON_OPACITY_DESC"] = "调整快捷访问可见时的不透明度。"
+L["CONFIG_VAULT_BUTTON_SIZE"] = "按钮大小"
+L["CONFIG_VAULT_BUTTON_SIZE_DESC"] = "调整快捷访问按钮的大小。"
 L["CONFIG_VAULT_OPT_SUMMARY_MOUSEOVER"] = "战团摘要悬停显示"
 L["CONFIG_VAULT_OPT_SUMMARY_MOUSEOVER_DESC"] = "悬停时显示战团的宝库摘要。关闭则仅显示当前角色。"
 L["SETTINGS_SECTION_VAULT_DISPLAY"] = "鼠标提示与菜单"
@@ -2041,6 +2041,8 @@ L["CONFIG_SHOW_ITEMS_TOOLTIP"] = "在提示中显示物品"
 L["CONFIG_SHOW_ITEMS_TOOLTIP_DESC"] = "在物品提示中显示战团和角色物品数量。"
 L["CONFIG_SHOW_TOOLTIP_ITEM_ID"] = "在提示中显示物品 ID"
 L["CONFIG_SHOW_TOOLTIP_ITEM_ID_DESC"] = "在物品提示底部追加数字物品 ID。"
+L["CONFIG_SHOW_TOOLTIP_CONTAINER_DROPS"] = "显示容器内容"
+L["CONFIG_SHOW_TOOLTIP_CONTAINER_DROPS_DESC"] = "在容器物品的提示中列出可获得的坐骑、宠物和玩具，已拥有的会打勾。"
 L["CONFIG_REQUEST_PLAYED_TIME_ON_LOGIN"] = "登录时请求游戏时间"
 L["CONFIG_REQUEST_PLAYED_TIME_ON_LOGIN_DESC"] = "开启时在后台请求 /played 以更新“游戏时间”等统计，并隐藏聊天输出。关闭则登录时不自动请求（仍可手动 /played）。"
 L["CONFIG_MODULES"] = "模块管理"

@@ -156,68 +156,79 @@ local function SetRole(fs, role)
     end
 end
 
-local function AddLabelOnlyRow(parent, y, iconPath, labelKey, labelFallback, rowW)
-    local row = AcquireContainer(parent, rowW, LAYOUT.ROW_MIN_H, false)
-    if not row then return 0 end
-    row:SetPoint("TOPLEFT", parent, "TOPLEFT", LAYOUT.CARD_PAD, y)
+--[[
+    Message cards are pooled on the shell's scroll child and repainted per open (see Shell below).
+    Each card keeps one row per field key (From, Subject, Gold, ...) and one item cell per index:
+    built on first use, re-anchored and re-filled after, hidden when this paint does not use them.
+]]
 
-    local iconHost = AcquireContainer(row, LAYOUT.ROW_ICON, LAYOUT.ROW_MIN_H, false)
-    if iconHost then
-        iconHost:SetPoint("LEFT", 0, 0)
-        ApplyRowIcon(iconHost, iconPath, LAYOUT.ROW_ICON)
+--- One field row of `card` for `key`: built on first use (icon + label never change for a key),
+--- shown and re-anchored after. `withValue` adds the value FontString.
+local function AcquireFieldRow(card, key, iconPath, labelKey, labelFallback, rowW, withValue)
+    local rows = card._wnFieldRows
+    if not rows then rows = {}; card._wnFieldRows = rows end
+    local f = rows[key]
+    if not f then
+        local row = AcquireContainer(card, rowW, LAYOUT.ROW_MIN_H, false)
+        if not row then return nil end
+
+        local iconHost = AcquireContainer(row, LAYOUT.ROW_ICON, LAYOUT.ROW_MIN_H, false)
+        if iconHost then
+            iconHost:SetPoint("LEFT", 0, 0)
+            ApplyRowIcon(iconHost, iconPath, LAYOUT.ROW_ICON)
+        end
+
+        local textLeft = LAYOUT.ROW_ICON + LAYOUT.ICON_GAP
+        local labelFs = FontManager:CreateFontString(row, "body", "OVERLAY")
+        labelFs:SetPoint("TOPLEFT", row, "TOPLEFT", textLeft, 0)
+        labelFs:SetJustifyH("LEFT")
+        labelFs:SetWordWrap(false)
+        local gr, gg, gb = GoldRGB()
+        labelFs:SetTextColor(gr, gg, gb, 1)
+        -- Some labels come from Blizzard globals that already end in ":" (e.g. MAIL_SUBJECT_LABEL = "Subject:"),
+        -- so strip any trailing colon/space before adding exactly one -- otherwise it renders "Subject::".
+        local labelText = L(labelKey, labelFallback) or labelFallback or ""
+        labelText = labelText:gsub("[%s:]+$", "")
+        labelFs:SetText(labelText .. ":")
+
+        local valueFs
+        if withValue then
+            valueFs = FontManager:CreateFontString(row, "body", "OVERLAY")
+            valueFs:SetPoint("TOPLEFT", labelFs, "TOPRIGHT", LAYOUT.TEXT_GAP, 0)
+            valueFs:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
+            valueFs:SetJustifyH("LEFT")
+            valueFs:SetWordWrap(true)
+            SetRole(valueFs, "Bright")
+        end
+        f = { row = row, labelFs = labelFs, valueFs = valueFs }
+        rows[key] = f
     end
+    f.row:SetWidth(rowW)
+    f.row:ClearAllPoints()
+    f.row:Show()
+    return f
+end
 
-    local textLeft = LAYOUT.ROW_ICON + LAYOUT.ICON_GAP
-    local labelFs = FontManager:CreateFontString(row, "body", "OVERLAY")
-    labelFs:SetPoint("TOPLEFT", row, "TOPLEFT", textLeft, 0)
-    labelFs:SetJustifyH("LEFT")
-    labelFs:SetWordWrap(false)
-    local gr, gg, gb = GoldRGB()
-    labelFs:SetTextColor(gr, gg, gb, 1)
-    -- Some labels come from Blizzard globals that already end in ":" (e.g. MAIL_SUBJECT_LABEL = "Subject:"),
-    -- so strip any trailing colon/space before adding exactly one -- otherwise it renders "Subject::".
-    local labelText = L(labelKey, labelFallback) or labelFallback or ""
-    labelText = labelText:gsub("[%s:]+$", "")
-    labelFs:SetText(labelText .. ":")
+local function AddLabelOnlyRow(parent, key, y, iconPath, labelKey, labelFallback, rowW)
+    local f = AcquireFieldRow(parent, key, iconPath, labelKey, labelFallback, rowW, false)
+    if not f then return 0 end
+    local row, labelFs = f.row, f.labelFs
+    row:SetPoint("TOPLEFT", parent, "TOPLEFT", LAYOUT.CARD_PAD, y)
 
     local usedH = max(LAYOUT.ROW_MIN_H, (labelFs.GetStringHeight and labelFs:GetStringHeight()) or LAYOUT.ROW_MIN_H)
     row:SetHeight(usedH)
     return usedH + LAYOUT.FIELD_ROW_GAP
 end
 
-local function AddFieldRow(parent, y, iconPath, labelKey, labelFallback, value, rowW, valueMaxLines)
+local function AddFieldRow(parent, key, y, iconPath, labelKey, labelFallback, value, rowW, valueMaxLines)
     if not value or value == "" then return 0 end
     valueMaxLines = valueMaxLines or 2
-    local row = AcquireContainer(parent, rowW, LAYOUT.ROW_MIN_H, false)
-    if not row then return 0 end
+    local f = AcquireFieldRow(parent, key, iconPath, labelKey, labelFallback, rowW, true)
+    if not f then return 0 end
+    local row, labelFs, valueFs = f.row, f.labelFs, f.valueFs
     row:SetPoint("TOPLEFT", parent, "TOPLEFT", LAYOUT.CARD_PAD, y)
 
-    local iconHost = AcquireContainer(row, LAYOUT.ROW_ICON, LAYOUT.ROW_MIN_H, false)
-    if iconHost then
-        iconHost:SetPoint("LEFT", 0, 0)
-        ApplyRowIcon(iconHost, iconPath, LAYOUT.ROW_ICON)
-    end
-
-    local textLeft = LAYOUT.ROW_ICON + LAYOUT.ICON_GAP
-    local labelFs = FontManager:CreateFontString(row, "body", "OVERLAY")
-    labelFs:SetPoint("TOPLEFT", row, "TOPLEFT", textLeft, 0)
-    labelFs:SetJustifyH("LEFT")
-    labelFs:SetWordWrap(false)
-    local gr, gg, gb = GoldRGB()
-    labelFs:SetTextColor(gr, gg, gb, 1)
-    -- Some labels come from Blizzard globals that already end in ":" (e.g. MAIL_SUBJECT_LABEL = "Subject:"),
-    -- so strip any trailing colon/space before adding exactly one -- otherwise it renders "Subject::".
-    local labelText = L(labelKey, labelFallback) or labelFallback or ""
-    labelText = labelText:gsub("[%s:]+$", "")
-    labelFs:SetText(labelText .. ":")
-
-    local valueFs = FontManager:CreateFontString(row, "body", "OVERLAY")
-    valueFs:SetPoint("TOPLEFT", labelFs, "TOPRIGHT", LAYOUT.TEXT_GAP, 0)
-    valueFs:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
-    valueFs:SetJustifyH("LEFT")
-    valueFs:SetWordWrap(true)
     valueFs:SetMaxLines(valueMaxLines)
-    SetRole(valueFs, "Bright")
     valueFs:SetText(value)
 
     local labelH = (labelFs.GetStringHeight and labelFs:GetStringHeight()) or LAYOUT.ROW_MIN_H
@@ -293,15 +304,36 @@ local function PrefetchMailSnapshotItems(messages)
     end
 end
 
-local function PaintItemRow(parent, item, y, x, cellW)
+local function ItemCellOnEnter(hit)
+    local cell = hit._wnCell
+    local TooltipService = ns.TooltipService
+    if TooltipService and cell and cell._wnTooltipData then
+        TooltipService:Show(cell._wnTooltipAnchor, cell._wnTooltipData)
+    end
+end
+
+local function ItemCellOnLeave()
+    if ns.TooltipService then
+        ns.TooltipService:Hide()
+    end
+end
+
+--- Item cell `index` of `parent` (a card's item list): the frames are built on first use and
+--- kept; everything that depends on the item is set by PaintItemRow below.
+local function AcquireItemCell(parent, index, cellW)
+    local cells = parent._wnItemCells
+    if not cells then cells = {}; parent._wnItemCells = cells end
+    local row = cells[index]
+    if row then
+        row:ClearAllPoints()
+        row:Show()
+        return row
+    end
     local pad = LAYOUT.ITEM_CARD_PAD
     local iconSz = LAYOUT.ITEM_ICON
-    local iconTexSz = LAYOUT.ITEM_ICON_TEX
 
-    local row = AcquireContainer(parent, cellW, iconSz + pad * 2, false)
-    if not row then return LAYOUT.ITEM_ROW_GAP end
-    row:SetPoint("TOPLEFT", parent, "TOPLEFT", x or 0, y)
-    row._wnTooltipData = ResolveMailItemTooltipData(item)
+    row = AcquireContainer(parent, cellW, iconSz + pad * 2, false)
+    if not row then return nil end
 
     local iconHost = AcquireContainer(row, iconSz, iconSz, false)
     if iconHost then
@@ -310,59 +342,15 @@ local function PaintItemRow(parent, item, y, x, cellW)
         if ApplyVisuals and ns.UI_GetIconWellBackdrop and ns.UI_GetIconWellBorder then
             ApplyVisuals(iconHost, ns.UI_GetIconWellBackdrop(), ns.UI_GetIconWellBorder())
         end
-        local iconPath = item.icon or ns.UI_GetIconFile("question")
-        if type(iconPath) == "string" and iconPath ~= "" then
-            if CreateIcon then
-                local iconFrame = CreateIcon(iconHost, iconPath, iconTexSz, false, nil, true)
-                if iconFrame then
-                    iconFrame:SetPoint("CENTER")
-                    iconFrame:Show()
-                end
-            else
-                local iconTex = iconHost:CreateTexture(nil, "ARTWORK")
-                iconTex:SetSize(iconTexSz, iconTexSz)
-                iconTex:SetPoint("CENTER")
-                iconTex:SetTexture(iconPath)
-                if ns.UI_IsAddonMediaTexture(iconPath) then
-                    iconTex:SetTexCoord(0, 1, 0, 1)  -- our icons have no Blizzard icon border to crop
-                else
-                    iconTex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-                end
-            end
-        end
     end
+    row._wnIconHost = iconHost
 
-    local maxTextW = cellW - (pad * 2) - iconSz - LAYOUT.TEXT_GAP
-    local name = item.name or L("UNKNOWN", "Unknown")
-    local nr, ng, nb = QualityRGB(item.quality)
     local nameFs = FontManager:CreateFontString(row, "body", "OVERLAY")
     nameFs:SetPoint("TOPLEFT", iconHost, "TOPRIGHT", LAYOUT.TEXT_GAP, -1)
-    nameFs:SetWidth(max(40, maxTextW))
     nameFs:SetJustifyH("LEFT")
     nameFs:SetWordWrap(false)
     nameFs:SetMaxLines(1)
-    nameFs:SetTextColor(nr, ng, nb, 1)
-    nameFs:SetText(name)
-
-    local metaText = FormatItemMeta(item)
-    local metaFs
-    if metaText then
-        metaFs = FontManager:CreateFontString(row, "small", "OVERLAY")
-        metaFs:SetPoint("TOPLEFT", nameFs, "BOTTOMLEFT", 0, -2)
-        metaFs:SetWidth(max(40, maxTextW))
-        metaFs:SetJustifyH("LEFT")
-        metaFs:SetWordWrap(false)
-        metaFs:SetMaxLines(1)
-        SetRole(metaFs, "Muted")
-        metaFs:SetText(metaText)
-    end
-
-    local nameH = (nameFs.GetStringHeight and nameFs:GetStringHeight()) or 14
-    local metaH = metaFs and metaFs.GetStringHeight and metaFs:GetStringHeight() or 0
-    local textH = nameH + (metaH > 0 and (metaH + 2) or 0)
-    local contentH = max(iconSz + pad * 2, textH + pad * 2)
-
-    row:SetSize(cellW, contentH)
+    row._wnNameFs = nameFs
 
     if ApplyVisuals then
         ApplyVisuals(row, CardBackdrop(), ItemCardBorder())
@@ -370,32 +358,119 @@ local function PaintItemRow(parent, item, y, x, cellW)
         ns.UI_ApplyBorderlessSurface(row, CardBackdrop(), { surfaceTier = "card" })
     end
 
-    local tooltipData = row._wnTooltipData
-    if tooltipData then
-        local tooltipAnchor = AcquireContainer(row, iconSz, iconSz, false)
-        if tooltipAnchor then
-            tooltipAnchor:SetPoint("TOPLEFT", row, "TOPLEFT", pad, -pad)
-            tooltipAnchor:EnableMouse(false)
+    cells[index] = row
+    return row
+end
 
-            local hit = AcquireContainer(row, cellW, contentH, false)
+local function PaintItemRow(parent, item, y, x, cellW, index)
+    local pad = LAYOUT.ITEM_CARD_PAD
+    local iconSz = LAYOUT.ITEM_ICON
+    local iconTexSz = LAYOUT.ITEM_ICON_TEX
+
+    local row = AcquireItemCell(parent, index, cellW)
+    if not row then return LAYOUT.ITEM_ROW_GAP end
+    row:SetPoint("TOPLEFT", parent, "TOPLEFT", x or 0, y)
+    row._wnTooltipData = ResolveMailItemTooltipData(item)
+
+    local iconHost = row._wnIconHost
+    if iconHost then
+        local iconPath = item.icon or ns.UI_GetIconFile("question")
+        local iconFrame, iconTex = row._wnIconFrame, row._wnIconTex
+        if type(iconPath) == "string" and iconPath ~= "" then
+            if CreateIcon then
+                if iconFrame then
+                    if ns.UI_RetextureIcon then ns.UI_RetextureIcon(iconFrame, iconPath, false) end
+                else
+                    iconFrame = CreateIcon(iconHost, iconPath, iconTexSz, false, nil, true)
+                    if iconFrame then iconFrame:SetPoint("CENTER") end
+                    row._wnIconFrame = iconFrame
+                end
+                if iconFrame then iconFrame:Show() end
+            else
+                if not iconTex then
+                    iconTex = iconHost:CreateTexture(nil, "ARTWORK")
+                    iconTex:SetSize(iconTexSz, iconTexSz)
+                    iconTex:SetPoint("CENTER")
+                    row._wnIconTex = iconTex
+                end
+                iconTex:SetTexture(iconPath)
+                if ns.UI_IsAddonMediaTexture(iconPath) then
+                    iconTex:SetTexCoord(0, 1, 0, 1)  -- our icons have no Blizzard icon border to crop
+                else
+                    iconTex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                end
+                iconTex:Show()
+            end
+        else
+            -- No usable path: the previous item's art must not stay in the well.
+            if iconFrame then iconFrame:Hide() end
+            if iconTex then iconTex:Hide() end
+        end
+    end
+
+    local maxTextW = cellW - (pad * 2) - iconSz - LAYOUT.TEXT_GAP
+    local name = item.name or L("UNKNOWN", "Unknown")
+    local nr, ng, nb = QualityRGB(item.quality)
+    local nameFs = row._wnNameFs
+    nameFs:SetWidth(max(40, maxTextW))
+    nameFs:SetTextColor(nr, ng, nb, 1)
+    nameFs:SetText(name)
+
+    local metaText = FormatItemMeta(item)
+    local metaFs = row._wnMetaFs
+    if metaText then
+        if not metaFs then
+            metaFs = FontManager:CreateFontString(row, "small", "OVERLAY")
+            metaFs:SetPoint("TOPLEFT", nameFs, "BOTTOMLEFT", 0, -2)
+            metaFs:SetJustifyH("LEFT")
+            metaFs:SetWordWrap(false)
+            metaFs:SetMaxLines(1)
+            SetRole(metaFs, "Muted")
+            row._wnMetaFs = metaFs
+        end
+        metaFs:SetWidth(max(40, maxTextW))
+        metaFs:SetText(metaText)
+        metaFs:Show()
+    elseif metaFs then
+        metaFs:Hide()
+    end
+
+    local nameH = (nameFs.GetStringHeight and nameFs:GetStringHeight()) or 14
+    local metaH = metaText and metaFs.GetStringHeight and metaFs:GetStringHeight() or 0
+    local textH = nameH + (metaH > 0 and (metaH + 2) or 0)
+    local contentH = max(iconSz + pad * 2, textH + pad * 2)
+
+    row:SetSize(cellW, contentH)
+
+    -- Hover target over the whole cell; the tooltip anchors on the icon (built on first need).
+    local tooltipData = row._wnTooltipData
+    local hit = row._wnHit
+    if tooltipData then
+        local tooltipAnchor = row._wnTooltipAnchor
+        if not tooltipAnchor then
+            tooltipAnchor = AcquireContainer(row, iconSz, iconSz, false)
+            if tooltipAnchor then
+                tooltipAnchor:SetPoint("TOPLEFT", row, "TOPLEFT", pad, -pad)
+                tooltipAnchor:EnableMouse(false)
+                row._wnTooltipAnchor = tooltipAnchor
+            end
+        end
+        if tooltipAnchor and not hit then
+            hit = AcquireContainer(row, cellW, contentH, false)
             if hit then
                 hit:ClearAllPoints()
                 hit:SetAllPoints(row)
                 hit:SetFrameLevel((row:GetFrameLevel() or 0) + 20)
                 hit:EnableMouse(true)
-                hit:SetScript("OnEnter", function()
-                    local TooltipService = ns.TooltipService
-                    if TooltipService then
-                        TooltipService:Show(tooltipAnchor, tooltipData)
-                    end
-                end)
-                hit:SetScript("OnLeave", function()
-                    if ns.TooltipService then
-                        ns.TooltipService:Hide()
-                    end
-                end)
+                hit._wnCell = row
+                hit:SetScript("OnEnter", ItemCellOnEnter)
+                hit:SetScript("OnLeave", ItemCellOnLeave)
+                row._wnHit = hit
             end
         end
+        if hit then hit:Show() end
+    elseif hit then
+        hit:Hide()
     end
 
     return contentH + LAYOUT.ITEM_ROW_GAP
@@ -409,6 +484,7 @@ local function PaintItemGrid(listHost, items, innerW)
     local listH = 0
     local count = #items
     local idx = 1
+    local used = 0
     while idx <= count do
         local rowH = 0
         for col = 0, cols - 1 do
@@ -421,7 +497,8 @@ local function PaintItemGrid(listHost, items, innerW)
                 item = ns.MailSnapshot.NormalizeMailItem(item)
             end
             local x = col * (cellW + gap)
-            local cellH = PaintItemRow(listHost, item, listY, x, cellW)
+            used = used + 1
+            local cellH = PaintItemRow(listHost, item, listY, x, cellW, used)
             if cellH > rowH then
                 rowH = cellH
             end
@@ -433,6 +510,11 @@ local function PaintItemGrid(listHost, items, innerW)
         listH = listH + rowH
         idx = idx + cols
     end
+    -- Cells a longer list painted last time.
+    local cells = listHost._wnItemCells
+    if cells then
+        for i = used + 1, #cells do cells[i]:Hide() end
+    end
     return max(1, listH)
 end
 
@@ -443,18 +525,52 @@ local function ResolveMessageSender(msg)
     return msg.sender or L("MAIL_TOOLTIP_UNKNOWN_SENDER", "Unknown")
 end
 
-local function BuildMessageCard(scrollChild, msg, mailIndex, cardW, yTop, scannedAt)
-    local card = AcquireContainer(scrollChild, cardW, 1, false)
-    if not card then return LAYOUT.CARD_GAP end
-    card:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", 0, yTop)
-    if ns.UI_ApplyBorderlessSurface then
-        ns.UI_ApplyBorderlessSurface(card, CardBackdrop(), { surfaceTier = "card" })
-    elseif ApplyVisuals then
-        ApplyVisuals(card, CardBackdrop(), { 0, 0, 0, 0 })
-        if ns.UI_HideFrameBorderQuartet then
-            ns.UI_HideFrameBorderQuartet(card)
+-- Every field row key BuildMessageCard uses (AcquireMessageCard hides them before a paint).
+local CARD_FIELD_KEYS = { "from", "subject", "gold", "cod", "items" }
+
+--- Message card `index` on the scroll child: built on first use, re-shown after. Field rows,
+--- the item list and the time label are hidden here and shown again by the paint that uses them.
+local function AcquireMessageCard(scrollChild, index, cardW)
+    local cards = scrollChild._wnCards
+    if not cards then cards = {}; scrollChild._wnCards = cards end
+    local card = cards[index]
+    if not card then
+        card = AcquireContainer(scrollChild, cardW, 1, false)
+        if not card then return nil end
+        if ns.UI_ApplyBorderlessSurface then
+            ns.UI_ApplyBorderlessSurface(card, CardBackdrop(), { surfaceTier = "card" })
+        elseif ApplyVisuals then
+            ApplyVisuals(card, CardBackdrop(), { 0, 0, 0, 0 })
+            if ns.UI_HideFrameBorderQuartet then
+                ns.UI_HideFrameBorderQuartet(card)
+            end
+        end
+        local indexFs = FontManager:CreateFontString(card, "body", "OVERLAY")
+        indexFs:SetPoint("TOPLEFT", card, "TOPLEFT", LAYOUT.CARD_PAD, -LAYOUT.CARD_PAD)
+        indexFs:SetJustifyH("LEFT")
+        SetRole(indexFs, "Bright")
+        card._wnIndexFs = indexFs
+        cards[index] = card
+    end
+    card:SetWidth(cardW)
+    card:ClearAllPoints()
+    card:Show()
+    local rows = card._wnFieldRows
+    if rows then
+        for i = 1, #CARD_FIELD_KEYS do
+            local f = rows[CARD_FIELD_KEYS[i]]
+            if f then f.row:Hide() end
         end
     end
+    if card._wnTimeFs then card._wnTimeFs:Hide() end
+    if card._wnListHost then card._wnListHost:Hide() end
+    return card
+end
+
+local function BuildMessageCard(scrollChild, msg, mailIndex, cardW, yTop, scannedAt)
+    local card = AcquireMessageCard(scrollChild, mailIndex, cardW)
+    if not card then return LAYOUT.CARD_GAP end
+    card:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", 0, yTop)
 
     local innerW = cardW - (LAYOUT.CARD_PAD * 2)
     local y = -LAYOUT.CARD_PAD
@@ -462,20 +578,21 @@ local function BuildMessageCard(scrollChild, msg, mailIndex, cardW, yTop, scanne
     local MailSnapshot = ns.MailSnapshot
     local indexText = (MailSnapshot and MailSnapshot.FormatMailIndexLabel and MailSnapshot.FormatMailIndexLabel(mailIndex))
         or format("Mail #%d", mailIndex or 1)
-    local indexFs = FontManager:CreateFontString(card, "body", "OVERLAY")
-    indexFs:SetPoint("TOPLEFT", card, "TOPLEFT", LAYOUT.CARD_PAD, y)
-    indexFs:SetJustifyH("LEFT")
-    SetRole(indexFs, "Bright")
-    indexFs:SetText(indexText)
+    card._wnIndexFs:SetText(indexText)
 
     local expiresAt = MailSnapshot and MailSnapshot.ResolveMessageExpiresAt
         and MailSnapshot.ResolveMessageExpiresAt(msg, scannedAt)
     local timeText = MailSnapshot and MailSnapshot.FormatMailTimeRemaining
         and expiresAt and MailSnapshot.FormatMailTimeRemaining(expiresAt)
     if timeText then
-        local timeFs = FontManager:CreateFontString(card, "body", "OVERLAY")
-        timeFs:SetPoint("TOPRIGHT", card, "TOPRIGHT", -LAYOUT.CARD_PAD, y)
-        timeFs:SetJustifyH("RIGHT")
+        local timeFs = card._wnTimeFs
+        if not timeFs then
+            timeFs = FontManager:CreateFontString(card, "body", "OVERLAY")
+            timeFs:SetPoint("TOPRIGHT", card, "TOPRIGHT", -LAYOUT.CARD_PAD, y)
+            timeFs:SetJustifyH("RIGHT")
+            card._wnTimeFs = timeFs
+        end
+        -- Role first on every paint: it resets the reminder tint a previous mail left here.
         SetRole(timeFs, "Bright")
         -- Same reminder tint as the Characters-tab envelope: green > 1 week, orange within
         -- the last week, red inside the last day.
@@ -484,35 +601,43 @@ local function BuildMessageCard(scrollChild, msg, mailIndex, cardW, yTop, scanne
             if r then timeFs:SetTextColor(r, g, b) end
         end
         timeFs:SetText(timeText)
+        timeFs:Show()
     end
 
     y = y - LAYOUT.CARD_HEADER_H
 
     local sender = ResolveMessageSender(msg)
-    y = y - AddFieldRow(card, y, MAIL_ICON_FROM, "MAIL_TOOLTIP_FROM_LABEL", "From", sender, innerW, 2)
+    y = y - AddFieldRow(card, "from", y, MAIL_ICON_FROM, "MAIL_TOOLTIP_FROM_LABEL", "From", sender, innerW, 2)
 
     if msg.subject and msg.subject ~= "" then
-        y = y - AddFieldRow(card, y, MAIL_ICON_SUBJECT, "MAIL_TOOLTIP_SUBJECT_LABEL", "Subject", msg.subject, innerW, 3)
+        y = y - AddFieldRow(card, "subject", y, MAIL_ICON_SUBJECT, "MAIL_TOOLTIP_SUBJECT_LABEL", "Subject", msg.subject, innerW, 3)
     end
 
     local fmtMoney = ns.UI_FormatMoney
     if msg.money and msg.money > 0 and fmtMoney then
-        y = y - AddFieldRow(card, y, MAIL_ICON_GOLD, "MAIL_TOOLTIP_GOLD_LABEL", "Gold",
+        y = y - AddFieldRow(card, "gold", y, MAIL_ICON_GOLD, "MAIL_TOOLTIP_GOLD_LABEL", "Gold",
             fmtMoney(msg.money, 12, true), innerW, 1)
     end
     if msg.cod and msg.cod > 0 and fmtMoney then
-        y = y - AddFieldRow(card, y, MAIL_ICON_COD, "MAIL_TOOLTIP_CURRENCY_LABEL", "Currency",
+        y = y - AddFieldRow(card, "cod", y, MAIL_ICON_COD, "MAIL_TOOLTIP_CURRENCY_LABEL", "Currency",
             fmtMoney(msg.cod, 12, true), innerW, 1)
     end
 
     local items = msg.items
     if items and #items > 0 then
-        y = y - AddLabelOnlyRow(card, y, MAIL_ICON_ITEMS, "MAIL_TOOLTIP_ITEMS", "Items", innerW)
+        y = y - AddLabelOnlyRow(card, "items", y, MAIL_ICON_ITEMS, "MAIL_TOOLTIP_ITEMS", "Items", innerW)
         y = y - LAYOUT.ITEM_GRID_LABEL_GAP
 
-        local listHost = AcquireContainer(card, innerW, 1, false)
+        local listHost = card._wnListHost
+        if not listHost then
+            listHost = AcquireContainer(card, innerW, 1, false)
+            card._wnListHost = listHost
+        end
         if listHost then
+            listHost:SetWidth(innerW)
+            listHost:ClearAllPoints()
             listHost:SetPoint("TOPLEFT", card, "TOPLEFT", LAYOUT.CARD_PAD, y)
+            listHost:Show()
             local listH = PaintItemGrid(listHost, items, innerW)
             listHost:SetHeight(listH)
             y = y - listH
@@ -535,6 +660,57 @@ local function ResolveScrollChildWidth(contentFrame)
     return LAYOUT.CONTENT_W
 end
 
+--[[
+    One persistent shell, built once and re-shown (same pattern as CharacterSystemsPopup's Shell).
+
+    A non-persistent external window builds a whole new dialog (header, overlay, content) on every
+    open and parks the old one in the recycle bin; frames are never freed, so every open -- and every
+    mail update while it was open -- leaked the whole popup with all its cards. The shell keeps its
+    subtitle, footer, scroll frame and card pool; each open repaints them. A theme change rebuilds
+    the shell once, because its chrome, cards and item wells were coloured at build time.
+]]
+-- One persistent shell per window name: ns.UI_AcquirePersistentWindow (WindowFactory.lua).
+local Shell = {}
+function Shell.Acquire(config) return ns.UI_AcquirePersistentWindow(config) end
+
+--- Subtitle, scroll frame + bar column and the scroll child: built once per shell.
+--- The footer and the right subtitle are made on first need (BuildMailContent's caller).
+local function BuildMailContent(s)
+    local contentFrame = s.content
+
+    local subtitleLeft = FontManager:CreateFontString(contentFrame, "body", "OVERLAY")
+    subtitleLeft:SetHeight(LAYOUT.SUBTITLE_H)
+    subtitleLeft:SetJustifyH("LEFT")
+    subtitleLeft:SetJustifyV("MIDDLE")
+    s.subtitleLeft = subtitleLeft
+
+    local scrollBarColumn = Factory.CreateBareScrollBarColumn and Factory:CreateBareScrollBarColumn(contentFrame, SCROLLBAR_COL_W)
+        or Factory:CreateScrollBarColumn(contentFrame, SCROLLBAR_COL_W, 0, 0)
+    local scroll = Factory:CreateScrollFrame(contentFrame, "UIPanelScrollFrameTemplate", true)
+    if not scroll or not scrollBarColumn then return false end
+    s.scroll, s.scrollBarColumn = scroll, scrollBarColumn
+
+    if scroll.SetClipsChildren then
+        scroll:SetClipsChildren(true)
+    end
+    if ns.UI_EnableStandardScrollWheel then
+        ns.UI_EnableStandardScrollWheel(scroll)
+    end
+
+    local cardW = ResolveScrollChildWidth(contentFrame)
+    local scrollChild = AcquireContainer(scroll, cardW, 1, false)
+    if not scrollChild then return false end
+    scrollChild:SetWidth(cardW)
+    scrollChild:SetHeight(1)
+    scroll:SetScrollChild(scrollChild)
+    if scrollChild.EnableMouseWheel then
+        scrollChild:EnableMouseWheel(true)
+    end
+    s.scrollChild, s.cardW = scrollChild, cardW
+    s.built = true
+    return true
+end
+
 function WarbandNexus:ShowMailDetailsPopup(char)
     if not char then return end
     if not Factory or not Factory.CreateContainer or not Factory.CreateScrollFrame then return end
@@ -542,7 +718,7 @@ function WarbandNexus:ShowMailDetailsPopup(char)
     local MailSnapshot = ns.MailSnapshot
     if not MailSnapshot or not MailSnapshot.CharHasPendingMail(char) then return end
 
-    -- Close (not Hide): releases the click-outside overlay, scale + WindowManager registration.
+    -- Close (not Hide): runs the shell's close path (overlay, WindowManager); the shell is reused below.
     local existing = _G["WarbandNexus_MailDetailsPopup"]
     if existing and existing.Close then
         existing.Close()
@@ -570,7 +746,7 @@ function WarbandNexus:ShowMailDetailsPopup(char)
         totalGoldText = format(L("MAIL_DETAILS_TOTAL_GOLD", "Total: %s"), fmtMoney(totalGold, 12, true))
     end
 
-    local dialog, contentFrame = CreateExternalWindow({
+    local s, fresh = Shell.Acquire({
         name = "MailDetailsPopup",
         title = L("MAIL_DETAILS_TITLE", "Mail Details"),
         icon = ns.UI_GetIconFile("mail"),
@@ -578,26 +754,35 @@ function WarbandNexus:ShowMailDetailsPopup(char)
         height = POPUP_H,
         preventDuplicates = false,
     })
-    if not dialog or not contentFrame then return end
+    if not s then return end
+    if fresh then BuildMailContent(s) end
+    if not s.built then return end
+    local dialog, contentFrame = s.dialog, s.content
 
-    local subtitleLeft = FontManager:CreateFontString(contentFrame, "body", "OVERLAY")
+    -- Subtitle: the right half (total gold) exists only when there is a total to show; without it
+    -- the left half spans the row. Re-anchored every paint: the last open may have had the other one.
+    local subtitleLeft = s.subtitleLeft
+    subtitleLeft:ClearAllPoints()
     subtitleLeft:SetPoint("TOPLEFT", contentFrame, "TOPLEFT", LAYOUT.PAD, -LAYOUT.SCROLL_TOP_GAP)
-    subtitleLeft:SetHeight(LAYOUT.SUBTITLE_H)
-    subtitleLeft:SetJustifyH("LEFT")
-    subtitleLeft:SetJustifyV("MIDDLE")
     subtitleLeft:SetText(nameRich)
 
+    local subtitleRight = s.subtitleRight
     if totalGoldText then
-        local subtitleRight = FontManager:CreateFontString(contentFrame, "body", "OVERLAY")
-        subtitleRight:SetPoint("TOPRIGHT", contentFrame, "TOPRIGHT", -(LAYOUT.PAD + SCROLLBAR_LANE), -LAYOUT.SCROLL_TOP_GAP)
-        subtitleRight:SetPoint("TOPLEFT", subtitleLeft, "TOPRIGHT", LAYOUT.TEXT_GAP, 0)
-        subtitleRight:SetHeight(LAYOUT.SUBTITLE_H)
-        subtitleRight:SetJustifyH("RIGHT")
-        subtitleRight:SetJustifyV("MIDDLE")
+        if not subtitleRight then
+            subtitleRight = FontManager:CreateFontString(contentFrame, "body", "OVERLAY")
+            subtitleRight:SetPoint("TOPRIGHT", contentFrame, "TOPRIGHT", -(LAYOUT.PAD + SCROLLBAR_LANE), -LAYOUT.SCROLL_TOP_GAP)
+            subtitleRight:SetPoint("TOPLEFT", subtitleLeft, "TOPRIGHT", LAYOUT.TEXT_GAP, 0)
+            subtitleRight:SetHeight(LAYOUT.SUBTITLE_H)
+            subtitleRight:SetJustifyH("RIGHT")
+            subtitleRight:SetJustifyV("MIDDLE")
+            s.subtitleRight = subtitleRight
+        end
         local gr, gg, gb = GoldRGB()
         subtitleRight:SetTextColor(gr, gg, gb, 1)
         subtitleRight:SetText(totalGoldText)
+        subtitleRight:Show()
     else
+        if subtitleRight then subtitleRight:Hide() end
         subtitleLeft:SetPoint("TOPRIGHT", contentFrame, "TOPRIGHT", -(LAYOUT.PAD + SCROLLBAR_LANE), -LAYOUT.SCROLL_TOP_GAP)
     end
 
@@ -605,7 +790,7 @@ function WarbandNexus:ShowMailDetailsPopup(char)
     local scrollGap = ScrollContentGap()
 
     local footerReserved = 0
-    local footerFs
+    local footerFs = s.footerFs
     local footerParts = {}
     if snap.count and snap.count > #messages then
         footerParts[#footerParts + 1] = format(
@@ -617,33 +802,31 @@ function WarbandNexus:ShowMailDetailsPopup(char)
     end
     if #footerParts > 0 then
         footerReserved = LAYOUT.FOOTER_H + LAYOUT.FOOTER_GAP
-        footerFs = FontManager:CreateFontString(contentFrame, "small", "OVERLAY")
-        footerFs:SetPoint("BOTTOMLEFT", contentFrame, "BOTTOMLEFT", LAYOUT.PAD, LAYOUT.FOOTER_GAP)
-        footerFs:SetPoint("BOTTOMRIGHT", contentFrame, "BOTTOMRIGHT", -(LAYOUT.PAD + SCROLLBAR_LANE), LAYOUT.FOOTER_GAP)
-        footerFs:SetHeight(LAYOUT.FOOTER_H)
-        footerFs:SetJustifyH("CENTER")
-        footerFs:SetJustifyV("MIDDLE")
-        SetRole(footerFs, "Dim")
-        footerFs:SetWordWrap(true)
-        footerFs:SetMaxLines(3)
+        if not footerFs then
+            footerFs = FontManager:CreateFontString(contentFrame, "small", "OVERLAY")
+            footerFs:SetPoint("BOTTOMLEFT", contentFrame, "BOTTOMLEFT", LAYOUT.PAD, LAYOUT.FOOTER_GAP)
+            footerFs:SetPoint("BOTTOMRIGHT", contentFrame, "BOTTOMRIGHT", -(LAYOUT.PAD + SCROLLBAR_LANE), LAYOUT.FOOTER_GAP)
+            footerFs:SetHeight(LAYOUT.FOOTER_H)
+            footerFs:SetJustifyH("CENTER")
+            footerFs:SetJustifyV("MIDDLE")
+            SetRole(footerFs, "Dim")
+            footerFs:SetWordWrap(true)
+            footerFs:SetMaxLines(3)
+            s.footerFs = footerFs
+        end
         footerFs:SetText(table.concat(footerParts, "\n"))
+        footerFs:Show()
+    elseif footerFs then
+        footerFs:Hide()
     end
 
     local scrollBottom = footerReserved > 0 and footerReserved or LAYOUT.PAD
 
-    local scrollBarColumn = Factory.CreateBareScrollBarColumn and Factory:CreateBareScrollBarColumn(contentFrame, SCROLLBAR_COL_W)
-        or Factory:CreateScrollBarColumn(contentFrame, SCROLLBAR_COL_W, 0, 0)
-    local scroll = Factory:CreateScrollFrame(contentFrame, "UIPanelScrollFrameTemplate", true)
-    if not scroll or not scrollBarColumn then return end
-
+    -- The bottom inset follows the footer, so the viewport is re-anchored and re-wired every paint.
+    local scroll, scrollBarColumn = s.scroll, s.scrollBarColumn
+    scroll:ClearAllPoints()
     scroll:SetPoint("TOPLEFT", contentFrame, "TOPLEFT", LAYOUT.PAD, -scrollTop)
     scroll:SetPoint("BOTTOMRIGHT", contentFrame, "BOTTOMRIGHT", -(LAYOUT.PAD + SCROLLBAR_LANE), scrollBottom)
-    if scroll.SetClipsChildren then
-        scroll:SetClipsChildren(true)
-    end
-    if ns.UI_EnableStandardScrollWheel then
-        ns.UI_EnableStandardScrollWheel(scroll)
-    end
     -- Dynamic lane: the column keeps its space only while the messages overflow. Without this
     -- the dialog leaves an empty strip down its right edge whenever they fit.
     if Factory.WireScrollLaneWithInsets then
@@ -651,11 +834,11 @@ function WarbandNexus:ShowMailDetailsPopup(char)
             left = LAYOUT.PAD, top = scrollTop, right = LAYOUT.PAD,
             bottom = scrollBottom, gap = scrollGap,
         })
-    elseif Factory.EnsureScrollBarColumnSync then
+    elseif fresh and Factory.EnsureScrollBarColumnSync then
         Factory:EnsureScrollBarColumnSync(scroll, scrollBarColumn, { width = SCROLLBAR_COL_W, gap = scrollGap })
-    elseif Factory.SyncScrollBarColumnToViewport then
+    elseif fresh and Factory.SyncScrollBarColumnToViewport then
         Factory:SyncScrollBarColumnToViewport(scroll, scrollBarColumn, { width = SCROLLBAR_COL_W, gap = scrollGap })
-    elseif scroll.ScrollBar and Factory.PositionScrollBarInContainer then
+    elseif fresh and scroll.ScrollBar and Factory.PositionScrollBarInContainer then
         Factory:PositionScrollBarInContainer(scroll.ScrollBar, scrollBarColumn, 0)
     end
 
@@ -676,21 +859,20 @@ function WarbandNexus:ShowMailDetailsPopup(char)
         vpBorder:Show()
     end
 
-    local cardW = ResolveScrollChildWidth(contentFrame)
-    local scrollChild = AcquireContainer(scroll, cardW, 1, false)
-    if not scrollChild then return end
-    scrollChild:SetWidth(cardW)
-    scrollChild:SetHeight(1)
-    scroll:SetScrollChild(scrollChild)
-    if scrollChild.EnableMouseWheel then
-        scrollChild:EnableMouseWheel(true)
-    end
+    local cardW = s.cardW
+    local scrollChild = s.scrollChild
+    scroll:SetVerticalScroll(0)
 
     local y = 0
     local scannedAt = snap and snap.scannedAt
     for mi = 1, #messages do
         local cardH = BuildMessageCard(scrollChild, messages[mi], mi, cardW, y, scannedAt)
         y = y - cardH
+    end
+    -- Cards a longer inbox painted last time.
+    local cards = scrollChild._wnCards
+    if cards then
+        for i = #messages + 1, #cards do cards[i]:Hide() end
     end
     scrollChild:SetHeight(max(1, -y))
 

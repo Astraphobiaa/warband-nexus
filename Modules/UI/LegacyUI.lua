@@ -57,15 +57,18 @@ local function SafeText(s)
     return tostring(s)
 end
 
--- REFRESH: data changes repaint only while the tab is visible (thin listener, debounced by a frame).
+-- REFRESH: data changes repaint only while the tab is visible (thin listener, debounced).
+-- Reward names resolve one item load at a time, each in its own frame and each sending
+-- LEGACY_UPDATED; a one-frame debounce rebuilt the whole tab once per name.
 
 local LegacyUIEvents = {}
 local refreshPending = false
+local LEGACY_REPAINT_DELAY = 0.25
 
 function LegacyUI.RequestRepaint()
     if refreshPending or not (C_Timer and C_Timer.After) then return end
     refreshPending = true
-    C_Timer.After(0, function()
+    C_Timer.After(LEGACY_REPAINT_DELAY, function()
         refreshPending = false
         local mf = WarbandNexus.UI and WarbandNexus.UI.mainFrame
         if mf and mf:IsShown() and mf.currentTab == "legacy" then

@@ -221,16 +221,58 @@ end
 
 -- SCROLL CONTENT BUILDER
 
+-- Ordered per-role region pools on the scroll child. Regions are never freed, so each PopulateContent
+-- re-binds the regions of the previous paint (same role, same index) instead of creating new ones and
+-- parking the old ones in the recycle bin. Every role has one parent, draw layer / font category and
+-- set of calls, so a re-used region gets each of its properties set again; extras stay hidden.
+local function BeginContentPools(scrollChild)
+    local pools = scrollChild._wnProfPools
+    if not pools then
+        pools = {}
+        scrollChild._wnProfPools = pools
+    end
+    for _, pool in pairs(pools) do
+        pool.n = 0
+        for i = 1, #pool do
+            pool[i]:Hide()
+        end
+    end
+end
+
+--- kind "text": FontString of font category `spec`; otherwise a texture on draw layer `spec`.
+local function AcquireRegion(scrollChild, role, kind, spec)
+    local pools = scrollChild._wnProfPools
+    local pool = pools[role]
+    if not pool then
+        pool = { n = 0 }
+        pools[role] = pool
+    end
+    local n = pool.n + 1
+    pool.n = n
+    local region = pool[n]
+    if not region then
+        if kind == "text" then
+            region = FontManager:CreateFontString(scrollChild, spec, "OVERLAY")
+        else
+            region = scrollChild:CreateTexture(nil, spec)
+        end
+        pool[n] = region
+    end
+    region:ClearAllPoints()
+    region:Show()
+    return region
+end
+
 local function AddSectionHeader(scrollChild, yOffset, text)
     yOffset = yOffset + SECTION_GAP
-    local header = FontManager:CreateFontString(scrollChild, "body", "OVERLAY")
+    local header = AcquireRegion(scrollChild, "sectionHeader", "text", "body")
     header:SetPoint("TOPLEFT", PADDING, -yOffset)
     header:SetWidth(CONTENT_WIDTH)
     header:SetJustifyH("LEFT")
     header:SetText("|cff" .. AccentHex() .. text .. "|r")
     yOffset = yOffset + LINE_HEIGHT + 2
 
-    local line = scrollChild:CreateTexture(nil, "ARTWORK")
+    local line = AcquireRegion(scrollChild, "sectionRule", "texture", "ARTWORK")
     line:SetPoint("TOPLEFT", PADDING, -yOffset)
     line:SetSize(CONTENT_WIDTH, 1)
     line:SetColorTexture(COLORS.border[1], COLORS.border[2], COLORS.border[3], 0.35)
@@ -240,14 +282,14 @@ end
 
 local function AddLine(scrollChild, yOffset, label, value, indent)
     indent = indent or 0
-    local lbl = FontManager:CreateFontString(scrollChild, "body", "OVERLAY")
+    local lbl = AcquireRegion(scrollChild, "lineLabel", "text", "body")
     lbl:SetPoint("TOPLEFT", PADDING + indent, -yOffset)
     lbl:SetWidth(LABEL_WIDTH - indent)
     lbl:SetJustifyH("LEFT")
     lbl:SetWordWrap(false)
     lbl:SetText(ColorText(label, RoleColor("Muted")))
 
-    local val = FontManager:CreateFontString(scrollChild, "body", "OVERLAY")
+    local val = AcquireRegion(scrollChild, "lineValue", "text", "body")
     val:SetPoint("TOPLEFT", PADDING + LABEL_WIDTH + 5, -yOffset)
     val:SetPoint("RIGHT", scrollChild, "RIGHT", -PADDING, 0)
     val:SetJustifyH("LEFT")
@@ -259,7 +301,7 @@ end
 
 local function AddFullWidthLine(scrollChild, yOffset, text, indent)
     indent = indent or 0
-    local fs = FontManager:CreateFontString(scrollChild, "small", "OVERLAY")
+    local fs = AcquireRegion(scrollChild, "fullLine", "text", "small")
     fs:SetPoint("TOPLEFT", PADDING + indent, -yOffset)
     fs:SetWidth(CONTENT_WIDTH - indent)
     fs:SetJustifyH("LEFT")
@@ -270,7 +312,7 @@ end
 
 local function AddEmptyMessage(scrollChild, yOffset, message)
     yOffset = yOffset + 20
-    local msg = FontManager:CreateFontString(scrollChild, "body", "OVERLAY")
+    local msg = AcquireRegion(scrollChild, "emptyMessage", "text", "body")
     msg:SetPoint("TOPLEFT", PADDING, -yOffset)
     msg:SetWidth(CONTENT_WIDTH)
     msg:SetJustifyH("CENTER")
@@ -288,7 +330,7 @@ local function AddProgressBar(scrollChild, yOffset, current, maximum, barColor, 
     local barX = PADDING + indent
 
     -- Background
-    local bg = scrollChild:CreateTexture(nil, "BACKGROUND")
+    local bg = AcquireRegion(scrollChild, "barBg", "texture", "BACKGROUND")
     bg:SetPoint("TOPLEFT", barX, -yOffset)
     bg:SetSize(barWidth, PROGRESS_BAR_HEIGHT)
     local barBg = (ns.UI_ResolveSurfaceTierColor and ns.UI_ResolveSurfaceTierColor("rowOdd"))
@@ -297,7 +339,7 @@ local function AddProgressBar(scrollChild, yOffset, current, maximum, barColor, 
 
     -- Fill
     if maximum and maximum > 0 and current and current > 0 then
-        local fill = scrollChild:CreateTexture(nil, "ARTWORK")
+        local fill = AcquireRegion(scrollChild, "barFill", "texture", "ARTWORK")
         fill:SetPoint("TOPLEFT", barX, -yOffset)
         local fillW = math.max(1, math.floor(barWidth * math.min(1, current / maximum)))
         fill:SetSize(fillW, PROGRESS_BAR_HEIGHT)
@@ -313,14 +355,14 @@ local function AddProgressBar(scrollChild, yOffset, current, maximum, barColor, 
     }
     for ei = 1, #progressBarEdges do
         local edge = progressBarEdges[ei]
-        local line = scrollChild:CreateTexture(nil, "OVERLAY")
+        local line = AcquireRegion(scrollChild, "barEdge", "texture", "OVERLAY")
         line:SetPoint(edge[1], bg, edge[1], edge[5], edge[6])
         line:SetSize(edge[3], edge[4])
         line:SetColorTexture(COLORS.border[1], COLORS.border[2], COLORS.border[3], 0.35)
     end
 
     -- Text overlay
-    local txt = FontManager:CreateFontString(scrollChild, "small", "OVERLAY")
+    local txt = AcquireRegion(scrollChild, "barText", "text", "small")
     txt:SetPoint("CENTER", bg, "CENTER", 0, 0)
     txt:SetText(ColorText(tostring(current or 0) .. " / " .. tostring(maximum or 0), RoleColor("Bright")))
 
@@ -333,7 +375,7 @@ local function AddTabHeader(scrollChild, yOffset, tabName, isUnlocked, spentRank
     local barWidth = CONTENT_WIDTH - 10
 
     -- Background bar
-    local bg = scrollChild:CreateTexture(nil, "BACKGROUND")
+    local bg = AcquireRegion(scrollChild, "tabBg", "texture", "BACKGROUND")
     bg:SetPoint("TOPLEFT", barX, -yOffset)
     bg:SetSize(barWidth, 24)
     if isUnlocked then
@@ -345,7 +387,7 @@ local function AddTabHeader(scrollChild, yOffset, tabName, isUnlocked, spentRank
     end
 
     -- Tab name
-    local name = FontManager:CreateFontString(scrollChild, "body", "OVERLAY")
+    local name = AcquireRegion(scrollChild, "tabName", "text", "body")
     name:SetPoint("LEFT", bg, "LEFT", 8, 0)
     name:SetWidth(barWidth * 0.5)
     name:SetJustifyH("LEFT")
@@ -353,7 +395,7 @@ local function AddTabHeader(scrollChild, yOffset, tabName, isUnlocked, spentRank
     name:SetText(ColorText(tabName, isUnlocked and RoleColor("Bright") or RoleColor("Dim")))
 
     -- Status badge
-    local badge = FontManager:CreateFontString(scrollChild, "small", "OVERLAY")
+    local badge = AcquireRegion(scrollChild, "tabBadge", "text", "small")
     badge:SetPoint("RIGHT", bg, "RIGHT", -8, 0)
     badge:SetJustifyH("RIGHT")
     if isUnlocked then
@@ -369,7 +411,7 @@ local function AddTabHeader(scrollChild, yOffset, tabName, isUnlocked, spentRank
     end
 
     -- Bottom border
-    local line = scrollChild:CreateTexture(nil, "ARTWORK")
+    local line = AcquireRegion(scrollChild, "tabLine", "texture", "ARTWORK")
     line:SetPoint("BOTTOMLEFT", bg, "BOTTOMLEFT", 0, 0)
     line:SetSize(barWidth, 1)
     line:SetColorTexture(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 0.3)
@@ -499,7 +541,7 @@ local function AddTreeNodeRow(scrollChild, yOffset, node, depth, isLastInGroup, 
     local isAllocated = currentRank > 0
 
     -- Row background
-    local bg = scrollChild:CreateTexture(nil, "BACKGROUND")
+    local bg = AcquireRegion(scrollChild, "nodeBg", "texture", "BACKGROUND")
     bg:SetPoint("TOPLEFT", indent, -yOffset)
     bg:SetSize(rowWidth, TREE_NODE_HEIGHT)
     local nodeBg, nodeBorder
@@ -516,21 +558,21 @@ local function AddTreeNodeRow(scrollChild, yOffset, node, depth, isLastInGroup, 
     if depth > 0 then
         local connectorX = indent - TREE_INDENT + 6
         -- Vertical line
-        local vline = scrollChild:CreateTexture(nil, "ARTWORK")
+        local vline = AcquireRegion(scrollChild, "nodeVLine", "texture", "ARTWORK")
         vline:SetPoint("TOPLEFT", connectorX, -(yOffset - TREE_NODE_GAP))
         vline:SetSize(TREE_CONNECTOR_WIDTH, TREE_NODE_HEIGHT / 2 + TREE_NODE_GAP)
         local connColor = isAllocated and { 0.4, 0.7, 1, 0.4 } or { 0.3, 0.3, 0.35, 0.3 }
         vline:SetColorTexture(connColor[1], connColor[2], connColor[3], connColor[4])
 
         -- Horizontal line
-        local hline = scrollChild:CreateTexture(nil, "ARTWORK")
+        local hline = AcquireRegion(scrollChild, "nodeHLine", "texture", "ARTWORK")
         hline:SetPoint("TOPLEFT", connectorX, -(yOffset + TREE_NODE_HEIGHT / 2 - 1))
         hline:SetSize(TREE_INDENT - 8, TREE_CONNECTOR_WIDTH)
         hline:SetColorTexture(connColor[1], connColor[2], connColor[3], connColor[4])
     end
 
     -- Left indicator bar
-    local indicator = scrollChild:CreateTexture(nil, "ARTWORK")
+    local indicator = AcquireRegion(scrollChild, "nodeIndicator", "texture", "ARTWORK")
     indicator:SetSize(3, TREE_NODE_HEIGHT - 4)
     indicator:SetPoint("LEFT", bg, "LEFT", 2, 0)
     if isMaxed then
@@ -545,7 +587,7 @@ local function AddTreeNodeRow(scrollChild, yOffset, node, depth, isLastInGroup, 
     end
 
     -- Node name
-    local nameText = FontManager:CreateFontString(scrollChild, "small", "OVERLAY")
+    local nameText = AcquireRegion(scrollChild, "nodeName", "text", "small")
     nameText:SetPoint("LEFT", bg, "LEFT", 9, 0)
     nameText:SetWidth(rowWidth - 55)
     nameText:SetJustifyH("LEFT")
@@ -554,7 +596,7 @@ local function AddTreeNodeRow(scrollChild, yOffset, node, depth, isLastInGroup, 
     nameText:SetText(ColorText(node.name or "?", nameColor))
 
     -- Rank badge
-    local rankText = FontManager:CreateFontString(scrollChild, "small", "OVERLAY")
+    local rankText = AcquireRegion(scrollChild, "nodeRank", "text", "small")
     rankText:SetPoint("RIGHT", bg, "RIGHT", -6, 0)
     rankText:SetJustifyH("RIGHT")
     local rankColor = isMaxed and SemanticGreen() or (isAllocated and SemanticYellow() or RoleColor("Dim"))
@@ -569,13 +611,13 @@ local function AddTreeNodeRow(scrollChild, yOffset, node, depth, isLastInGroup, 
     }
     for ei = 1, #treeRowEdges do
         local edge = treeRowEdges[ei]
-        local bline = scrollChild:CreateTexture(nil, "OVERLAY")
+        local bline = AcquireRegion(scrollChild, "nodeEdge", "texture", "OVERLAY")
         bline:SetPoint(edge[1], bg, edge[1], 0, 0)
         bline:SetSize(edge[2], edge[3])
         bline:SetColorTexture(borderColor[1], borderColor[2], borderColor[3], borderColor[4])
     end
     -- Right border
-    local rbline = scrollChild:CreateTexture(nil, "OVERLAY")
+    local rbline = AcquireRegion(scrollChild, "nodeEdge", "texture", "OVERLAY")
     rbline:SetPoint("TOPRIGHT", bg, "TOPRIGHT", 0, 0)
     rbline:SetSize(1, TREE_NODE_HEIGHT)
     rbline:SetColorTexture(borderColor[1], borderColor[2], borderColor[3], borderColor[4])
@@ -640,20 +682,8 @@ local function PopulateContent(scrollChild, charData, charKey, profName, profSlo
     end
     scrollChild:SetWidth(CONTENT_WIDTH + PADDING * 2)
 
-    -- Clear previous content
-    local bin = ns.UI_RecycleBin
-    local regions = { scrollChild:GetRegions() }
-    for ri = 1, #regions do
-        local region = regions[ri]
-        region:Hide()
-        if bin then region:SetParent(bin) else region:SetParent(nil) end
-    end
-    local children = { scrollChild:GetChildren() }
-    for ci = 1, #children do
-        local child = children[ci]
-        child:Hide()
-        if bin then child:SetParent(bin) else child:SetParent(nil) end
-    end
+    -- Clear previous content: hide every pooled region; this paint re-acquires what it shows.
+    BeginContentPools(scrollChild)
 
     local yOffset = PADDING
 

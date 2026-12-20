@@ -1228,36 +1228,34 @@ L["CONFIG_HIDE_PLAYED_TIME_CHAT_DESC"] = "Filtre as mensagens do sistema Tempo t
 
 
 
-L["CHANGELOG_V3140"] = [=[v3.14.0 (2026-12-07)
+L["CHANGELOG_V3141"] = [=[v3.14.1 (2026-12-14)
 
-New Mail tab under Bank, plus fixes for alt gold, tooltips and the Professions tab.
-
-Added:
-- New Mail tab under Bank: every character's saved mail, with sender, subject, gold, COD, time left and each attached item. Open the mailbox once on a character to save its mail.
+Performance and memory fixes for long play sessions, plus a Gold Manager fix.
 
 Updated:
-- Every row on the Professions tab shows a favorite star, and the Character column header has an icon.
+- Windows, notifications and tab headers reuse what they already built instead of building new ones each time, so memory use stays flat over long sessions.
+- Less background work when you change talents, specs or spells.
+- The Professions, Currency and PvE tabs and the recipe window redraw faster.
+- Saved data is smaller: a spell list that only WoW Forever uses is no longer stored for every character.
 
 Fixed:
-- Your other characters no longer show 0 gold after you log in or out.
-- Tooltip lines keep their label and value on the same line.
-- The Professions tab section header now reads "Your Characters" instead of "Character".
+- Gold Manager: characters in a group with their own gold target no longer move gold to the account-wide target first.
+- Fixed a possible error in the Bank Mail tab.
 
 CurseForge: Warband Nexus]=]
-L["CHANGELOG_FOREVER_V120"] = [=[v1.2.0 (2026-12-07)
+L["CHANGELOG_FOREVER_V121"] = [=[v1.2.1 (2026-12-14)
 
-A new Professions tab and a Mail tab for all your characters.
+Performance and memory fixes for long play sessions.
 
-Added:
-- New Professions tab: skill, known recipes, and Cooking, First Aid and Fishing for every character.
-- The skill shows how many of your learned recipes still give skill points, for example 28 / 75 (1).
-- Hover a profession to see the recipes that still give skill, colored by difficulty, with the skill level where each one turns grey.
-- New Mail tab under Bank: every character's saved mail, with sender, subject, gold, COD, time left and each attached item. Open the mailbox once on a character to save its mail.
+Updated:
+- Windows, notifications and tab headers reuse what they already built instead of building new ones each time, so memory use stays flat over long sessions.
+- The Skills, Talents and recipe windows open faster, and the recipe list scrolls faster.
+- The Professions tab redraws faster, and less work runs during combat.
+- The Legacy tab no longer redraws once for every reward name while it loads.
 
 Fixed:
-- Your other characters no longer show 0 gold after you log in or out.
-- Tooltip lines keep their label and value on the same line.
-- Recipe window text colors now follow the light theme.
+- Achievements you earn count right away again in Collections and in the character's achievement points.
+- Fixed a possible error in the Bank Mail tab.
 
 CurseForge: Warband Nexus]=]
 
@@ -1401,6 +1399,8 @@ L["CONFIG_VAULT_COL_MANAFLUX"] = "Coluna Manafluxo Alvorecer"
 L["CONFIG_VAULT_COL_MANAFLUX_DESC"] = "Mostra a moeda Manafluxo Alvorecer na tabela de Acesso rápido."
 L["CONFIG_VAULT_BUTTON_OPACITY"] = "Opacidade do botão"
 L["CONFIG_VAULT_BUTTON_OPACITY_DESC"] = "Ajusta a opacidade de Acesso rápido quando visível."
+L["CONFIG_VAULT_BUTTON_SIZE"] = "Tamanho do botão"
+L["CONFIG_VAULT_BUTTON_SIZE_DESC"] = "Deixa o botão de Acesso rápido menor ou maior."
 L["CONFIG_VAULT_OPT_SUMMARY_MOUSEOVER"] = "Resumo do bando ao passar o mouse"
 L["CONFIG_VAULT_OPT_SUMMARY_MOUSEOVER_DESC"] = "Mostra o resumo do cofre do bando de guerra ao passar o mouse. Desligado: apenas o personagem atual."
 L["SETTINGS_SECTION_VAULT_DISPLAY"] = "Tooltip e menu"
@@ -2069,6 +2069,8 @@ L["CONFIG_SHOW_ITEMS_TOOLTIP"] = "Mostrar itens nas dicas"
 L["CONFIG_SHOW_ITEMS_TOOLTIP_DESC"] = "Exibe a contagem de itens de Warband e Personagem nas dicas de itens."
 L["CONFIG_SHOW_TOOLTIP_ITEM_ID"] = "Mostrar ID do item nas dicas"
 L["CONFIG_SHOW_TOOLTIP_ITEM_ID_DESC"] = "Adiciona o ID numérico do item ao final das dicas de itens."
+L["CONFIG_SHOW_TOOLTIP_CONTAINER_DROPS"] = "Mostrar conteúdo de recipientes"
+L["CONFIG_SHOW_TOOLTIP_CONTAINER_DROPS_DESC"] = "Lista na dica de um recipiente as montarias, mascotes e brinquedos que ele pode dar, com uma marca nos que você já possui."
 L["CONFIG_REQUEST_PLAYED_TIME_ON_LOGIN"] = "Solicitar tempo de jogo no login"
 L["CONFIG_REQUEST_PLAYED_TIME_ON_LOGIN_DESC"] = "Quando ativo, o add-on solicita /played em segundo plano para atualizar Mais jogados e estatísticas relacionadas. A saída no bate-papo é suprimida. Desativado: nenhum pedido automático no login (/played manual ainda funciona)."
 L["CONFIG_MODULES"] = "Gerenciamento de Módulo"

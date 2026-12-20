@@ -198,6 +198,20 @@ messages = {}
 CS:ToggleFavoriteCharacter(WarbandNexus, GUID_A)
 assert_eq(goldMessages(), 0, "un-favoriting (no section involved) -> nothing")
 
+print("Phase 4: a section stored under the Name-Realm alias still applies (2026-12-14)")
+-- A 10k section target and a 1k profile target: an assignment keyed by the character's
+-- Name-Realm alias (while the live lookup uses the GUID) fell back to the profile, so the bank
+-- visit moved the character to the profile amount instead of its section's.
+CS:SetCharacterCustomSection(WarbandNexus, GUID_A, nil)
+local gid4 = CS:AddCustomCharacterSection(WarbandNexus, "Mains")
+CS:SetCustomSectionGoldSettings(WarbandNexus, gid4, { enabled = true, mode = "both", targetAmount = 100000000 })
+profile.characterGroupAssignments["Alpha-Kazzak"] = gid4
+settings, source, groupId = effective()
+assert_eq(source, "group", "Name-Realm-keyed assignment -> group, not profile")
+assert_eq(groupId, gid4, "the Name-Realm-keyed section is the one reported")
+assert_eq(settings and settings.targetAmount, 100000000, "section target used")
+profile.characterGroupAssignments["Alpha-Kazzak"] = nil
+
 for i = 1, #(stub.errors or {}) do print("  error: " .. tostring(stub.errors[i])) end
 
 print(string.format("\ntest_character_group_gold: %d passed, %d failed", passed, failed))

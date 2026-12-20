@@ -1212,36 +1212,34 @@ L["CONFIG_HIDE_PLAYED_TIME_CHAT_DESC"] = "총 플레이 시간·이 레벨 플�
 
 
 
-L["CHANGELOG_V3140"] = [=[v3.14.0 (2026-12-07)
+L["CHANGELOG_V3141"] = [=[v3.14.1 (2026-12-14)
 
-New Mail tab under Bank, plus fixes for alt gold, tooltips and the Professions tab.
-
-Added:
-- New Mail tab under Bank: every character's saved mail, with sender, subject, gold, COD, time left and each attached item. Open the mailbox once on a character to save its mail.
+Performance and memory fixes for long play sessions, plus a Gold Manager fix.
 
 Updated:
-- Every row on the Professions tab shows a favorite star, and the Character column header has an icon.
+- Windows, notifications and tab headers reuse what they already built instead of building new ones each time, so memory use stays flat over long sessions.
+- Less background work when you change talents, specs or spells.
+- The Professions, Currency and PvE tabs and the recipe window redraw faster.
+- Saved data is smaller: a spell list that only WoW Forever uses is no longer stored for every character.
 
 Fixed:
-- Your other characters no longer show 0 gold after you log in or out.
-- Tooltip lines keep their label and value on the same line.
-- The Professions tab section header now reads "Your Characters" instead of "Character".
+- Gold Manager: characters in a group with their own gold target no longer move gold to the account-wide target first.
+- Fixed a possible error in the Bank Mail tab.
 
 CurseForge: Warband Nexus]=]
-L["CHANGELOG_FOREVER_V120"] = [=[v1.2.0 (2026-12-07)
+L["CHANGELOG_FOREVER_V121"] = [=[v1.2.1 (2026-12-14)
 
-A new Professions tab and a Mail tab for all your characters.
+Performance and memory fixes for long play sessions.
 
-Added:
-- New Professions tab: skill, known recipes, and Cooking, First Aid and Fishing for every character.
-- The skill shows how many of your learned recipes still give skill points, for example 28 / 75 (1).
-- Hover a profession to see the recipes that still give skill, colored by difficulty, with the skill level where each one turns grey.
-- New Mail tab under Bank: every character's saved mail, with sender, subject, gold, COD, time left and each attached item. Open the mailbox once on a character to save its mail.
+Updated:
+- Windows, notifications and tab headers reuse what they already built instead of building new ones each time, so memory use stays flat over long sessions.
+- The Skills, Talents and recipe windows open faster, and the recipe list scrolls faster.
+- The Professions tab redraws faster, and less work runs during combat.
+- The Legacy tab no longer redraws once for every reward name while it loads.
 
 Fixed:
-- Your other characters no longer show 0 gold after you log in or out.
-- Tooltip lines keep their label and value on the same line.
-- Recipe window text colors now follow the light theme.
+- Achievements you earn count right away again in Collections and in the character's achievement points.
+- Fixed a possible error in the Bank Mail tab.
 
 CurseForge: Warband Nexus]=]
 
@@ -1385,6 +1383,8 @@ L["CONFIG_VAULT_COL_MANAFLUX"] = "여명빛 마나플럭스 열"
 L["CONFIG_VAULT_COL_MANAFLUX_DESC"] = "빠른 접근 표에 여명빛 마나플럭스 통화를 표시합니다."
 L["CONFIG_VAULT_BUTTON_OPACITY"] = "버튼 불투명도"
 L["CONFIG_VAULT_BUTTON_OPACITY_DESC"] = "빠른 접근이 보일 때 불투명도를 조절합니다."
+L["CONFIG_VAULT_BUTTON_SIZE"] = "버튼 크기"
+L["CONFIG_VAULT_BUTTON_SIZE_DESC"] = "빠른 접근 버튼을 더 작게 또는 더 크게 만듭니다."
 L["CONFIG_VAULT_OPT_SUMMARY_MOUSEOVER"] = "전투부대 요약 마우스 오버"
 L["CONFIG_VAULT_OPT_SUMMARY_MOUSEOVER_DESC"] = "마우스를 올리면 전투부대 위대한 금고 요약을 표시합니다. 끄면 현재 캐릭터만 표시합니다."
 L["SETTINGS_SECTION_VAULT_DISPLAY"] = "툴팁 및 메뉴"
@@ -2043,6 +2043,8 @@ L["CONFIG_SHOW_ITEMS_TOOLTIP"] = "툴팁에 아이템 표시"
 L["CONFIG_SHOW_ITEMS_TOOLTIP_DESC"] = "아이템 툴팁에 전투부대 및 캐릭터 아이템 개수 표시."
 L["CONFIG_SHOW_TOOLTIP_ITEM_ID"] = "툴팁에 아이템 ID 표시"
 L["CONFIG_SHOW_TOOLTIP_ITEM_ID_DESC"] = "아이템 툴팁 하단에 숫자 아이템 ID를 표시합니다."
+L["CONFIG_SHOW_TOOLTIP_CONTAINER_DROPS"] = "상자 내용물 표시"
+L["CONFIG_SHOW_TOOLTIP_CONTAINER_DROPS_DESC"] = "상자 아이템 툴팁에 얻을 수 있는 탈것, 애완동물, 장난감을 표시하고 이미 보유한 것에는 체크 표시를 합니다."
 L["CONFIG_REQUEST_PLAYED_TIME_ON_LOGIN"] = "로그인 시 플레이 시간 요청"
 L["CONFIG_REQUEST_PLAYED_TIME_ON_LOGIN_DESC"] = "켜면 «가장 많이 플레이» 등을 위해 백그라운드로 /played를 요청하고 채팅 출력은 숨깁니다. 끄면 로그인 시 자동 요청 없음(수동 /played는 가능)."
 L["CONFIG_MODULES"] = "모듈 관리"

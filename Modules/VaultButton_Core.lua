@@ -48,7 +48,10 @@ function M.VBButton(parent, width, height, noBorder)
 end
 
 -- Constants
-M.BUTTON_SIZE = 60  -- Easy Access floater; was 48 (+25%)
+M.BUTTON_SIZE = 60  -- Easy Access floater at 100% size; was 48 (+25%)
+-- Settings > Easy Access > Button Size multiplies BUTTON_SIZE (vaultButton.scale).
+M.BUTTON_SCALE_MIN = 0.5
+M.BUTTON_SCALE_MAX = 1.5
 M.BADGE_SIZE = 18
 M.ROW_H = 28
 M.HEADER_H = 24
@@ -767,6 +770,7 @@ function M.GetSettings()
             leftClickAction = "pve",
             includeBountyOnly = false,
             opacity = 1.0,
+            scale = 1.0,
             position = { point = "CENTER", relativePoint = "CENTER", x = 600, y = 0 },
             display = {},
         }
@@ -800,6 +804,9 @@ function M.GetSettings()
     settings.opacity = tonumber(settings.opacity) or 1.0
     if settings.opacity < 0.2 then settings.opacity = 0.2 end
     if settings.opacity > 1.0 then settings.opacity = 1.0 end
+    settings.scale = tonumber(settings.scale) or 1.0
+    if settings.scale < M.BUTTON_SCALE_MIN then settings.scale = M.BUTTON_SCALE_MIN end
+    if settings.scale > M.BUTTON_SCALE_MAX then settings.scale = M.BUTTON_SCALE_MAX end
     EnsureDisplaySettings(settings)
 
     if not settings.position then
@@ -813,6 +820,15 @@ function M.GetSettings()
     end
 
     return settings
+end
+
+--- Easy Access floater edge in pixels: BUTTON_SIZE times the Button Size setting.
+--- SetSize rather than SetScale, so the saved GetPoint offsets keep meaning the same spot.
+function M.GetButtonPixelSize()
+    local scale = tonumber(M.GetSettings().scale) or 1.0
+    if scale < M.BUTTON_SCALE_MIN then scale = M.BUTTON_SCALE_MIN end
+    if scale > M.BUTTON_SCALE_MAX then scale = M.BUTTON_SCALE_MAX end
+    return math.floor(M.BUTTON_SIZE * scale + 0.5)
 end
 
 local EA_DISPLAY_FEATURE = {
