@@ -182,13 +182,14 @@ local CURRENCY_METADATA_CACHE_MAX = 256
 ---Normalize API quantity for currencies that expose "total earned" style values.
 ---Some capped currencies report (max + current); we want display = current on hand.
 
----Coffer Key Shards: ID drifts by patch — detect by localized name only.
-local function IsCofferKeyShardByApiInfo(info)
-    if not info or not info.name then return false end
-    local nm = info.name
-    if issecretvalue and issecretvalue(nm) then return false end
-    local n = string.lower(tostring(nm))
-    return n:find("coffer", 1, true) ~= nil and n:find("shard", 1, true) ~= nil
+---Coffer Key Shards: known ID first (any client language), English name as fallback.
+local function IsCofferKeyShardByApiInfo(info, currencyID)
+    if not info then return false end
+    local U = ns.Utilities
+    if U and U.IsCofferKeyShardCurrency then
+        return U:IsCofferKeyShardCurrency(currencyID, info.name)
+    end
+    return false
 end
 
 ---Season-style UI: Blizzard marks progress-style currencies with useTotalEarnedForMaxQty.
@@ -197,7 +198,7 @@ local function IsSeasonProgressSplitCurrency(currencyID, info)
     if not info then return false end
     if info.isHeader then return false end
     if info.useTotalEarnedForMaxQty == true then return true end
-    if IsCofferKeyShardByApiInfo(info) then return true end
+    if IsCofferKeyShardByApiInfo(info, currencyID) then return true end
     if ns.Utilities and ns.Utilities.IsWeeklyCapCurrency and ns.Utilities:IsWeeklyCapCurrency(currencyID, info.name) then
         return true
     end
@@ -248,7 +249,7 @@ local function ProgressEarnedFromCurrencyInfo(currencyID, info)
     local tracked = SafeCurrencyNumber(info.trackedQuantity)
     local useTotal = info.useTotalEarnedForMaxQty == true
 
-    if IsCofferKeyShardByApiInfo(info)
+    if IsCofferKeyShardByApiInfo(info, currencyID)
         or (ns.Utilities and ns.Utilities.IsWeeklyCapCurrency and ns.Utilities:IsWeeklyCapCurrency(currencyID, info.name))
         or (ns.Utilities and ns.Utilities.IsRestoredCofferKeyCurrency and ns.Utilities:IsRestoredCofferKeyCurrency(currencyID, info.name)) then
         -- Do NOT max() across fields: totalEarned can be cumulative (e.g. 1800) while UI cap is weekly/season (600) → bogus "1800/600".
@@ -311,7 +312,7 @@ local function NormalizationCapFromCurrencyInfo(currencyID, info)
     if not info then return 0 end
     local maxQ = SafeCurrencyNumber(info.maxQuantity) or 0
     local maxWeekly = SafeCurrencyNumber(info.maxWeeklyQuantity) or 0
-    if IsCofferKeyShardByApiInfo(info) or (ns.Utilities and ns.Utilities.IsWeeklyCapCurrency and ns.Utilities:IsWeeklyCapCurrency(currencyID, info.name)) then
+    if IsCofferKeyShardByApiInfo(info, currencyID) or (ns.Utilities and ns.Utilities.IsWeeklyCapCurrency and ns.Utilities:IsWeeklyCapCurrency(currencyID, info.name)) then
         return (maxQ > 0) and maxQ or 0
     end
     local normCap = (maxQ > 0) and maxQ or maxWeekly
@@ -441,7 +442,7 @@ local function UsesWeeklyProgressPersistence(currencyID, info)
         info = C_CurrencyInfo.GetCurrencyInfo(currencyID)
     end
     if not info then return false end
-    if IsCofferKeyShardByApiInfo(info) then return true end
+    if IsCofferKeyShardByApiInfo(info, currencyID) then return true end
     if ns.Utilities and ns.Utilities.IsWeeklyCapCurrency and ns.Utilities:IsWeeklyCapCurrency(currencyID, info.name) then
         return true
     end
@@ -653,7 +654,7 @@ local function ResolveCurrencyMetadata(currencyID)
     }
     metadata.normalizationCap = NormalizationCapFromCurrencyInfo(currencyID, info)
     metadata.isSeasonProgressSplit = IsSeasonProgressSplitCurrency(currencyID, info)
-    metadata.isCofferKeyShard = IsCofferKeyShardByApiInfo(info)
+    metadata.isCofferKeyShard = IsCofferKeyShardByApiInfo(info, currencyID)
 
     -- Circular buffer eviction (O(1) instead of O(n) table.remove)
     if #currencyMetadataCacheOrder >= CURRENCY_METADATA_CACHE_MAX then

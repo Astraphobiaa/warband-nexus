@@ -498,9 +498,10 @@ local function PvEUI_DrawPvEProgressBody(self, parent, L, opts)
     end
 
     local PVE_DAWNCRESTS = L.GetPvEDawnCrestColumnDefinitions()
-    local PVE_RESTORED_KEY_FALLBACK_ID = 3089
+    local PVE_RESTORED_KEY_FALLBACK_ID = (ns.Utilities and ns.Utilities.RESTORED_COFFER_KEY_CURRENCY_ID) or 3028
     L.ResolvePveDelveCurrencyColumns(self)
     local PVE_SHARDS_ID = L._pveDelveCurrencyCache.shardsID
+        or (ns.Utilities and ns.Utilities.COFFER_KEY_SHARD_CURRENCY_ID)
     local PVE_RESTORED_KEY_ID = L._pveDelveCurrencyCache.keyID
     local PVE_SHARDS_ICON = L._pveDelveCurrencyCache.shardsIcon or "Interface\\Icons\\INV_Misc_Gem_Variety_01"
     local PVE_RESTORED_KEY_ICON = L._pveDelveCurrencyCache.keyIcon or "Interface\\Icons\\INV_Misc_Key_13"

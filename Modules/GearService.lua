@@ -3039,11 +3039,8 @@ local function IsGearSeasonSplitCurrency(currencyID, info)
     if not info then return false end
     if info.isHeader then return false end
     if info.useTotalEarnedForMaxQty == true then return true end
-    if not info.name then return false end
-    local nm = info.name
-    if issecretvalue and issecretvalue(nm) then return false end
-    local n = string.lower(tostring(nm))
-    return n:find("coffer", 1, true) ~= nil and n:find("shard", 1, true) ~= nil
+    local U = ns.Utilities
+    return (U and U.IsCofferKeyShardCurrency and U:IsCofferKeyShardCurrency(currencyID, info.name)) == true
 end
 
 local function DisplayMaxQuantityFromCurrencyInfo(currencyID, info)
@@ -3088,9 +3085,9 @@ function WarbandNexus:GetGearUpgradeCurrenciesFromDB(charKey)
     end
     do
         local allCur = self:GetCurrenciesForUI()
+        local U = ns.Utilities
         for cid, entry in pairs(allCur) do
-            local lowerName = entry and entry.name and string.lower(tostring(entry.name)) or ""
-            if lowerName ~= "" and lowerName:find("coffer", 1, true) and lowerName:find("shard", 1, true) then
+            if entry and U and U.IsCofferKeyShardCurrency and U:IsCofferKeyShardCurrency(cid, entry.name) then
                 upgradeIds[#upgradeIds + 1] = cid
                 break
             end
