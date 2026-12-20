@@ -534,6 +534,25 @@ do
         end
         check(mountFromItemCalls >= 1 and plannedShown, "with a mount plan the planned line still shows")
         WNT.planCache.mountIDs[55] = nil
+
+        -- Settings > Show Container Contents (2026-12-20): a container lists its collectibles by
+        -- default; turning the setting off leaves them out of the tooltip.
+        nsT.CollectibleSourceDB.containers[4321] = { drops = { { itemID = 9001, type = "item", name = "Test Container Prize" } } }
+        local function ContainerPrizeShown(dataInstanceID)
+            tooltipLines = {}
+            itemPost(GameTooltip, { id = 4321, dataInstanceID = dataInstanceID, type = Enum.TooltipDataType.Item })
+            for i = 1, #tooltipLines do
+                if tostring(tooltipLines[i]):find("Test Container Prize", 1, true) then return true end
+            end
+            return false
+        end
+        check(ContainerPrizeShown(700), "container contents listed by default")
+        WNT.db.profile.showTooltipContainerDrops = false
+        check(not ContainerPrizeShown(701), "Show Container Contents off hides the list")
+        WNT.db.profile.showTooltipContainerDrops = true
+        check(ContainerPrizeShown(702), "turning it back on shows the list again")
+        WNT.db.profile.showTooltipContainerDrops = nil
+        nsT.CollectibleSourceDB.containers[4321] = nil
     end
 
     local unitPost = postCalls[Enum.TooltipDataType.Unit] and postCalls[Enum.TooltipDataType.Unit][1]
