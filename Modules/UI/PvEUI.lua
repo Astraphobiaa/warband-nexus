@@ -1277,23 +1277,30 @@ local function ResolvePveDelveCurrencyColumns(addon)
     local c = _pveDelveCurrencyCache
     if c.finishedScan then return end
     if not addon then return end
+    local U = ns.Utilities
+    if not (U and U.IsCofferKeyShardCurrency and U.IsRestoredCofferKeyCurrency) then return end
     local allCurrencies = addon:GetCurrenciesForUI()
     local anyEntry = false
+    -- Known IDs work on every client language; a name match (English only) never replaces one.
+    local shardsByID, keyByID = false, false
     for currencyID, entry in pairs(allCurrencies) do
         anyEntry = true
-        local rawName = entry and entry.name
-        local lowerName = ""
-        if not (issecretvalue and issecretvalue(rawName)) and rawName then
-            lowerName = string.lower(rawName)
-        end
-        if lowerName ~= "" then
-            if not c.shardsID and lowerName:find("coffer") and lowerName:find("shard") then
-                c.shardsID = currencyID
-                if entry.icon then c.shardsIcon = entry.icon end
+        if entry then
+            if not shardsByID and U:IsCofferKeyShardCurrency(currencyID, entry.name) then
+                local isKnownID = U:IsCofferKeyShardCurrency(currencyID, nil)
+                if isKnownID or not c.shardsID then
+                    c.shardsID = currencyID
+                    c.shardsIcon = entry.icon or c.shardsIcon
+                    shardsByID = isKnownID
+                end
             end
-            if not c.keyID and lowerName:find("coffer") and lowerName:find("key") and lowerName:find("restored") then
-                c.keyID = currencyID
-                if entry.icon then c.keyIcon = entry.icon end
+            if not keyByID and U:IsRestoredCofferKeyCurrency(currencyID, entry.name) then
+                local isKnownID = U:IsRestoredCofferKeyCurrency(currencyID, nil)
+                if isKnownID or not c.keyID then
+                    c.keyID = currencyID
+                    c.keyIcon = entry.icon or c.keyIcon
+                    keyByID = isKnownID
+                end
             end
         end
     end

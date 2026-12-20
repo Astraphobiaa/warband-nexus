@@ -1057,11 +1057,31 @@ local function SeasonMutedHex()
     return CC_MUTED
 end
 
---- Coffer Key Shards: localized name match (currency ID changes between patches).
----@param currencyID number|nil unused (kept for call-site compatibility)
+-- Known currency IDs (warcraft.wiki.gg Coffer_Key_Shards / Restored_Coffer_Key, 2026-12-20).
+-- ID match first so non-English clients work; the English name match below only catches a new
+-- season's ID before it is added here.
+local COFFER_KEY_SHARD_CURRENCY_IDS = { [3310] = true }
+local RESTORED_COFFER_KEY_CURRENCY_IDS = { [3028] = true }
+Utilities.COFFER_KEY_SHARD_CURRENCY_ID = 3310
+Utilities.RESTORED_COFFER_KEY_CURRENCY_ID = 3028
+
+---@param currencyID number|nil
+---@return boolean
+local function IsKnownCurrencyID(set, currencyID)
+    if currencyID == nil or (issecretvalue and issecretvalue(currencyID)) then
+        return false
+    end
+    return set[currencyID] == true
+end
+
+--- Coffer Key Shards: known ID, else English name match.
+---@param currencyID number|nil
 ---@param name string|nil
 ---@return boolean
 function Utilities:IsCofferKeyShardCurrency(currencyID, name)
+    if IsKnownCurrencyID(COFFER_KEY_SHARD_CURRENCY_IDS, currencyID) then
+        return true
+    end
     if issecretvalue and issecretvalue(name) then
         return false
     end
@@ -1072,7 +1092,14 @@ function Utilities:IsCofferKeyShardCurrency(currencyID, name)
     return n:find("coffer", 1, true) ~= nil and n:find("shard", 1, true) ~= nil
 end
 
+--- Restored Coffer Key: known ID, else English name match.
+---@param currencyID number|nil
+---@param name string|nil
+---@return boolean
 function Utilities:IsRestoredCofferKeyCurrency(currencyID, name)
+    if IsKnownCurrencyID(RESTORED_COFFER_KEY_CURRENCY_IDS, currencyID) then
+        return true
+    end
     if issecretvalue and issecretvalue(name) then
         return false
     end
