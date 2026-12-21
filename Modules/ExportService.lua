@@ -479,29 +479,59 @@ end
 local PLAN_ID_FIELDS = { "mountID", "speciesID", "petID", "recipeID", "achievementID", "illusionID",
     "titleID", "itemID" }
 
+---Game text without UI markup: colour codes, textures, atlases and hyperlinks become plain text.
+function M.PlainText(v)
+    local s = Str(v)
+    if not s then return nil end
+    s = s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    s = s:gsub("|T.-|t", ""):gsub("|A.-|a", "")
+    s = s:gsub("|H.-|h(.-)|h", "%1")
+    s = s:gsub("|n", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    return Str(s)
+end
+
+local function PlanRow(p, isCustom)
+    local target
+    for j = 1, #PLAN_ID_FIELDS do
+        target = Int(p[PLAN_ID_FIELDS[j]])
+        if target then break end
+    end
+    local reminder = Tbl(p.reminder)
+    local cycle = Tbl(p.resetCycle)
+    local collected = p.resolvedCollected
+    return {
+        -- plan_id: the addon's own stable id (plansNextID / "custom_..." / daily quest tracker id),
+        -- so two plans without a target id (quest trackers, custom plans) never share a key.
+        plan_id = (p.id ~= nil) and tostring(p.id) or nil,
+        type = p.type,
+        target_id = target,
+        character_name = Str(p.characterName),
+        character_realm = Str(p.characterRealm),
+        -- Display data the addon resolved at login (PlansManager PreResolvePlansData).
+        name = M.PlainText(p.resolvedName or p.name),
+        source = M.PlainText(p.resolvedSource or p.source),
+        collected = (collected == true) and 1 or ((collected == false) and 0 or nil),
+        is_custom = isCustom and 1 or 0,
+        reset_type = cycle and cycle.enabled and Str(cycle.resetType) or nil,
+        remaining_cycles = cycle and Int(cycle.remainingCycles) or nil,
+        completed = (p.completed == true) and 1 or 0,
+        created_at = Int(p.addedAt or p.createdDate),
+        notes = M.PlainText(p.notes),
+        reminder_json = reminder and M.Encode(reminder) or nil,
+    }
+end
+
 function M.BuildPlans(g)
     local rows = M.Array()
     local list = Tbl(g.plans) or {}
     for i = 1, #list do
         local p = list[i]
-        if type(p) == "table" and Str(p.type) then
-            local target
-            for j = 1, #PLAN_ID_FIELDS do
-                target = Int(p[PLAN_ID_FIELDS[j]])
-                if target then break end
-            end
-            local reminder = Tbl(p.reminder)
-            rows[#rows + 1] = {
-                type = p.type,
-                target_id = target,
-                character_name = Str(p.characterName),
-                character_realm = Str(p.characterRealm),
-                completed = (p.completed == true) and 1 or 0,
-                created_at = Int(p.addedAt),
-                notes = Str(p.notes),
-                reminder_json = reminder and M.Encode(reminder) or nil,
-            }
-        end
+        if type(p) == "table" and Str(p.type) then rows[#rows + 1] = PlanRow(p, false) end
+    end
+    local custom = Tbl(g.customPlans) or {}
+    for i = 1, #custom do
+        local p = custom[i]
+        if type(p) == "table" and Str(p.type) then rows[#rows + 1] = PlanRow(p, true) end
     end
     return { plans = rows }
 end
