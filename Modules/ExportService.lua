@@ -371,10 +371,8 @@ end
 
 local COLLECTION_KINDS = { "mount", "pet", "achievement", "title", "illusion" }
 
--- Retail: data the Battle.net Profile API provides is fetched by the server, not uploaded
--- (companion SCHEMA.md B18, 2026-12-21). Forever has no Profile API, so it sends everything.
-M.RETAIL_API_PARTS = { gear = true, stats = true, reputation = true }
-M.RETAIL_COLLECTION_KINDS = { "illusion" }
+-- Every flavor sends every part. Battle.net is an optional link in the companion, so the addon
+-- is the only data source for everyone (companion ARCHITECTURE.md §4, 2026-12-21).
 
 local ACHIEVEMENT_STORE_MIN_TRUST = 250 -- same floor as CollectionService.lua ACHIEVEMENT_STORE_MIN_TRUST
 
@@ -1060,10 +1058,8 @@ function M.BuildSnapshot(g, prevDB, now, env)
     local sameFormat = (prevDB.format == M.FORMAT_VERSION)
     local parts = {}
 
-    local apiCovered = (env.flavor == "retail") and M.RETAIL_API_PARTS or {}
-
     local function put(scope, section, data, writerStamp, deviceLocal)
-        if data == nil or apiCovered[section] then return end
+        if data == nil then return end
         local json = M.Encode(data)
         if not json then return end
         local key = scope .. "|" .. section
@@ -1081,12 +1077,9 @@ function M.BuildSnapshot(g, prevDB, now, env)
     local state, stateAt = M.BuildState(g)
     put(ACCOUNT_SCOPE, "state", state, stateAt)
     local repData = Tbl(g.reputationData) or {}
-    if not apiCovered.reputation then
-        local accRep, accRepAt = M.BuildReputations(repData.accountWide)
-        put(ACCOUNT_SCOPE, "reputation", accRep, accRepAt)
-    end
-    put(ACCOUNT_SCOPE, "collections",
-        M.BuildCollections(g, (env.flavor == "retail") and M.RETAIL_COLLECTION_KINDS or nil))
+    local accRep, accRepAt = M.BuildReputations(repData.accountWide)
+    put(ACCOUNT_SCOPE, "reputation", accRep, accRepAt)
+    put(ACCOUNT_SCOPE, "collections", M.BuildCollections(g))
     put(ACCOUNT_SCOPE, "tries", M.BuildAccountTries(g), nil, true)
     put(ACCOUNT_SCOPE, "plans", M.BuildPlans(g), nil, true)
 
@@ -1097,17 +1090,15 @@ function M.BuildSnapshot(g, prevDB, now, env)
         -- Untracked characters appear only in the roster (SNAPSHOT.md).
         if row.isTracked == true then
             put(guid, "character", M.BuildCharacter(row), Int(row.lastSeen))
-            if not apiCovered.stats then put(guid, "stats", M.BuildStats(row), Int(row.lastFullSaveAt)) end
+            put(guid, "stats", M.BuildStats(row), Int(row.lastFullSaveAt))
             local prof, profAt = M.BuildProfessions(row)
             put(guid, "professions", prof, profAt)
             local weekly, weeklyAt = M.BuildWeekly(g, guid)
             put(guid, "weekly", weekly, weeklyAt)
             put(guid, "currencies", M.BuildCurrencies(g, guid))
-            if not apiCovered.gear then
-                local gear, gearAt = M.BuildGear(g, guid)
-                put(guid, "gear", gear, gearAt)
-            end
-            if not apiCovered.reputation and Tbl(repChars[guid]) then
+            local gear, gearAt = M.BuildGear(g, guid)
+            put(guid, "gear", gear, gearAt)
+            if Tbl(repChars[guid]) then
                 local rep, repAt = M.BuildReputations(repChars[guid])
                 put(guid, "reputation", rep, repAt)
             end
