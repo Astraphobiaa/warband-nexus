@@ -866,6 +866,22 @@ function M.BuildWeekly(g, guid)
         end
     end
 
+    -- Rare/drop lockout quests flagged done this reset (captured at logout, CaptureLockoutQuests).
+    local row = Tbl(Tbl(g.characters) and g.characters[guid])
+    local lq = row and Tbl(row.lockoutQuests)
+    out.lockout_quests = M.Array()
+    if lq then
+        stamp = MaxStamp(stamp, lq.at)
+        local ids = Tbl(lq.ids) or {}
+        local sorted = {}
+        for i = 1, #ids do
+            local id = Int(ids[i])
+            if id then sorted[#sorted + 1] = id end
+        end
+        tsort(sorted)
+        for i = 1, #sorted do out.lockout_quests[#out.lockout_quests + 1] = { quest_id = sorted[i] } end
+    end
+
     local d = PerChar(dv.characters, guid)
     if d then
         stamp = MaxStamp(stamp, d.lastUpdate)
@@ -1154,11 +1170,41 @@ function M.CurrentEnv()
     return env
 end
 
+---Store which lockout quests (CollectibleSourceDB.lockoutQuests: rare/drop "already tried this
+---reset" flags) the logged-in character has done, so the companion can show it per character.
+---@param g table db.global
+---@param guid string the logged-in character's GUID
+---@param lockoutQuests table [npcID] = questID | { questID, ... }
+---@param isDone fun(questID: number): boolean
+---@param now number
+function M.CaptureLockoutQuests(g, guid, lockoutQuests, isDone, now)
+    local row = Tbl(Tbl(g.characters) and g.characters[guid])
+    if not row or type(lockoutQuests) ~= "table" then return end
+    local seen, ids = {}, {}
+    for _, q in pairs(lockoutQuests) do
+        local list = (type(q) == "table") and q or { q }
+        for i = 1, #list do
+            local id = Int(list[i])
+            if id and not seen[id] then
+                seen[id] = true
+                local ok, done = pcall(isDone, id)
+                if ok and done == true then ids[#ids + 1] = id end
+            end
+        end
+    end
+    row.lockoutQuests = { at = now, ids = ids }
+end
+
 ---Logout hook (Core.lua OnPlayerLogout). Errors are contained so the rest of the logout chain runs.
 function WarbandNexus:ExportCompanionSnapshotOnLogout()
     local db = self.db
     if not db or type(db.global) ~= "table" then return end
     local now = (GetServerTime and GetServerTime()) or time()
+    -- Lockout quests of the character logging out (the quest API only answers for the player).
+    local srcDB = ns.CollectibleSourceDB
+    if srcDB and srcDB.lockoutQuests and UnitGUID and C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then
+        pcall(M.CaptureLockoutQuests, db.global, UnitGUID("player"), srcDB.lockoutQuests, C_QuestLog.IsQuestFlaggedCompleted, now)
+    end
     -- Fresh warband gold for the export; a failed read keeps the last persisted amount.
     if ns.Utilities and ns.Utilities.GetWarbandBankMoney then pcall(ns.Utilities.GetWarbandBankMoney, ns.Utilities) end
     local ok, snapshot = pcall(M.BuildSnapshot, db.global, _G.WarbandNexusCompanionDB, now, M.CurrentEnv())
