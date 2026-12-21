@@ -371,17 +371,42 @@ end
 
 local COLLECTION_KINDS = { "mount", "pet", "achievement", "title", "illusion" }
 
+-- Retail: data the Battle.net Profile API provides is fetched by the server, not uploaded
+-- (companion SCHEMA.md B18, 2026-12-21). Forever has no Profile API, so it sends everything.
+M.RETAIL_API_PARTS = { gear = true, stats = true, reputation = true }
+M.RETAIL_COLLECTION_KINDS = { "illusion" }
+
+local ACHIEVEMENT_STORE_MIN_TRUST = 250 -- same floor as CollectionService.lua ACHIEVEMENT_STORE_MIN_TRUST
+
+---Mirror the addon's own "store is complete" rules (CollectionService.lua IsCategoryScanMarkedComplete,
+---IsAchievementStoreInadequate) so a truncated list from a logout mid-scan is not exported.
+---Only title and illusion record scanCompleted; mounts and pets count as complete when non-empty.
+function M.IsCollectionKindTrusted(store, kind, rows)
+    if next(rows) == nil then return false end
+    if kind == "title" or kind == "illusion" then
+        local scanned = Tbl(store.scanCompleted)
+        return scanned ~= nil and Num(scanned[kind]) ~= nil
+    end
+    if kind == "achievement" then
+        local n = 0
+        for _ in pairs(rows) do n = n + 1 end
+        if n >= ACHIEVEMENT_STORE_MIN_TRUST then return true end
+        local total = Int(store.achievementScanTotal) or 0
+        return total > 0 and n >= total
+    end
+    return true
+end
+
 -- Toys are left out until ownership in the persisted toy store is verified in game: the store
 -- saves {id, name} without a collected flag (CollectionService_Store.lua SaveCollectionStore).
-function M.BuildCollections(g)
+function M.BuildCollections(g, kinds)
+    kinds = kinds or COLLECTION_KINDS
     local store = Tbl(g.collectionStore) or {}
     local sets = M.Array()
-    for i = 1, #COLLECTION_KINDS do
-        local kind = COLLECTION_KINDS[i]
+    for i = 1, #kinds do
+        local kind = kinds[i]
         local rows = Tbl(store[kind])
-        -- A kind whose last scan did not complete (logout mid-scan) would export a truncated list.
-        local scanned = Tbl(store.scanCompleted)
-        if rows and scanned and Num(scanned[kind]) then
+        if rows and M.IsCollectionKindTrusted(store, kind, rows) then
             local owned = M.Array()
             local total, points = 0, 0
             local ids = NumericKeys(rows)
@@ -1035,8 +1060,10 @@ function M.BuildSnapshot(g, prevDB, now, env)
     local sameFormat = (prevDB.format == M.FORMAT_VERSION)
     local parts = {}
 
+    local apiCovered = (env.flavor == "retail") and M.RETAIL_API_PARTS or {}
+
     local function put(scope, section, data, writerStamp, deviceLocal)
-        if data == nil then return end
+        if data == nil or apiCovered[section] then return end
         local json = M.Encode(data)
         if not json then return end
         local key = scope .. "|" .. section
@@ -1054,9 +1081,12 @@ function M.BuildSnapshot(g, prevDB, now, env)
     local state, stateAt = M.BuildState(g)
     put(ACCOUNT_SCOPE, "state", state, stateAt)
     local repData = Tbl(g.reputationData) or {}
-    local accRep, accRepAt = M.BuildReputations(repData.accountWide)
-    put(ACCOUNT_SCOPE, "reputation", accRep, accRepAt)
-    put(ACCOUNT_SCOPE, "collections", M.BuildCollections(g))
+    if not apiCovered.reputation then
+        local accRep, accRepAt = M.BuildReputations(repData.accountWide)
+        put(ACCOUNT_SCOPE, "reputation", accRep, accRepAt)
+    end
+    put(ACCOUNT_SCOPE, "collections",
+        M.BuildCollections(g, (env.flavor == "retail") and M.RETAIL_COLLECTION_KINDS or nil))
     put(ACCOUNT_SCOPE, "tries", M.BuildAccountTries(g), nil, true)
     put(ACCOUNT_SCOPE, "plans", M.BuildPlans(g), nil, true)
 
@@ -1067,15 +1097,17 @@ function M.BuildSnapshot(g, prevDB, now, env)
         -- Untracked characters appear only in the roster (SNAPSHOT.md).
         if row.isTracked == true then
             put(guid, "character", M.BuildCharacter(row), Int(row.lastSeen))
-            put(guid, "stats", M.BuildStats(row), Int(row.lastFullSaveAt))
+            if not apiCovered.stats then put(guid, "stats", M.BuildStats(row), Int(row.lastFullSaveAt)) end
             local prof, profAt = M.BuildProfessions(row)
             put(guid, "professions", prof, profAt)
             local weekly, weeklyAt = M.BuildWeekly(g, guid)
             put(guid, "weekly", weekly, weeklyAt)
             put(guid, "currencies", M.BuildCurrencies(g, guid))
-            local gear, gearAt = M.BuildGear(g, guid)
-            put(guid, "gear", gear, gearAt)
-            if Tbl(repChars[guid]) then
+            if not apiCovered.gear then
+                local gear, gearAt = M.BuildGear(g, guid)
+                put(guid, "gear", gear, gearAt)
+            end
+            if not apiCovered.reputation and Tbl(repChars[guid]) then
                 local rep, repAt = M.BuildReputations(repChars[guid])
                 put(guid, "reputation", rep, repAt)
             end
