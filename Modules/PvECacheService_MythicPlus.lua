@@ -413,11 +413,17 @@ function WarbandNexus:UpdateMythicPlusBestRuns(charKey)
         -- Returns durationSec, level, completionDate, affixIDs, members, dungeonScore (no on-time flag).
         -- Assign outside `and`: `x = cond and Fn()` would truncate to the first return.
         local level
+        local queried = false
         if C_MythicPlus.GetWeeklyBestForMap then
             local _
             _, level = C_MythicPlus.GetWeeklyBestForMap(mapID)
+            queried = true
         end
-        if level and level > 0 then
+        if queried and not (level and level > 0) and bestRunsBucket[mapID] then
+            -- No run this week: drop last week's entry, or it reads as this week's best forever.
+            bestRunsBucket[mapID] = nil
+            updatedRuns = updatedRuns + 1
+        elseif level and level > 0 then
             local old = bestRunsBucket[mapID]
             local oldLevel = old and old.level or 0
             bestRunsBucket[mapID] = {
