@@ -1280,6 +1280,8 @@ function WarbandNexus:OnPlayerLogout()
     if self.FlushProfessionOnLogout then self:FlushProfessionOnLogout() end
     if self.FlushPvECacheOnLogout then self:FlushPvECacheOnLogout() end
     if self.FlushCharacterBankMoneyLogOnLogout then self:FlushCharacterBankMoneyLogOnLogout() end
+    -- Companion snapshot reads the tables flushed above; pcall keeps the rest of logout running. (2026-12-21)
+    if self.ExportCompanionSnapshotOnLogout then pcall(self.ExportCompanionSnapshotOnLogout, self) end
 
     self:ResetStorageTreeExpandState()
     if ns.Profiler and ns.Profiler.SavePersistToProfile then

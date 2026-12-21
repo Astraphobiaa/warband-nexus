@@ -6,7 +6,7 @@
 ## Author: WarbandNexus Team
 ## Version: 1.2.1
 ## IconTexture: Interface\AddOns\WarbandNexus\Media\icon.tga
-## SavedVariables: WarbandNexusDB
+## SavedVariables: WarbandNexusDB, WarbandNexusCompanionDB
 ## OptionalDeps: Ace3, LibSharedMedia-3.0, Rarity, Blizzard_Collections, Blizzard_AchievementUI
 ## X-Category: Bags & Inventory
 ## X-Website: https://github.com/warbandnexus
@@ -280,3 +280,4 @@ Modules\UI\UI_TabHost.lua
 
 # Gold & Bank Management (MUST load after UI modules)
 Modules\MailSnapshotService.lua
+Modules\ExportService.lua
