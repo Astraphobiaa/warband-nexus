@@ -607,6 +607,8 @@ function WarbandNexus:UpdateMythicPlusRunHistory(charKey)
             end
             history[#history + 1] = {
                 dungeon = dungeonName or ("Map " .. run.mapChallengeModeID),
+                -- Challenge map ID (C_MythicPlus.GetRunHistory, warcraft.wiki.gg 2026-12-21) for the companion.
+                mapID = run.mapChallengeModeID,
                 level = run.level,
                 timed = run.completed or false,
             }

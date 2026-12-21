@@ -805,7 +805,22 @@ function M.BuildWeekly(g, guid)
                 weekly_best_level = Int(b.level), weekly_best_at = Int(b.lastUpdate) }
         end
     end
-    -- mplus_runs: runHistory stores only the dungeon name; map_id comes in phase 1b (SCHEMA D3).
+    -- mplus_runs: this week's runs (runHistory, rebuilt from C_MythicPlus.GetRunHistory each update).
+    -- Entries written before mapID was stored are skipped; the next update rewrites them with it.
+    local runs = PerChar(mp.runHistory, guid)
+    if runs then
+        out.mplus_runs = M.Array()
+        local seen = {}
+        for i = 1, #runs do
+            local r = Tbl(runs[i])
+            local mapID, level = r and Int(r.mapID), r and Int(r.level)
+            if mapID and level then
+                local k = mapID .. ":" .. level
+                seen[k] = (seen[k] or 0) + 1
+                out.mplus_runs[#out.mplus_runs + 1] = { map_id = mapID, level = level, seq = seen[k], timed = Bool(r.timed) }
+            end
+        end
+    end
 
     local ks = PerChar(mp.keystones, guid)
     if ks and Int(ks.mapID) and Int(ks.level) then
@@ -1079,7 +1094,9 @@ function M.BuildSnapshot(g, prevDB, now, env)
     local repData = Tbl(g.reputationData) or {}
     local accRep, accRepAt = M.BuildReputations(repData.accountWide)
     put(ACCOUNT_SCOPE, "reputation", accRep, accRepAt)
-    put(ACCOUNT_SCOPE, "collections", M.BuildCollections(g))
+    -- Writer stamp: the last full collection scan. A newer change without a new scan still gets
+    -- `now` (ResolveDataAt never moves data_at back to an older stamp for changed content).
+    put(ACCOUNT_SCOPE, "collections", M.BuildCollections(g), Int((Tbl(g.collectionStore) or {}).lastBuilt))
     put(ACCOUNT_SCOPE, "tries", M.BuildAccountTries(g), nil, true)
     put(ACCOUNT_SCOPE, "plans", M.BuildPlans(g), nil, true)
 
