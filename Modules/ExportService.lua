@@ -319,15 +319,17 @@ function M.BuildState(g)
         local ilvl = (type(v) == "table") and Int(v.itemLevel or v.ilvl) or Int(v)
         if s and ilvl then marks[tostring(s)] = ilvl end
     end
+    -- Warband bank gold: last good C_Bank.FetchDepositedMoney read (Utilities:GetWarbandBankMoney).
+    local wb = Tbl(g.warbandBank) or {}
     local data = {
         reset_anchor_at = anchor,
-        -- warband_money_copper: no persisted source yet (SCHEMA D3, phase 1b).
+        warband_money_copper = Int(wb.money),
         delve_companion_name = Str(comp.name),
         delve_companion_renown = Int(comp.renownLevel),
         delve_companion_renown_max = Int(comp.maxLevel),
         account_watermarks = marks,
     }
-    return data, Int(comp.lastUpdate)
+    return data, MaxStamp(Int(comp.lastUpdate), Int(wb.moneyAt))
 end
 
 function M.ReputationRow(factionID, r)
@@ -371,8 +373,8 @@ end
 
 local COLLECTION_KINDS = { "mount", "pet", "achievement", "title", "illusion" }
 
--- Every flavor sends every part. Battle.net is an optional link in the companion, so the addon
--- is the only data source for everyone (companion ARCHITECTURE.md §4, 2026-12-21).
+-- Collections are exported for Forever only; Retail takes them from the Battle.net Profile API
+-- (companion docs/DATA-SOURCES.md, 2026-12-21).
 
 local ACHIEVEMENT_STORE_MIN_TRUST = 250 -- same floor as CollectionService.lua ACHIEVEMENT_STORE_MIN_TRUST
 
@@ -540,40 +542,6 @@ function M.BuildCharacter(row)
         out.self_found = Bool(rules.selfFound)
     end
     return out
-end
-
-local PRIMARY_KEYS = { "STR", "AGI", "STA", "INT" }
-local SECONDARY_KEYS = { "CRIT", "HASTE", "MASTERY", "VERS" }
-
-function M.BuildStats(row)
-    local stats = Tbl(row.stats)
-    if not stats then return nil end
-    local rows = M.Array()
-    local prim = Tbl(stats.primary) or {}
-    for i = 1, 4 do
-        local v = Num(MapGet(prim, i))
-        if v then rows[#rows + 1] = { stat_key = PRIMARY_KEYS[i], value = v } end
-    end
-    local sec = Tbl(stats.secondary) or {}
-    for i = 1, 4 do
-        local s = Tbl(sec[i])
-        if s then
-            local r, p = Num(s.rating), Num(s.pct)
-            if r then rows[#rows + 1] = { stat_key = SECONDARY_KEYS[i], value = r } end
-            if p then rows[#rows + 1] = { stat_key = SECONDARY_KEYS[i] .. "_PCT", value = p } end
-        end
-    end
-    local ext = Tbl(stats.extended) or {}
-    for i = 1, #ext do
-        local e = Tbl(ext[i])
-        local key = e and Str(e.key)
-        local v = e and Num(e.value)
-        if key and v and key:find("^[%u_]+$") then
-            rows[#rows + 1] = { stat_key = (e.kind == "pct") and (key .. "_PCT") or key, value = v }
-        end
-    end
-    SortBy(rows, "stat_key")
-    return { rows = rows }
 end
 
 local PROF_SLOTS = { { "prof1", 1 }, { "prof2", 2 }, { "cooking", "cooking" }, { "fishing", "fishing" },
@@ -1094,9 +1062,12 @@ function M.BuildSnapshot(g, prevDB, now, env)
     local repData = Tbl(g.reputationData) or {}
     local accRep, accRepAt = M.BuildReputations(repData.accountWide)
     put(ACCOUNT_SCOPE, "reputation", accRep, accRepAt)
-    -- Writer stamp: the last full collection scan. A newer change without a new scan still gets
-    -- `now` (ResolveDataAt never moves data_at back to an older stamp for changed content).
-    put(ACCOUNT_SCOPE, "collections", M.BuildCollections(g), Int((Tbl(g.collectionStore) or {}).lastBuilt))
+    -- Collections: Forever only. Retail collections come from the Battle.net Profile API (companion
+    -- docs/DATA-SOURCES.md, 2026-12-21). Writer stamp: the last full collection scan; a newer change
+    -- without a new scan still gets `now` (ResolveDataAt never moves data_at back).
+    if env.flavor ~= "retail" then
+        put(ACCOUNT_SCOPE, "collections", M.BuildCollections(g), Int((Tbl(g.collectionStore) or {}).lastBuilt))
+    end
     put(ACCOUNT_SCOPE, "tries", M.BuildAccountTries(g), nil, true)
     put(ACCOUNT_SCOPE, "plans", M.BuildPlans(g), nil, true)
 
@@ -1107,7 +1078,6 @@ function M.BuildSnapshot(g, prevDB, now, env)
         -- Untracked characters appear only in the roster (SNAPSHOT.md).
         if row.isTracked == true then
             put(guid, "character", M.BuildCharacter(row), Int(row.lastSeen))
-            put(guid, "stats", M.BuildStats(row), Int(row.lastFullSaveAt))
             local prof, profAt = M.BuildProfessions(row)
             put(guid, "professions", prof, profAt)
             local weekly, weeklyAt = M.BuildWeekly(g, guid)
@@ -1159,6 +1129,8 @@ function WarbandNexus:ExportCompanionSnapshotOnLogout()
     local db = self.db
     if not db or type(db.global) ~= "table" then return end
     local now = (GetServerTime and GetServerTime()) or time()
+    -- Fresh warband gold for the export; a failed read keeps the last persisted amount.
+    if ns.Utilities and ns.Utilities.GetWarbandBankMoney then pcall(ns.Utilities.GetWarbandBankMoney, ns.Utilities) end
     local ok, snapshot = pcall(M.BuildSnapshot, db.global, _G.WarbandNexusCompanionDB, now, M.CurrentEnv())
     if ok and type(snapshot) == "table" then
         _G.WarbandNexusCompanionDB = snapshot

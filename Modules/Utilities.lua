@@ -712,6 +712,14 @@ function Utilities:GetWarbandBankMoney()
     if C_Bank and C_Bank.FetchDepositedMoney and Enum and Enum.BankType and Enum.BankType.Account then
         local ok, accountMoney = pcall(C_Bank.FetchDepositedMoney, Enum.BankType.Account)
         if ok and type(accountMoney) == "number" and not (issecretvalue and issecretvalue(accountMoney)) then
+            -- Persist every good read: the companion export (ExportService BuildState) sends the
+            -- last known amount, so it survives a logout where the API is not answering.
+            local wnDb = ns.WarbandNexus and ns.WarbandNexus.db
+            local wb = wnDb and wnDb.global and wnDb.global.warbandBank
+            if type(wb) == "table" and wb.money ~= accountMoney then
+                wb.money = accountMoney
+                wb.moneyAt = (GetServerTime and GetServerTime()) or time()
+            end
             return accountMoney
         end
     end
