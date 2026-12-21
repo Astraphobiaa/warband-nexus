@@ -490,7 +490,55 @@ function M.PlainText(v)
     return Str(s)
 end
 
-local function PlanRow(p, isCustom)
+---What the try counter's source DB knows about a plan's drop: the item, its per-attempt drop rate
+---and the lockout quests ("already tried this reset") of every NPC that drops it.
+---@param src table|nil ns.CollectibleSourceDB (npcs, rares, lockoutQuests, dropRates, GetItemIDForMount)
+---@param p table plan row
+---@param index table|nil reusable itemID -> { npcID, ... } index (built on first use)
+function M.PlanDropInfo(src, p, index)
+    if type(src) ~= "table" then return nil end
+    local itemID = Int(p.itemID)
+    if not itemID and Int(p.mountID) and type(src.GetItemIDForMount) == "function" then
+        local ok, id = pcall(src.GetItemIDForMount, Int(p.mountID))
+        if ok then itemID = Int(id) end
+    end
+    if not itemID then return nil end
+    if index and not index._built then
+        for _, map in ipairs({ Tbl(src.npcs) or {}, Tbl(src.rares) or {} }) do
+            for npcID, drops in pairs(map) do
+                if type(drops) == "table" then
+                    for i = 1, #drops do
+                        local d = Tbl(drops[i])
+                        local id = d and Int(d.itemID)
+                        if id then
+                            local list = index[id] or {}
+                            list[#list + 1] = Int(npcID)
+                            index[id] = list
+                        end
+                    end
+                end
+            end
+        end
+        index._built = true
+    end
+    local quests, seen = {}, {}
+    local lockouts = Tbl(src.lockoutQuests) or {}
+    local npcIDs = (index and index[itemID]) or {}
+    for i = 1, #npcIDs do
+        local q = lockouts[npcIDs[i]]
+        local list = (type(q) == "table") and q or { q }
+        for j = 1, #list do
+            local id = Int(list[j])
+            if id and not seen[id] then seen[id] = true; quests[#quests + 1] = id end
+        end
+    end
+    tsort(quests)
+    local rate = Num((Tbl(src.dropRates) or {})[itemID])
+    if rate and (rate <= 0 or rate > 1) then rate = nil end
+    return { item_id = itemID, drop_rate = rate, lockout_quest_ids = (#quests > 0) and tconcat(quests, ",") or nil }
+end
+
+local function PlanRow(p, isCustom, drop)
     local target
     for j = 1, #PLAN_ID_FIELDS do
         target = Int(p[PLAN_ID_FIELDS[j]])
@@ -518,15 +566,20 @@ local function PlanRow(p, isCustom)
         created_at = Int(p.addedAt or p.createdDate),
         notes = M.PlainText(p.notes),
         reminder_json = reminder and M.Encode(reminder) or nil,
+        drop_item_id = drop and drop.item_id or nil,
+        drop_rate = drop and drop.drop_rate or nil,
+        lockout_quest_ids = drop and drop.lockout_quest_ids or nil,
     }
 end
 
-function M.BuildPlans(g)
+---@param src table|nil ns.CollectibleSourceDB, for drop rates and lockout quests
+function M.BuildPlans(g, src)
     local rows = M.Array()
+    local index = {}
     local list = Tbl(g.plans) or {}
     for i = 1, #list do
         local p = list[i]
-        if type(p) == "table" and Str(p.type) then rows[#rows + 1] = PlanRow(p, false) end
+        if type(p) == "table" and Str(p.type) then rows[#rows + 1] = PlanRow(p, false, M.PlanDropInfo(src, p, index)) end
     end
     local custom = Tbl(g.customPlans) or {}
     for i = 1, #custom do
@@ -1115,7 +1168,7 @@ function M.BuildSnapshot(g, prevDB, now, env)
         put(ACCOUNT_SCOPE, "collections", M.BuildCollections(g), Int((Tbl(g.collectionStore) or {}).lastBuilt))
     end
     put(ACCOUNT_SCOPE, "tries", M.BuildAccountTries(g), nil, true)
-    put(ACCOUNT_SCOPE, "plans", M.BuildPlans(g), nil, true)
+    put(ACCOUNT_SCOPE, "plans", M.BuildPlans(g, env.sourceDB), nil, true)
 
     local repChars = Tbl(repData.characters) or {}
     for i = 1, #guids do
@@ -1207,7 +1260,9 @@ function WarbandNexus:ExportCompanionSnapshotOnLogout()
     end
     -- Fresh warband gold for the export; a failed read keeps the last persisted amount.
     if ns.Utilities and ns.Utilities.GetWarbandBankMoney then pcall(ns.Utilities.GetWarbandBankMoney, ns.Utilities) end
-    local ok, snapshot = pcall(M.BuildSnapshot, db.global, _G.WarbandNexusCompanionDB, now, M.CurrentEnv())
+    local env = M.CurrentEnv()
+    env.sourceDB = ns.CollectibleSourceDB -- read-only lookups for plan drop info; never serialized
+    local ok, snapshot = pcall(M.BuildSnapshot, db.global, _G.WarbandNexusCompanionDB, now, env)
     if ok and type(snapshot) == "table" then
         _G.WarbandNexusCompanionDB = snapshot
     elseif ns.DebugPrint then
