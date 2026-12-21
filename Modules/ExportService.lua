@@ -1167,6 +1167,9 @@ function M.BuildSnapshot(g, prevDB, now, env)
     if env.flavor ~= "retail" then
         put(ACCOUNT_SCOPE, "collections", M.BuildCollections(g), Int((Tbl(g.collectionStore) or {}).lastBuilt))
     end
+    -- Game catalog facts the Blizzard API lacks (mount -> summon spell, for mount icons). Read live
+    -- at logout (env.catalog); unchanged content keeps its data_at, so it is resent only on a patch.
+    put(ACCOUNT_SCOPE, "catalog", env.catalog)
     put(ACCOUNT_SCOPE, "tries", M.BuildAccountTries(g), nil, true)
     put(ACCOUNT_SCOPE, "plans", M.BuildPlans(g, env.sourceDB), nil, true)
 
@@ -1223,6 +1226,32 @@ function M.CurrentEnv()
     return env
 end
 
+---Mount -> summon spell pairs from the mount journal (C_MountJournal.GetMountIDs + GetMountInfoByID,
+---whose 2nd return is the spell ID: warcraft.wiki.gg, 2026-12-21). Game data, the same for every
+---player: the companion confirms it across users (SCHEMA A10) and takes each mount's icon from the
+---Blizzard spell media endpoint, so no third-party icon source is needed.
+---@param getIDs fun(): number[]
+---@param getInfo fun(mountID: number): any
+---@return table|nil { mount_spells = { { mount_id, spell_id }, ... } } sorted by mount_id
+function M.BuildMountSpellCatalog(getIDs, getInfo)
+    local okIDs, ids = pcall(getIDs)
+    if not okIDs or type(ids) ~= "table" then return nil end
+    local rows = {}
+    for i = 1, #ids do
+        local mountID = Int(ids[i])
+        if mountID then
+            local ok, _, spellID = pcall(getInfo, mountID)
+            spellID = ok and Int(spellID) or nil
+            if spellID and spellID > 0 then rows[#rows + 1] = { mount_id = mountID, spell_id = spellID } end
+        end
+    end
+    if #rows == 0 then return nil end
+    SortBy(rows, "mount_id")
+    local arr = M.Array()
+    for i = 1, #rows do arr[i] = rows[i] end
+    return { mount_spells = arr }
+end
+
 ---Store which lockout quests (CollectibleSourceDB.lockoutQuests: rare/drop "already tried this
 ---reset" flags) the logged-in character has done, so the companion can show it per character.
 ---@param g table db.global
@@ -1262,6 +1291,9 @@ function WarbandNexus:ExportCompanionSnapshotOnLogout()
     if ns.Utilities and ns.Utilities.GetWarbandBankMoney then pcall(ns.Utilities.GetWarbandBankMoney, ns.Utilities) end
     local env = M.CurrentEnv()
     env.sourceDB = ns.CollectibleSourceDB -- read-only lookups for plan drop info; never serialized
+    if env.flavor == "retail" and C_MountJournal and C_MountJournal.GetMountIDs and C_MountJournal.GetMountInfoByID then
+        env.catalog = M.BuildMountSpellCatalog(C_MountJournal.GetMountIDs, C_MountJournal.GetMountInfoByID)
+    end
     local ok, snapshot = pcall(M.BuildSnapshot, db.global, _G.WarbandNexusCompanionDB, now, env)
     if ok and type(snapshot) == "table" then
         _G.WarbandNexusCompanionDB = snapshot
