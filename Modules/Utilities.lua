@@ -1076,7 +1076,7 @@ Utilities.RESTORED_COFFER_KEY_CURRENCY_ID = 3028
 ---@param currencyID number|nil
 ---@return boolean
 local function IsKnownCurrencyID(set, currencyID)
-    if currencyID == nil or (issecretvalue and issecretvalue(currencyID)) then
+    if (issecretvalue and issecretvalue(currencyID)) or currencyID == nil then
         return false
     end
     return set[currencyID] == true
