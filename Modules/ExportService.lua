@@ -486,7 +486,9 @@ function M.PlainText(v)
     s = s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
     s = s:gsub("|T.-|t", ""):gsub("|A.-|a", "")
     s = s:gsub("|H.-|h(.-)|h", "%1")
-    s = s:gsub("|n", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    -- Source texts are multi-line ("Vendor: X|nZone: Y"): keep the lines apart on one line.
+    s = s:gsub("|n", "\n"):gsub("%s*[\r\n]+%s*", " · "):gsub("^ · ", ""):gsub(" · $", "")
+    s = s:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
     return Str(s)
 end
 
