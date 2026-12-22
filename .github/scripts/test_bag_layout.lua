@@ -276,5 +276,9 @@ check(table.concat(BankBags(), ",") == "-1,6,7,8,9,10,11,12,13,14", "bank tabs 7
 Enum = { BagIndex = { AccountBankTab_1 = 12 } }
 check(table.concat(BankBags(), ",") == "-1,6,7,8,9,10,11", "older bag numbering keeps bag 12 out of the personal bank")
 
+-- Vault button: a bag layout change must not rebuild the vault roster
+local ignored = assert(loadstring("return " .. ReadFile("Modules/VaultButton.lua"):match("local IGNORED = (%b{})")))()
+check(ignored.bagLayout == true, "vault button ignores bagLayout updates")
+
 print(("%d passed, %d failed"):format(passed, failed))
 if failed > 0 then os.exit(1) end
