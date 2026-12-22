@@ -83,8 +83,8 @@ function ns.UI_RefreshRouter.RegisterMainShellListeners(ctx)
                 SchedulePopulateContent(true)
             elseif f.currentTab == "gear" then
                 ScheduleGearTabInventoryNarrowRefresh()
-            elseif itemsSub == "mail" then
-                -- Bank > Mail reads saved mailboxes only; bag / bank updates do not change it.
+            elseif itemsSub == "mail" or itemsSub == "bagsizes" then
+                -- Bank > Mail / Bag Sizes read their own snapshots; item updates do not change them.
                 return
             elseif itemsSub == "inventory" or itemsSub == "personal" then
                 -- A scan run by the paint itself (before it read the bank) is already on screen.
@@ -531,6 +531,7 @@ function ns.UI_RefreshRouter.RegisterMainShellListeners(ctx)
             return
         end
         if tab ~= "chars" and tab ~= "stats" and tab ~= "gear" then return end
+        if payload and payload.dataType == "bagLayout" then return end -- shown on Bank > Bag Sizes only
         -- Character sheet saved (DataService "stats"): only the Gear stats card shows it.
         if payload and payload.dataType == "stats" then
             if tab == "gear" and WarbandNexus.ScheduleGearSideCardRefresh then

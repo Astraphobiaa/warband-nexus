@@ -1415,6 +1415,9 @@ function MigrationService:MergeCharacterRowPreserveWinner(winner, loser)
             end
         end
     end
+    if ns.BagLayoutService then
+        ns.BagLayoutService.MergeLayouts(winner, loser)
+    end
     local WN = ns.WarbandNexus
     if WN and WN.HealCharacterProfessions then
         WN:HealCharacterProfessions(winner)

@@ -763,7 +763,7 @@ function M.HookWNMessages()
         -- mail, guild and favorite updates (every loot, XP tick, zone change) rebuilt the whole
         -- roster sweep for nothing (2026-10-22).
         local IGNORED = { gold = true, zone = true, rested = true, mail = true, guild = true, favorite = true,
-            customSection = true, customSections = true }
+            customSection = true, customSections = true, bagLayout = true }
         WarbandNexus.RegisterMessage(VBListeners, E.CHARACTER_UPDATED, function(_, payload)
             local dt = type(payload) == "table" and payload.dataType or nil
             if dt and IGNORED[dt] and not payload.isDeleted then return end

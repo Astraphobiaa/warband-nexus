@@ -120,6 +120,12 @@ local EMPTY_STATE_CONFIG = {
         titleFallback = "No Items in Guild Bank",
         descFallback = "Open your Guild Bank to scan items.\nItems are cached automatically on first visit.",
     },
+    items_bagsizes = {
+        titleKey = "EMPTY_BAGSIZES_TITLE",
+        descKey = "EMPTY_BAGSIZES_DESC",
+        titleFallback = "No Characters Recorded",
+        descFallback = "Log in to a tracked character to record its bags.\nOpen the bank once to record its bank.",
+    },
     items_mail = {
         titleKey = "EMPTY_MAIL_TITLE",
         descKey = "EMPTY_MAIL_DESC",
@@ -300,7 +306,7 @@ local EMPTY_STATE_CONFIG = {
 local EMPTY_STATE_ICON_KEYS = {
     search = "search",
     characters = "character",
-    items = "bag", items_inventory = "bag", items_personal = "vault", items_warband = "warband", items_guild = "guild", items_mail = "mail",
+    items = "bag", items_inventory = "bag", items_personal = "vault", items_warband = "warband", items_guild = "guild", items_mail = "mail", items_bagsizes = "crate",
     storage = "crate",
     plans = "checklist", plans_active = "checklist", plans_daily_tasks = "calendar",
     plans_achievement = "trophy", plans_mount = "book", plans_pet = "paw", plans_toy = "gift", plans_illusion = "illusion", plans_title = "title",

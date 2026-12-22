@@ -999,6 +999,34 @@ function M.ParseItemLink(link)
     return enchant, (#gems > 0) and tconcat(gems, ",") or nil, (#bonuses > 0) and tconcat(bonuses, ",") or nil
 end
 
+local PRIMARY_KEYS = { "STR", "AGI", "STA", "INT" }
+local SECONDARY_KEYS = { "CRIT", "HASTE", "MASTERY", "VERS" }
+
+--- Attributes as DataService last read them. The companion shows them when Battle.net does not
+--- answer for the character or is not linked.
+function M.BuildStats(row)
+    local stats = Tbl(row.stats)
+    if not stats then return nil end
+    local rows = M.Array()
+    local function add(key, v)
+        if v then rows[#rows + 1] = { stat_key = key, value = v } end
+    end
+    local prim, sec, ext = Tbl(stats.primary) or {}, Tbl(stats.secondary) or {}, Tbl(stats.extended) or {}
+    for i = 1, 4 do
+        add(PRIMARY_KEYS[i], Num(MapGet(prim, i)))
+        local s = Tbl(sec[i]) or {}
+        add(SECONDARY_KEYS[i], Num(s.rating))
+        add(SECONDARY_KEYS[i] .. "_PCT", Num(s.pct))
+    end
+    for i = 1, #ext do
+        local e = Tbl(ext[i]) or {}
+        local key = Str(e.key)
+        if key and key:find("^[%u_]+$") then add((e.kind == "pct") and (key .. "_PCT") or key, Num(e.value)) end
+    end
+    SortBy(rows, "stat_key")
+    return { rows = rows }
+end
+
 ---@return table|nil data, number|nil dataAt
 function M.BuildGear(g, guid)
     local gd = PerChar(g.gearData, guid)
@@ -1015,7 +1043,7 @@ function M.BuildGear(g, guid)
             rows[#rows + 1] = { slot_id = ids[i], item_id = Int(s.itemID), item_level = Int(s.itemLevel),
                 quality = Int(s.quality), enchant_id = enchant, gem_ids = gems, bonus_ids = bonuses,
                 missing_enchant = (s.isEnchantable and not (s.hasEnchant or enchant)) and 1 or 0,
-                missing_gem = s.isMissingGem and 1 or 0,
+                missing_gem = s.isMissingGem and 1 or 0, sockets = Int(s.socketCount),
                 upgrade_track = Str(s.upgradeTrack), upgrade_cur = Int(s.currUpgrade), upgrade_max = Int(s.maxUpgrade),
                 is_crafted = s.isCrafted and 1 or 0,
                 watermark_ilvl = (type(mark) == "table") and Int(mark.itemLevel or mark.ilvl) or Int(mark) }
@@ -1198,6 +1226,7 @@ function M.BuildSnapshot(g, prevDB, now, env)
             putChar("currencies", M.BuildCurrencies(g, guid))
             local gear, gearAt = M.BuildGear(g, guid)
             putChar("gear", gear, gearAt)
+            putChar("stats", M.BuildStats(row))
             if Tbl(repChars[guid]) then
                 local rep, repAt = M.BuildReputations(repChars[guid])
                 putChar("reputation", rep, repAt)

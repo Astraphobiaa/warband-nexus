@@ -40,6 +40,7 @@ SPLIT_GROUPS: list[dict] = [
         "satellites": [
             ROOT / "Modules" / "UI" / "ItemsUI_StorageDraw.lua",
             ROOT / "Modules" / "UI" / "ItemsUI_MailDraw.lua",
+            ROOT / "Modules" / "UI" / "ItemsUI_BagSizesDraw.lua",
         ],
         "export_ns": "ns.ItemsUI",
     },
