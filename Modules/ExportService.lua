@@ -560,6 +560,8 @@ local function PlanRow(p, isCustom, drop)
         -- Display data the addon resolved at login (PlansManager PreResolvePlansData).
         name = M.PlainText(p.resolvedName or p.name),
         source = M.PlainText(p.resolvedSource or p.source),
+        -- Icon file ID; atlas names (custom plans, vault) are strings and are left out.
+        icon_id = Int(p.resolvedIcon) or Int(p.icon) or nil,
         collected = (collected == true) and 1 or ((collected == false) and 0 or nil),
         is_custom = isCustom and 1 or 0,
         reset_type = cycle and cycle.enabled and Str(cycle.resetType) or nil,
@@ -1174,7 +1176,7 @@ function M.BuildSnapshot(g, prevDB, now, env)
     if env.flavor ~= "retail" then
         put(ACCOUNT_SCOPE, "collections", M.BuildCollections(g), Int((Tbl(g.collectionStore) or {}).lastBuilt))
     end
-    -- Game catalog facts the Blizzard API lacks (mount -> summon spell, for mount icons). Read live
+    -- Game catalog facts the Blizzard API lacks (mount -> icon file ID). Read live
     -- at logout (env.catalog); unchanged content keeps its data_at, so it is resent only on a patch.
     put(ACCOUNT_SCOPE, "catalog", env.catalog)
     put(ACCOUNT_SCOPE, "tries", M.BuildAccountTries(g), nil, true)
@@ -1235,30 +1237,28 @@ function M.CurrentEnv()
     return env
 end
 
----Mount -> summon spell pairs from the mount journal (C_MountJournal.GetMountIDs + GetMountInfoByID,
----whose 2nd return is the spell ID: warcraft.wiki.gg, 2026-12-21). Game data, the same for every
----player: the companion confirms it across users (SCHEMA A10) and takes each mount's icon from the
----Blizzard spell media endpoint, so no third-party icon source is needed.
+---Mount -> icon file ID from the mount journal (C_MountJournal.GetMountIDs + GetMountInfoByID,
+---whose 3rd return is the icon: warcraft.wiki.gg, 2026-12-21). Game data, the same for every player:
+---the companion confirms it across users (SCHEMA A10). Blizzard's render host serves icons by this
+---ID, so no other icon source is needed; the Game Data API has no icon for mounts.
 ---@param getIDs fun(): number[]
 ---@param getInfo fun(mountID: number): any
----@return table|nil { mount_spells = { { mount_id, spell_id }, ... } } sorted by mount_id
-function M.BuildMountSpellCatalog(getIDs, getInfo)
+---@return table|nil { mount_icons = { { mount_id, icon_id }, ... } } sorted by mount_id
+function M.BuildMountIconCatalog(getIDs, getInfo)
     local okIDs, ids = pcall(getIDs)
     if not okIDs or type(ids) ~= "table" then return nil end
-    local rows = {}
+    local rows = M.Array()
     for i = 1, #ids do
         local mountID = Int(ids[i])
         if mountID then
-            local ok, _, spellID = pcall(getInfo, mountID)
-            spellID = ok and Int(spellID) or nil
-            if spellID and spellID > 0 then rows[#rows + 1] = { mount_id = mountID, spell_id = spellID } end
+            local ok, _, _, icon = pcall(getInfo, mountID)
+            icon = ok and Int(icon) or nil
+            if icon and icon > 0 then rows[#rows + 1] = { mount_id = mountID, icon_id = icon } end
         end
     end
     if #rows == 0 then return nil end
     SortBy(rows, "mount_id")
-    local arr = M.Array()
-    for i = 1, #rows do arr[i] = rows[i] end
-    return { mount_spells = arr }
+    return { mount_icons = rows }
 end
 
 ---Store which lockout quests (CollectibleSourceDB.lockoutQuests: rare/drop "already tried this
@@ -1302,7 +1302,7 @@ function WarbandNexus:ExportCompanionSnapshotOnLogout()
     env.player_guid = UnitGUID and Str(UnitGUID("player")) or nil
     env.sourceDB = ns.CollectibleSourceDB -- read-only lookups for plan drop info; never serialized
     if env.flavor == "retail" and C_MountJournal and C_MountJournal.GetMountIDs and C_MountJournal.GetMountInfoByID then
-        env.catalog = M.BuildMountSpellCatalog(C_MountJournal.GetMountIDs, C_MountJournal.GetMountInfoByID)
+        env.catalog = M.BuildMountIconCatalog(C_MountJournal.GetMountIDs, C_MountJournal.GetMountInfoByID)
     end
     local ok, snapshot = pcall(M.BuildSnapshot, db.global, _G.WarbandNexusCompanionDB, now, env)
     if ok and type(snapshot) == "table" then

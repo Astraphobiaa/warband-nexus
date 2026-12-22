@@ -530,7 +530,12 @@ function WarbandNexus:UpdateDungeonScores(charKey)
     
     local maps = C_ChallengeMode.GetMapTable()
     HealForeignMythicPlusRows()
-    if maps and not ReadMythicPlusConsistency(maps) then return end
+    local scoreSum = 0
+    if maps then
+        local ready
+        ready, scoreSum = ReadMythicPlusConsistency(maps)
+        if not ready then return end
+    end
     local anyIncomingDungeon = false
     local mergedDungeons = {}
     local preservedFromSV = 0
@@ -559,7 +564,9 @@ function WarbandNexus:UpdateDungeonScores(charKey)
             
             local old = existingDungeons[mapID]
             -- Never replace a good cached row with an all-zero snapshot (login / affix / API race).
-            if dungeonScore == 0 and bestLevel == 0 and old and ((old.score or 0) > 0 or (old.bestLevel or 0) > 0) then
+            -- A loaded read (scoreSum > 0) accounts for the whole overall score, so its zeros are real:
+            -- a row kept against it would be another character's.
+            if scoreSum == 0 and dungeonScore == 0 and bestLevel == 0 and old and ((old.score or 0) > 0 or (old.bestLevel or 0) > 0) then
                 mergedDungeons[mapID] = { score = old.score or 0, bestLevel = old.bestLevel or 0 }
                 preservedFromSV = preservedFromSV + 1
             else
