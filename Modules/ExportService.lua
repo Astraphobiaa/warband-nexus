@@ -1142,7 +1142,11 @@ function M.BuildSnapshot(g, prevDB, now, env)
     local sameFormat = (prevDB.format == M.FORMAT_VERSION)
     local parts = {}
 
-    local function put(scope, section, data, writerStamp, deviceLocal)
+    -- `observedAt` (character parts): the last moment the game client could have read this
+    -- character. A character that is not the one logging out cannot have newer data than its last
+    -- visit, whatever changed in the export format; a later data_at would let an old computer
+    -- overwrite newer data on the server (2026-12-22: 77-day-old characters were stamped "now").
+    local function put(scope, section, data, writerStamp, deviceLocal, observedAt)
         if data == nil then return end
         local json = M.Encode(data)
         if not json then return end
@@ -1152,6 +1156,7 @@ function M.BuildSnapshot(g, prevDB, now, env)
             dataAt = now
         else
             dataAt = M.ResolveDataAt(prevParts[key], sameFormat, json, writerStamp, now)
+            if observedAt and dataAt > observedAt then dataAt = observedAt end
         end
         parts[key] = { data_at = dataAt, json = json }
     end
@@ -1181,21 +1186,23 @@ function M.BuildSnapshot(g, prevDB, now, env)
         local row = g.characters[guid]
         -- Untracked characters appear only in the roster (SNAPSHOT.md).
         if row.isTracked == true then
-            put(guid, "character", M.BuildCharacter(row), Int(row.lastSeen))
+            local seen = (guid == env.player_guid) and now or Int(row.lastSeen) or 0
+            local function putChar(section, data, writerStamp) put(guid, section, data, writerStamp, false, seen) end
+            putChar("character", M.BuildCharacter(row), Int(row.lastSeen))
             local prof, profAt = M.BuildProfessions(row)
-            put(guid, "professions", prof, profAt)
+            putChar("professions", prof, profAt)
             local weekly, weeklyAt = M.BuildWeekly(g, guid)
-            put(guid, "weekly", weekly, weeklyAt)
-            put(guid, "currencies", M.BuildCurrencies(g, guid))
+            putChar("weekly", weekly, weeklyAt)
+            putChar("currencies", M.BuildCurrencies(g, guid))
             local gear, gearAt = M.BuildGear(g, guid)
-            put(guid, "gear", gear, gearAt)
+            putChar("gear", gear, gearAt)
             if Tbl(repChars[guid]) then
                 local rep, repAt = M.BuildReputations(repChars[guid])
-                put(guid, "reputation", rep, repAt)
+                putChar("reputation", rep, repAt)
             end
             local pvp, pvpAt = M.BuildPvP(g, guid)
-            put(guid, "pvp", pvp, pvpAt)
-            put(guid, "tries", M.BuildCharacterTries(g, guid))
+            putChar("pvp", pvp, pvpAt)
+            putChar("tries", M.BuildCharacterTries(g, guid))
         end
     end
 
@@ -1292,6 +1299,7 @@ function WarbandNexus:ExportCompanionSnapshotOnLogout()
     -- Fresh warband gold for the export; a failed read keeps the last persisted amount.
     if ns.Utilities and ns.Utilities.GetWarbandBankMoney then pcall(ns.Utilities.GetWarbandBankMoney, ns.Utilities) end
     local env = M.CurrentEnv()
+    env.player_guid = UnitGUID and Str(UnitGUID("player")) or nil
     env.sourceDB = ns.CollectibleSourceDB -- read-only lookups for plan drop info; never serialized
     if env.flavor == "retail" and C_MountJournal and C_MountJournal.GetMountIDs and C_MountJournal.GetMountInfoByID then
         env.catalog = M.BuildMountSpellCatalog(C_MountJournal.GetMountIDs, C_MountJournal.GetMountInfoByID)

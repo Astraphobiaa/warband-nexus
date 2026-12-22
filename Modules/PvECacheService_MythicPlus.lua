@@ -358,6 +358,50 @@ function WarbandNexus:UpdateCharacterKeystone(charKey)
     return didChange
 end
 
+-- The overall score is the sum of the per-dungeon scores (two characters measured 2026-12-22:
+-- 3579 / 3578 and 2473 / 2474, rounding only). Right after a character switch GetSeasonBestForMap
+-- and GetWeeklyBestForMap still answer with the PREVIOUS character's runs while the overall score
+-- already is the new one's, so a read whose sum does not match is not this character's data.
+local SCORE_SUM_TOLERANCE = 10
+
+---@return boolean ready false: another character's (or half loaded) data, do not store it
+---@return number sum per-dungeon score sum of this read (0 = no runs, or not loaded yet)
+local function ReadMythicPlusConsistency(maps)
+    if not (C_ChallengeMode and C_ChallengeMode.GetOverallDungeonScore and C_MythicPlus and C_MythicPlus.GetSeasonBestForMap) then
+        return true, 0
+    end
+    local sum = 0
+    for i = 1, #maps do
+        local intime, overtime = C_MythicPlus.GetSeasonBestForMap(maps[i])
+        sum = sum + math.max(intime and intime.dungeonScore or 0, overtime and overtime.dungeonScore or 0)
+    end
+    local overall = C_ChallengeMode.GetOverallDungeonScore() or 0
+    return math.abs(sum - overall) <= SCORE_SUM_TOLERANCE, sum
+end
+
+-- Characters stored before the check above can hold another character's dungeon rows: they have
+-- rows with a score but no overall score, which the game never reports. Drop those rows once.
+local foreignRowsHealed = false
+local function HealForeignMythicPlusRows()
+    if foreignRowsHealed then return end
+    local mp = WarbandNexus.db and WarbandNexus.db.global and WarbandNexus.db.global.pveCache
+        and WarbandNexus.db.global.pveCache.mythicPlus
+    if not mp or type(mp.dungeonScores) ~= "table" then return end
+    foreignRowsHealed = true
+    for key, bucket in pairs(mp.dungeonScores) do
+        if type(bucket) == "table" and (bucket.overallScore or 0) == 0 and type(bucket.dungeons) == "table" then
+            local sum = 0
+            for _, row in pairs(bucket.dungeons) do
+                sum = sum + (type(row) == "table" and row.score or 0)
+            end
+            if sum > SCORE_SUM_TOLERANCE then
+                bucket.dungeons = {}
+                if type(mp.bestRuns) == "table" then mp.bestRuns[key] = nil end
+            end
+        end
+    end
+end
+
 ---Update character's best M+ runs
 function WarbandNexus:UpdateMythicPlusBestRuns(charKey)
     if self.SupportsFeature and not self:SupportsFeature("mythicPlus") then return end
@@ -375,6 +419,9 @@ function WarbandNexus:UpdateMythicPlusBestRuns(charKey)
     -- Get best run level for each dungeon
     local maps = C_ChallengeMode and C_ChallengeMode.GetMapTable()
     if not maps then return end
+    HealForeignMythicPlusRows()
+    local ready, scoreSum = ReadMythicPlusConsistency(maps)
+    if not ready then return end -- the next CHALLENGE_MODE_MAPS_UPDATE reads again
     
     if not self.db.global.pveCache.mythicPlus.bestRuns then
         self.db.global.pveCache.mythicPlus.bestRuns = {}
@@ -419,7 +466,8 @@ function WarbandNexus:UpdateMythicPlusBestRuns(charKey)
             _, level = C_MythicPlus.GetWeeklyBestForMap(mapID)
             queried = true
         end
-        if queried and not (level and level > 0) and bestRunsBucket[mapID] then
+        -- scoreSum 0 can also mean "not loaded yet" at login: only a loaded read may clear.
+        if queried and scoreSum > 0 and not (level and level > 0) and bestRunsBucket[mapID] then
             -- No run this week: drop last week's entry, or it reads as this week's best forever.
             bestRunsBucket[mapID] = nil
             updatedRuns = updatedRuns + 1
@@ -481,6 +529,8 @@ function WarbandNexus:UpdateDungeonScores(charKey)
     end
     
     local maps = C_ChallengeMode.GetMapTable()
+    HealForeignMythicPlusRows()
+    if maps and not ReadMythicPlusConsistency(maps) then return end
     local anyIncomingDungeon = false
     local mergedDungeons = {}
     local preservedFromSV = 0
