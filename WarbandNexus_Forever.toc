@@ -235,6 +235,7 @@ Modules\UI\StorageSectionLayout.lua
 Modules\UI\ItemsUI.lua
 Modules\UI\ItemsUI_StorageDraw.lua
 Modules\UI\ItemsUI_MailDraw.lua
+Modules\UI\ItemsUI_BagSizesDraw.lua
 Modules\UI\PvECharacterListRowChrome.lua
 Modules\UI\PvEUI_VaultGrid.lua
 Modules\UI\PvEUI.lua
@@ -280,4 +281,5 @@ Modules\UI\UI_TabHost.lua
 
 # Gold & Bank Management (MUST load after UI modules)
 Modules\MailSnapshotService.lua
+Modules\BagLayoutService.lua
 Modules\ExportService.lua

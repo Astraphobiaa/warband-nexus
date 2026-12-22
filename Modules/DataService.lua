@@ -667,7 +667,7 @@ function WarbandNexus:RegisterCharacterCacheEvents()
     local ROSTER_NEUTRAL_UPDATES = {
         gold = true, zone = true, rested = true, level = true, itemLevel = true, spec = true,
         mail = true, guild = true, favorite = true, customSection = true, customSections = true,
-        vaultClaim = true, mythicKey = true,
+        vaultClaim = true, mythicKey = true, bagLayout = true,
     }
     WarbandNexus.RegisterMessage(DataServiceEvents, E.CHARACTER_UPDATED, function(_, payload)
         if type(payload) == "table" and payload.dataType and ROSTER_NEUTRAL_UPDATES[payload.dataType]

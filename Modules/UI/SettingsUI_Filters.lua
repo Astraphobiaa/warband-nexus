@@ -54,7 +54,18 @@ function M.AppendFiltersPanel(ctx)
     local ignoreScanFmt = (ns.L and ns.L["IGNORE_SCAN_FORMAT"]) or "Ignore %s from automatic scanning"
     local personalBankLabels = {bankLbl, string.format(bagFmt, 6), string.format(bagFmt, 7), string.format(bagFmt, 8), string.format(bagFmt, 9), string.format(bagFmt, 10), string.format(bagFmt, 11)}
     local personalBankBags = ns.PERSONAL_BANK_BAGS
-    for i = 1, #personalBankBags do
+    -- The scan list carries tabs up to 9 for every client; list only as many as this one can own.
+    local bankOptionCount = #personalBankBags
+    local tab7 = Enum.BagIndex and Enum.BagIndex.CharacterBankTab_7
+    if tab7 and C_Bank and C_Bank.FetchMaxNumBankTabs then
+        local okMax, maxTabs = pcall(C_Bank.FetchMaxNumBankTabs, Enum.BankType.Character)
+        if okMax and type(maxTabs) == "number" and maxTabs > 0 and maxTabs < 9 then
+            while bankOptionCount > 0 and personalBankBags[bankOptionCount] >= tab7 + math.max(maxTabs, 6) - 6 do
+                bankOptionCount = bankOptionCount - 1
+            end
+        end
+    end
+    for i = 1, bankOptionCount do
         local bagID = personalBankBags[i]
         local label = personalBankLabels[i] or string.format(bagFmt, bagID)
         table.insert(personalBankOptions, {

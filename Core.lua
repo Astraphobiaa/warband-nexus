@@ -90,6 +90,15 @@ if #PERSONAL_BANK_BAGS == 0 then
     PERSONAL_BANK_BAGS = { -1, 6, 7, 8, 9, 10, 11 }
 end
 
+-- Character bank tabs 7-9 (bags 12-14 on current clients). WoW Forever has more than six bank bags, and
+-- items in the later ones were never scanned (2026-12-22). A client without the tab returns 0 slots.
+for i = 7, 9 do
+    local tabBag = BAG_INDEX["CharacterBankTab_" .. i]
+    if tabBag then
+        table.insert(PERSONAL_BANK_BAGS, tabBag)
+    end
+end
+
 -- Character Inventory Bags (0-4 + Reagent Bag)
 local INVENTORY_BAGS = {
     Enum.BagIndex.Backpack or 0,

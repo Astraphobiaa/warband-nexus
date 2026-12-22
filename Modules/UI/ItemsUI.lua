@@ -98,7 +98,7 @@ local function HideAllItemsEmptyStateCards(scrollChild)
     HideEmptyStateCard(scrollChild, "items")
     HideEmptyStateCard(scrollChild, ns.UI_SEARCH_EMPTY_TAB_KEY or "search")
     HideEmptyStateCard(scrollChild, "storage")
-    for _, sub in ipairs({ "inventory", "personal", "warband", "guild", "mail" }) do
+    for _, sub in ipairs({ "inventory", "personal", "warband", "guild", "mail", "bagsizes" }) do
         HideEmptyStateCard(scrollChild, "items_" .. sub)
     end
 end
@@ -297,6 +297,7 @@ local function CreateItemsBankSubTabBar(headerParent, yOffset, currentKey, accen
         { key = "warband", label = (ns.L and ns.L["ITEMS_SUBTAB_WARBAND"]) or "Warband", iconKey = "warband" },
         { key = "guild", label = (ns.L and ns.L["ITEMS_GUILD_BANK"]) or "Guild Bank", iconKey = "guild" },
         { key = "mail", label = (ns.L and ns.L["ITEMS_SUBTAB_MAIL"]) or "Mail", iconKey = "mail" },
+        { key = "bagsizes", label = (ns.L and ns.L["ITEMS_SUBTAB_BAGSIZES"]) or "Bag Sizes", iconKey = "crate" },
     }
 
     -- No account (warband) bank on this client (WoW Forever). The sub-tab stays: it is also the
@@ -330,7 +331,7 @@ local function CreateItemsBankSubTabBar(headerParent, yOffset, currentKey, accen
     btnArea:SetPoint("TOPLEFT", bar, "TOPLEFT", 0, 0)
     btnArea:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", -ITEMS_BANK_SUBTAB_GOLD_RESERVE, 0)
 
-    local btnWidths = {}
+    local btnWidths, compactWidths = {}, {}
     for i = 1, #tabDefs do
         local tabInfo = tabDefs[i]
         local tempFs = FontManager:CreateFontString(bar, "body", "OVERLAY")
@@ -339,6 +340,7 @@ local function CreateItemsBankSubTabBar(headerParent, yOffset, currentKey, accen
         tempFs:Hide()
         local needed = ITEMS_BANK_SUBTAB_ICON_LEFT + ITEMS_BANK_SUBTAB_ICON_SIZE + ITEMS_BANK_SUBTAB_ICON_TEXT_GAP + textW + ITEMS_BANK_SUBTAB_TEXT_RIGHT
         btnWidths[i] = math.max(needed, ITEMS_BANK_SUBTAB_DEFAULT_WIDTH)
+        compactWidths[i] = needed
     end
 
     local buttons = {}
@@ -454,6 +456,19 @@ local function CreateItemsBankSubTabBar(headerParent, yOffset, currentKey, accen
 
     bar.buttons = buttons
 
+    -- Six sub-tabs at the default width do not fit a narrow window (the last ones ran under the gold
+    -- readout and past the edge): drop to label width when the bar is too short.
+    bar:SetScript("OnSizeChanged", function(_, w)
+        local widths = (xPos + ITEMS_BANK_SUBTAB_GOLD_RESERVE > (w or 0)) and compactWidths or btnWidths
+        local x = 0
+        for i = 1, #tabDefs do
+            local b = buttons[tabDefs[i].key]
+            b:SetWidth(widths[i])
+            b:SetPoint("TOPLEFT", btnArea, "TOPLEFT", x, 0)
+            x = x + widths[i] + ITEMS_BANK_SUBTAB_BTN_SPACING
+        end
+    end)
+
     function bar:SetActiveTab(key)
         local acc2 = accentColor or COLORS.accent
         for k, btn in pairs(buttons) do
@@ -508,18 +523,23 @@ local function FormatItemsBankStatsLine(colorHex, itemCount, usedSlots, totalSlo
     local lastLabel = (ns.L and ns.L["ITEMS_STATS_LAST"]) or "Last: %s"
     local neverText = (ns.L and ns.L["NEVER"]) or "Never"
     local lastStr = (lastScan or 0) > 0 and date("%H:%M", lastScan) or neverText
+    if type(itemCount) == "string" then -- Bag Sizes: ready-made summary instead of an item count
+        itemsLabel = "%s"
+    else
+        itemCount = FormatNumber(itemCount or 0)
+    end
     -- No known capacity (WoW Forever All Characters: no account bank, and other characters' bag
     -- sizes are not stored): "used / used" read as permanently full, so the slot segment goes.
     if totalSlots == nil then
         return format("|cff%s%s|r%s|cff%s%s|r",
-            colorHex, format(itemsLabel, FormatNumber(itemCount or 0)),
+            colorHex, format(itemsLabel, itemCount),
             ITEMS_STATS_SEGMENT_SEP,
             colorHex, format(lastLabel, lastStr))
     end
     return format(
         "|cff%s%s|r%s|cff%s%s|r%s|cff%s%s|r",
         colorHex,
-        format(itemsLabel, FormatNumber(itemCount or 0)),
+        format(itemsLabel, itemCount),
         ITEMS_STATS_SEGMENT_SEP,
         colorHex,
         format(slotsLabel, FormatNumber(usedSlots or 0), FormatNumber(totalSlots or 0)),
@@ -575,6 +595,12 @@ local function ResolveItemsSubTabStatsMetrics(addon, currentItemsSubTab)
             attachments, lastScan = n, last
         end
         return attachments, attachments, nil, lastScan,
+            (ns.UI_GetItemsContextStatHex and ns.UI_GetItemsContextStatHex("inventory")) or "88ccff"
+    end
+    if currentItemsSubTab == "bagsizes" then
+        local BS = ns.ItemsUI.BagSizes
+        local recorded, bagSlots, bankSlots, last = BS.SumLayouts(BS.CollectCharacters(addon))
+        return BS.StatsText(recorded, bagSlots, bankSlots), 0, nil, last,
             (ns.UI_GetItemsContextStatHex and ns.UI_GetItemsContextStatHex("inventory")) or "88ccff"
     end
     if currentItemsSubTab == "warband" and ItemsWarbandUsesStorageTree() then
@@ -2085,6 +2111,11 @@ function WarbandNexus:DrawItemsResults(parent, yOffset, width, currentItemsSubTa
         end
         HideAllItemsEmptyStateCards(parent)
         return self:DrawMailResults(parent, yOffset, width, itemsSearchText)
+    end
+    if currentItemsSubTab == "bagsizes" then
+        SearchResultsRenderer:PrepareContainer(parent)
+        HideAllItemsEmptyStateCards(parent)
+        return self:DrawBagSizesResults(parent, yOffset, width, itemsSearchText)
     end
     if (currentItemsSubTab == "warband" and ItemsWarbandUsesStorageTree())
         or (currentItemsSubTab == "guild" and ItemsGuildUsesStorageTree()) then
