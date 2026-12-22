@@ -428,6 +428,26 @@ local function GetItemStatTableForLink(itemLink)
     return nil
 end
 
+---Store how many sockets the item has and whether one is empty.
+---GetItemStats lists every socket as EMPTY_SOCKET_*, also those that hold a gem (4 of 4 fully gemmed
+---items were flagged, 2026-12-21), so the gems in the link are counted against the socket total.
+local function ApplySocketState(slotEntry, itemLink)
+    local sockets, gems = 0, 0
+    if type(itemLink) == "string" and not (issecretvalue and issecretvalue(itemLink)) then
+        if C_Item and C_Item.GetItemNumSockets then
+            local ok, n = pcall(C_Item.GetItemNumSockets, itemLink)
+            if ok and type(n) == "number" and not (issecretvalue and issecretvalue(n)) then sockets = n end
+        end
+        for gem in (itemLink:match("item:%d+:%d*:(%d*:%d*:%d*:%d*)") or ""):gmatch("%d+") do
+            if gem ~= "0" then gems = gems + 1 end
+        end
+    end
+    sockets = math.max(sockets, gems)
+    -- 0 is not stored: the item may only not be loaded yet.
+    slotEntry.socketCount = sockets > 0 and sockets or nil
+    slotEntry.isMissingGem = sockets > gems or nil
+end
+
 local function TableHasPrimaryStats(statTable)
     if not statTable then return false, false, false end
     local s = (statTable.ITEM_MOD_STRENGTH_SHORT or statTable.ITEM_MOD_STRENGTH or 0)
@@ -2016,7 +2036,7 @@ local function ApplyEquippedGearSlotScan(slotID, baselineGearData, slots, waterm
                 -- (the paperdoll recomputes them from the link): drop them from rows older scans wrote. (2026-10-22)
                 slotEntry.name = nil
                 if not slotEntry.hasEnchant then slotEntry.hasEnchant = nil end
-                if not slotEntry.isMissingGem then slotEntry.isMissingGem = nil end
+                ApplySocketState(slotEntry, itemLink)
                 if not slotEntry.isEnchantable then slotEntry.isEnchantable = nil end
                 slots[slotID] = slotEntry
                 local prevWM = watermarks[slotID] or 0
@@ -2077,18 +2097,9 @@ local function ApplyEquippedGearSlotScan(slotID, baselineGearData, slots, waterm
                     end
                 end
 
-                local isMissingGem = false
-                local stats = GetItemStatTableForLink(itemLink) or {}
-                for k, v in pairs(stats) do
-                    if type(k) == "string" and string.find(k, "EMPTY_SOCKET_") then
-                        isMissingGem = true
-                        break
-                    end
-                end
-
                 -- Stored only when true; every reader treats a missing flag as false. (2026-10-22)
                 slotEntry.hasEnchant = hasEnchant or nil
-                slotEntry.isMissingGem = isMissingGem or nil
+                ApplySocketState(slotEntry, itemLink)
                 slotEntry.isEnchantable = IsPrimaryEnchantExpected(slotID, equipLoc) or nil
 
                 local tooltipInfo, tooltipRead = ScanUpgradeFromTooltip(slotID)
