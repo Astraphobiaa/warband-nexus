@@ -12,10 +12,6 @@ on:
         type: choice
         options: [retail, forever]
         default: retail
-      mention_everyone:
-        description: "Ping @everyone (turn off for a test post)"
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -34,5 +30,4 @@ jobs:
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           DISCORD_ANNOUNCEMENTS_CHANNEL_ID: ${{ secrets.DISCORD_ANNOUNCEMENTS_CHANNEL_ID }}
           WN_RELEASE_FLAVOR: ${{ inputs.flavor }}
-          DISCORD_ANNOUNCE_NO_EVERYONE: ${{ inputs.mention_everyone && '0' || '1' }}
         run: python .github/scripts/post_discord_release.py --announce-only
