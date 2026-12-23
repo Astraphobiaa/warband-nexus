@@ -1204,8 +1204,7 @@ ns.CollectibleSourceDB = {
         { sourceType = "lockout_quest", npcID = 62346, questID = 32098 },  -- Galleon (Valley of the Four Winds)
         { sourceType = "lockout_quest", npcID = 69099, questID = 32518 },  -- Nalak (Isle of Thunder)
         { sourceType = "lockout_quest", npcID = 69161, questID = 32519 },  -- Oondasta (Isle of Giants)
-        -- MoP: Timeless Isle (daily lockout)
-        { sourceType = "lockout_quest", npcID = 73167, questID = 33311 },  -- Huolon
+        -- MoP: Huolon (73167) has no entry on purpose: quest 33311 only flags "looted today"; repeat kills count.
 
         -- WoD: World Boss (weekly lockout)
         { sourceType = "lockout_quest", npcID = 83746, questID = 37464 },  -- Rukhmar (Spires of Arak)
