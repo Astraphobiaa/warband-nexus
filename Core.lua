@@ -492,6 +492,9 @@ local defaults = {
             lastDailyResetEpoch = 0,
             lastWeeklyResetEpoch = 0,
         },
+
+        -- Desktop companion snapshot at logout (ExportService). Account-wide, opt-in. (2026-12-23)
+        companionExportEnabled = false,
         
         -- Warband bank cache (SHARED across all characters) - working storage
         warbandBank = {

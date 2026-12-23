@@ -1016,6 +1016,15 @@ function CommandService:HandleSlashCommand(addon, input)
         end
         return
         
+    -- Desktop companion snapshot opt-in. Debug-only until the companion is released. (2026-12-23)
+    elseif cmd == "companion" then
+        local sub = SafeSlashLower(select(2, addon:GetArgs(input, 2)))
+        if sub == "on" or sub == "off" then
+            addon:SetCompanionExportEnabled(sub == "on")
+        end
+        addon:Print("Companion export: " .. (addon:IsCompanionExportEnabled() and "ON" or "OFF") .. "  (|cff00ccff/wn companion on / off|r)")
+        return
+
     elseif cmd == "recover" or cmd == "emergency" then
         if addon.EmergencyRecovery then
             addon:EmergencyRecovery()

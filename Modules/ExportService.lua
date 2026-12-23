@@ -1315,10 +1315,28 @@ function M.CaptureLockoutQuests(g, guid, lockoutQuests, isDone, now)
     row.lockoutQuests = { at = now, ids = ids }
 end
 
+---Opt-in: only players who run the desktop companion need the snapshot. (2026-12-23)
+function WarbandNexus:IsCompanionExportEnabled()
+    local g = self.db and self.db.global
+    return type(g) == "table" and g.companionExportEnabled == true
+end
+
+---Settings delegate. Turning it off removes the saved snapshot too.
+function WarbandNexus:SetCompanionExportEnabled(enabled)
+    local g = self.db and self.db.global
+    if type(g) ~= "table" then return end
+    g.companionExportEnabled = enabled == true
+    if not g.companionExportEnabled then _G.WarbandNexusCompanionDB = nil end
+end
+
 ---Logout hook (Core.lua OnPlayerLogout). Errors are contained so the rest of the logout chain runs.
 function WarbandNexus:ExportCompanionSnapshotOnLogout()
     local db = self.db
     if not db or type(db.global) ~= "table" then return end
+    if not self:IsCompanionExportEnabled() then
+        _G.WarbandNexusCompanionDB = nil
+        return
+    end
     local now = (GetServerTime and GetServerTime()) or time()
     -- Lockout quests of the character logging out (the quest API only answers for the player).
     local srcDB = ns.CollectibleSourceDB
