@@ -12,13 +12,12 @@ local E = ns.Constants.EVENTS
 local issecretvalue = issecretvalue
 local PS = ns.ProfessionServiceShared
 
-assert(PS and PS.NotifyCollectorUpdate and PS.RefreshAllMidnightKnowledgeProgressForCharacter,
+assert(PS and PS.StoreConcentration and PS.RefreshAllMidnightKnowledgeProgressForCharacter,
     "ProfessionService_Login.lua loaded before ProfessionService.lua / ProfessionService_WeeklyKnowledge.lua - check the TOC")
 
 local IsCurrentCharacterTracked = PS.IsCurrentCharacterTracked
 local ResolveTrackedCharactersTableKey = PS.ResolveTrackedCharactersTableKey
 local SafeAPIString = PS.SafeAPIString
-local EnsureSkillLineBucket = PS.EnsureSkillLineBucket
 local NotifyCollectorUpdate = PS.NotifyCollectorUpdate
 local CollectKnowledgeForSkillLine = PS.CollectKnowledgeForSkillLine
 local CollectAllExpansionProfessions = PS.CollectAllExpansionProfessions
@@ -30,19 +29,15 @@ local RefreshAllMidnightKnowledgeProgressForCharacter = PS.RefreshAllMidnightKno
 -- LOGIN-TIME CONCENTRATION COLLECTION
 
 --[[
-    Collect concentration data on login/reload.
-    First tries to refresh existing data from stored currency IDs.
-    Then also runs a full currency list scan to discover new concentration
-    currencies (e.g. if the player learned a new profession since last login).
+    Collect concentration data on every login/reload; needs no profession window.
+    First refreshes the stored rows from their currency IDs, then looks for rows that are missing
+    (e.g. a profession learned since the last login, or never opened on this character).
     Called on PLAYER_ENTERING_WORLD with a delay.
 ]]
 function WarbandNexus:CollectConcentrationOnLogin()
     if not ns.Utilities:IsModuleEnabled("professions") then return end
     if not IsCurrentCharacterTracked() then return end
     if not self.db or not self.db.global then return end
-    if self.IsConcentrationPersistedWarm and self:IsConcentrationPersistedWarm() then
-        return
-    end
 
     local charKey = ResolveTrackedCharactersTableKey()
     if not charKey then return end
@@ -51,22 +46,7 @@ function WarbandNexus:CollectConcentrationOnLogin()
     if not charData then return end
 
     -- Phase 1: Refresh existing stored data from known currency IDs
-    if charData.concentration then
-        for slKey, concData in pairs(charData.concentration) do
-            if concData.currencyID and concData.currencyID > 0 then
-                local ok, currInfo = pcall(C_CurrencyInfo.GetCurrencyInfo, concData.currencyID)
-                -- maxQuantity 0 = currency data not loaded yet at login: writing it (with a fresh
-                -- lastUpdate) zeroed the stored value and restarted the regeneration estimate.
-                if ok and currInfo and (tonumber(currInfo.maxQuantity) or 0) > 0 then
-                    concData.current    = currInfo.quantity or concData.current or 0
-                    concData.max        = currInfo.maxQuantity
-                    concData.lastUpdate = time()
-                end
-            end
-            if concData.current == nil then concData.current = 0 end
-            if concData.max == nil then concData.max = 0 end
-        end
-    end
+    PS.RefreshConcentrationRows(charData)
 
     -- Phase 2: Try to discover concentration via GetConcentrationCurrencyID
     -- using stored discoveredSkillLines (collected when professions were opened)
@@ -75,52 +55,34 @@ function WarbandNexus:CollectConcentrationOnLogin()
             charData.concentration = {}
         end
 
+        ---@return boolean found the skill line has a concentration row
+        local function Discover(slID, profName)
+            if charData.concentration[slID] then return true end
+            local concOk, currencyID = pcall(C_TradeSkillUI.GetConcentrationCurrencyID, slID)
+            if not concOk or not currencyID or currencyID <= 0 then return false end
+            local expansionName
+            if C_TradeSkillUI.GetProfessionInfoBySkillLineID then
+                local piOk, profInfo = pcall(C_TradeSkillUI.GetProfessionInfoBySkillLineID, slID)
+                if piOk and profInfo then
+                    expansionName = SafeAPIString(profInfo.professionName)
+                        or SafeAPIString(profInfo.parentProfessionName)
+                end
+            end
+            PS.StoreConcentration(charData, slID, currencyID, profName, expansionName)
+            return charData.concentration[slID] ~= nil
+        end
+
         if charData.discoveredSkillLines then
             for profName, skillLines in pairs(charData.discoveredSkillLines) do
                 for sli = 1, #skillLines do
                     local sl = skillLines[sli]
                     local slID = (type(sl) == "table" and sl.id) or sl
-                    if slID and not charData.concentration[slID] then
-                        local concOk, currencyID = pcall(C_TradeSkillUI.GetConcentrationCurrencyID, slID)
-                        if concOk and currencyID and currencyID > 0 then
-                            local currOk, currInfo = pcall(C_CurrencyInfo.GetCurrencyInfo, currencyID)
-                            if currOk and currInfo and currInfo.maxQuantity and currInfo.maxQuantity > 0 then
-                                local expansionName = nil
-                                if C_TradeSkillUI and C_TradeSkillUI.GetProfessionInfoBySkillLineID then
-                                    local piOk, profInfo = pcall(C_TradeSkillUI.GetProfessionInfoBySkillLineID, slID)
-                                    if piOk and profInfo then
-                                        expansionName = SafeAPIString(profInfo.professionName)
-                                            or SafeAPIString(profInfo.parentProfessionName)
-                                    end
-                                end
-                                local concEntry = {
-                                    current        = currInfo.quantity or 0,
-                                    max            = currInfo.maxQuantity or 0,
-                                    currencyID     = currencyID,
-                                    skillLineID    = slID,
-                                    professionName = profName,
-                                    expansionName  = expansionName,
-                                    lastUpdate     = time(),
-                                }
-                                charData.concentration[slID] = concEntry
-                                local bucket = EnsureSkillLineBucket(charData, slID, profName, expansionName)
-                                if bucket then
-                                    bucket.concentration = {
-                                        current = currInfo.quantity or 0,
-                                        max = currInfo.maxQuantity or 0,
-                                        currencyID = currencyID,
-                                        lastUpdate = time(),
-                                    }
-                                end
-                                break
-                            end
-                        end
-                    end
+                    if slID then Discover(slID, profName) end
                 end
             end
         end
 
-        -- Phase 2b: Fallback via GetProfessions + GetProfessionInfo (base profession skill line)
+        -- Phase 2b: the primary professions' Midnight skill line, else their base skill line
         local prof1, prof2
         if GetProfessions then prof1, prof2 = GetProfessions() end
         local profIdxPair = { prof1, prof2 }
@@ -131,40 +93,12 @@ function WarbandNexus:CollectConcentrationOnLogin()
                 local ok, rawName, _, _, _, _, _, skillLine = pcall(GetProfessionInfo, index)
                 local name = ok and SafeAPIString(rawName) or nil
                 if issecretvalue and issecretvalue(skillLine) then skillLine = nil end
-                if ok and name and type(skillLine) == "number" and skillLine > 0 and not charData.concentration[skillLine] then
-                    local concOk, currencyID = pcall(C_TradeSkillUI.GetConcentrationCurrencyID, skillLine)
-                    if concOk and currencyID and currencyID > 0 then
-                        local currOk, currInfo = pcall(C_CurrencyInfo.GetCurrencyInfo, currencyID)
-                        if currOk and currInfo and currInfo.maxQuantity and currInfo.maxQuantity > 0 then
-                            local concEntry = {
-                                current        = currInfo.quantity or 0,
-                                max            = currInfo.maxQuantity or 0,
-                                currencyID     = currencyID,
-                                skillLineID    = skillLine,
-                                professionName = name,
-                                expansionName  = nil,
-                                lastUpdate     = time(),
-                            }
-                            charData.concentration[skillLine] = concEntry
-                            local bucket = EnsureSkillLineBucket(charData, skillLine, name, nil)
-                            if bucket then
-                                bucket.concentration = {
-                                    current = currInfo.quantity or 0,
-                                    max = currInfo.maxQuantity or 0,
-                                    currencyID = currencyID,
-                                    lastUpdate = time(),
-                                }
-                            end
-                        end
-                    end
+                if ok and name and type(skillLine) == "number" and skillLine > 0 then
+                    local childID = PS.MIDNIGHT_PARENT_TO_SKILLLINE[skillLine]
+                    if not (childID and Discover(childID, name)) then Discover(skillLine, name) end
                 end
             end
         end
-    end
-
-    -- Rebuild reverse lookup map for real-time currency matching
-    if self.RebuildConcentrationCurrencyMap then
-        self:RebuildConcentrationCurrencyMap()
     end
 
     if self.SendMessage then
@@ -269,8 +203,8 @@ end
     Uses stored discoveredSkillLines + C_Traits API chain (same as Blizzard's own code).
     Called from Core.lua on PLAYER_ENTERING_WORLD with a delay.
 ]]
---- Skip expensive C_Traits scan when every discovered skill line already has persisted knowledge.
---- Event path (TRAIT_NODE_CHANGED) uses CollectKnowledgeOnLogin({ reason = "event" }).
+--- True when every discovered skill line already has persisted knowledge. The login then reads only the
+--- Midnight lines (CollectKnowledgeOnLogin): their points can change without this addon seeing it.
 ---@return boolean
 function WarbandNexus:IsKnowledgePersistedWarm()
     if not self.db or not self.db.global then return false end
@@ -290,16 +224,6 @@ function WarbandNexus:ShouldSkipKnowledgeLoginWarmup()
 end
 
 ---@return boolean
-function WarbandNexus:IsConcentrationPersistedWarm()
-    if not self.db or not self.db.global then return false end
-    local charKey = ResolveTrackedCharactersTableKey()
-    if not charKey then return false end
-    local charData = self.db.global.characters and self.db.global.characters[charKey]
-    local DF = ns.DataFreshness
-    return DF and DF.IsConcentrationWarm and DF.IsConcentrationWarm(charData) == true
-end
-
----@return boolean
 function WarbandNexus:IsProfessionEquipmentPersistedWarm()
     if not self.db or not self.db.global then return false end
     local charKey = ResolveTrackedCharactersTableKey()
@@ -312,37 +236,16 @@ end
 local knowledgeLoginCollectSerial = 0
 local knowledgeLoginCollectQueue = {}
 local knowledgeLoginCollectInFlight = false
+local knowledgeCollectAgain = false -- an event asked for a read while one was in flight
 local KNOWLEDGE_LOGIN_SLICE_GAP_SEC = 0.2
-
-local function ApplyKnowledgeCollectResult(charData, slID, profName, expansionName, result)
-    if not result or not charData then return end
-    result.professionName = profName
-    result.expansionName = expansionName
-    if not charData.knowledgeData then
-        charData.knowledgeData = {}
-    end
-    charData.knowledgeData[slID] = result
-    local bucket = EnsureSkillLineBucket(charData, slID, profName, expansionName)
-    if bucket then
-        bucket.knowledge = {
-            hasUnspentPoints = result.hasUnspentPoints or false,
-            unspentPoints = result.unspentPoints or 0,
-            spentPoints = result.spentPoints or 0,
-            maxPoints = result.maxPoints or 0,
-            currencyName = SafeAPIString(result.currencyName) or "",
-            currencyIcon = result.currencyIcon,
-            specTabs = result.specTabs,
-            lastUpdate = result.lastUpdate or time(),
-        }
-    end
-end
 
 function WarbandNexus:CollectKnowledgeOnLogin(opts)
     opts = opts or {}
-    if opts.reason ~= "event" and self.IsKnowledgePersistedWarm and self:IsKnowledgePersistedWarm() then
+    local midnightOnly = opts.reason ~= "event" and self:IsKnowledgePersistedWarm()
+    if knowledgeLoginCollectInFlight then
+        if opts.reason == "event" then knowledgeCollectAgain = true end
         return
     end
-    if knowledgeLoginCollectInFlight then return end
     if not ns.Utilities:IsModuleEnabled("professions") then return end
     if not IsCurrentCharacterTracked() then return end
     if not self.db or not self.db.global then return end
@@ -367,7 +270,7 @@ function WarbandNexus:CollectKnowledgeOnLogin(opts)
             for sli = 1, #skillLines do
                 local sl = skillLines[sli]
                 local slID = sl and (sl.id or sl)
-                if slID then
+                if slID and (not midnightOnly or PS.MIDNIGHT_SKILLLINE_TO_PARENT[slID]) then
                     qLen = qLen + 1
                     knowledgeLoginCollectQueue[qLen] = {
                         slID = slID,
@@ -388,6 +291,10 @@ function WarbandNexus:CollectKnowledgeOnLogin(opts)
 
     local function finishKnowledgeLoginCollect()
         knowledgeLoginCollectInFlight = false
+        if knowledgeCollectAgain then
+            knowledgeCollectAgain = false
+            addon:CollectKnowledgeOnLogin({ reason = "event" })
+        end
     end
 
     local function collectNextSkillLine()
@@ -408,9 +315,7 @@ function WarbandNexus:CollectKnowledgeOnLogin(opts)
 
         local function collectOne()
             local result = CollectKnowledgeForSkillLine(entry.slID, entry.profName)
-            if result then
-                ApplyKnowledgeCollectResult(charData, entry.slID, entry.profName, entry.expansionName, result)
-            end
+            PS.StoreKnowledge(charData, entry.slID, entry.profName, entry.expansionName, result)
         end
 
         local P = ns.Profiler

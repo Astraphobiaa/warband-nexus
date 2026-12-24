@@ -95,7 +95,11 @@ end
 LoadFile("Locales/enUS.lua")
 ns.L = ns.LOCALES and ns.LOCALES.enUS
 LoadFile("Modules/Constants.lua")
+LoadFile("Modules/CharacterSystemsService.lua")
 LoadFile("Modules/ProfessionService.lua")
+LoadFile("Modules/ProfessionService_Readings.lua")
+LoadFile("Modules/ProfessionService_Cooldowns.lua")
+LoadFile("Modules/ProfessionService_Orders.lua")
 LoadFile("Modules/ProfessionService_WeeklyKnowledge.lua")
 LoadFile("Modules/ProfessionService_Login.lua")
 LoadFile("Modules/ProfessionService_Queries.lua")
@@ -113,7 +117,7 @@ print("Phase 1: Personal order count is read from GetPersonalOrdersInfo for the 
 do
     openWindow()
     assert_eq(orders() and orders().personalCount, 3, "personalCount = Tailoring entry's numPersonalOrders")
-    assert_eq(orders() and orders().guildCount, 0, "guildCount 0 before any order-count event")
+    assert_eq(orders() ~= nil and orders().guildCount == nil, true, "guildCount unread (nil, not 0) before any order-count event")
 end
 
 print("Phase 2: Guild order count comes from CRAFTINGORDERS_UPDATE_ORDER_COUNT and survives a rescan")

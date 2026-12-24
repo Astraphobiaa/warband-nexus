@@ -47,11 +47,12 @@ C_TradeSkillUI = {
 }
 
 local ns = {}
+local handlers = {}                                    -- game events the shipped files listen to
 local WarbandNexus = {
     db = { profile = { modulesEnabled = { professions = true } }, global = { characters = {} }, char = {} },
     RegisterMessage = function() end,
     SendMessage = function() end,
-    RegisterEvent = function() end,
+    RegisterEvent = function(_, event, fn) handlers[event] = fn end,
     Print = function() end,
     Debug = function() end,
 }
@@ -84,7 +85,11 @@ end
 LoadFile("Locales/enUS.lua")
 ns.L = ns.LOCALES and ns.LOCALES.enUS
 LoadFile("Modules/Constants.lua")
+LoadFile("Modules/CharacterSystemsService.lua")
 LoadFile("Modules/ProfessionService.lua")
+LoadFile("Modules/ProfessionService_Readings.lua")
+LoadFile("Modules/ProfessionService_Cooldowns.lua")
+LoadFile("Modules/ProfessionService_Orders.lua")
 LoadFile("Modules/ProfessionService_WeeklyKnowledge.lua")
 LoadFile("Modules/ProfessionService_Login.lua")
 LoadFile("Modules/ProfessionService_Queries.lua")
@@ -133,10 +138,9 @@ do
     local charData = WarbandNexus.db.global.characters["Player-01"]
     -- After a reload the legacy name row is its own table with the same currencyID.
     charData.concentration.Tailoring = entry(MIDNIGHT_TAILORING, MIDNIGHT_CONC_CURRENCY, 200, 1000)
-    WarbandNexus:RebuildConcentrationCurrencyMap()
-    stub.Advance(5)                                    -- past the collector's hook-skip window
     live[MIDNIGHT_CONC_CURRENCY] = { quantity = 750, maxQuantity = 1000 }
-    WarbandNexus:OnConcentrationCurrencyChanged(MIDNIGHT_CONC_CURRENCY)
+    handlers.CURRENCY_DISPLAY_UPDATE("CURRENCY_DISPLAY_UPDATE", MIDNIGHT_CONC_CURRENCY)
+    stub.Advance(1.1)                                  -- read again once the client has settled
     assert_eq(charData.concentration[MIDNIGHT_TAILORING].current, 750, "skillLineID row refreshed")
 end
 

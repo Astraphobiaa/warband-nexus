@@ -512,12 +512,13 @@ function WarbandNexus:InitializeEventManager()
         end
     end)
     self:RegisterEvent("QUEST_TURNED_IN", function(event, questID, ...)
-        -- Consolidated handler: DailyQuestManager + ProfessionService share this event.
+        -- Consolidated handler: DailyQuestManager + ProfessionService + PvECacheService share this event.
         -- AceEvent allows ONE handler per (event, self) — DailyQuestManager no longer registers
         -- separately to avoid silent overwrite.
         if WarbandNexus.OnDailyQuestCompleted then
             WarbandNexus:OnDailyQuestCompleted(event, questID, ...)
         end
+        if WarbandNexus.OnPvEQuestProgressChanged then WarbandNexus:OnPvEQuestProgressChanged() end
         if IsModuleEnabled and ns.Utilities:IsModuleEnabled("professions") then
             if WarbandNexus.OnProfessionQuestProgressChanged then
                 WarbandNexus:OnProfessionQuestProgressChanged()
@@ -533,6 +534,7 @@ function WarbandNexus:InitializeEventManager()
         if WarbandNexus._dailyQuestManagerInitialized and WarbandNexus.OnDailyQuestUpdate then
             WarbandNexus:OnDailyQuestUpdate()
         end
+        if WarbandNexus.OnPvEQuestProgressChanged then WarbandNexus:OnPvEQuestProgressChanged() end
         if not (IsModuleEnabled and ns.Utilities:IsModuleEnabled("professions")) then return end
         if WarbandNexus.OnProfessionQuestProgressChanged then
             WarbandNexus:OnProfessionQuestProgressChanged()
@@ -555,15 +557,12 @@ function WarbandNexus:InitializeEventManager()
         end)
     end
     
-    -- Concentration: piggyback on CurrencyCacheService's output
+    -- Weekly knowledge catch-up currency: piggyback on CurrencyCacheService's output
     -- WN_CURRENCY_UPDATED fires with currencyID when a single currency changes.
-    -- We check if it's a concentration currency and refresh if so.
+    -- (Concentration listens to the game's own event: ProfessionService_Readings.lua.)
     -- NOTE: Uses EventManagerEvents as 'self' key to avoid overwriting CurrencyUI's handler.
     WarbandNexus.RegisterMessage(EventManagerEvents, E.CURRENCY_UPDATED, function(_, currencyID)
         if not (IsModuleEnabled and ns.Utilities:IsModuleEnabled("professions")) then return end
-        if currencyID and WarbandNexus.OnConcentrationCurrencyChanged then
-            WarbandNexus:OnConcentrationCurrencyChanged(currencyID)
-        end
         if currencyID and WarbandNexus.OnProfessionProgressCurrencyChanged then
             WarbandNexus:OnProfessionProgressCurrencyChanged(currencyID)
         end

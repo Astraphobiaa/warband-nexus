@@ -66,7 +66,9 @@ function WarbandNexus:GetAllConcentrationData()
                             classFile  = classFile,
                             current    = concData.current or 0,
                             max        = concData.max or 0,
-                            lastUpdate = concData.lastUpdate or 0,
+                            lastUpdate = concData.lastUpdate,
+                            cycleMs    = concData.cycleMs,
+                            perCycle   = concData.perCycle,
                             currencyID = cid,
                         }
                         result[profName][#result[profName] + 1] = entry
@@ -85,7 +87,9 @@ function WarbandNexus:GetAllConcentrationData()
                             classFile  = classFile,
                             current    = concData.current or 0,
                             max        = concData.max or 0,
-                            lastUpdate = concData.lastUpdate or 0,
+                            lastUpdate = concData.lastUpdate,
+                            cycleMs    = concData.cycleMs,
+                            perCycle   = concData.perCycle,
                             currencyID = cid,
                         }
                         result[profName][#result[profName] + 1] = entry
@@ -104,7 +108,7 @@ function WarbandNexus:GetAllConcentrationData()
 end
 
 --- Get projected concentration for a character's profession in real-time.
---- In WoW, Concentration regenerates at 10 points per hour (1 point every 360 seconds).
+--- The recharge rate and the counting live in ProfessionService_Readings.lua (PS.ForecastConcentration).
 --- @param charKey string Character key or GUID
 --- @param skillLineID number|string
 --- @return table|nil { current, max, projected, secondsToCap, isCapped, currencyID, professionName, lastUpdate }
@@ -131,13 +135,7 @@ function WarbandNexus:GetProjectedConcentration(charKey, skillLineID)
     local maxVal = tonumber(concData.max) or 1000
     if maxVal <= 0 then maxVal = 1000 end
     local lastUpdate = tonumber(concData.lastUpdate) or time()
-    local elapsed = math.max(0, time() - lastUpdate)
-
-    -- 1 point every 360 seconds (10 points per hour)
-    local gained = math.floor(elapsed / 360)
-    local projected = math.min(maxVal, current + gained)
-    local remaining = math.max(0, maxVal - projected)
-    local secondsToCap = remaining * 360
+    local projected, secondsToCap = PS.ForecastConcentration(concData, maxVal)
     local isCapped = (projected >= maxVal)
 
     return {
@@ -169,12 +167,7 @@ function WarbandNexus:GetConcentrationExpiringAlerts(thresholdHours)
             local current = tonumber(e.current) or 0
             local maxVal = tonumber(e.max) or 1000
             if maxVal <= 0 then maxVal = 1000 end
-            local lastUpdate = tonumber(e.lastUpdate) or time()
-            local elapsed = math.max(0, time() - lastUpdate)
-            local gained = math.floor(elapsed / 360)
-            local projected = math.min(maxVal, current + gained)
-            local remaining = math.max(0, maxVal - projected)
-            local secondsToCap = remaining * 360
+            local projected, secondsToCap = PS.ForecastConcentration(e, maxVal)
             local isCapped = (projected >= maxVal)
 
             if isCapped or secondsToCap <= maxSeconds then
@@ -215,12 +208,7 @@ function WarbandNexus:GetConcentrationQueue()
             local current = tonumber(e.current) or 0
             local maxVal = tonumber(e.max) or 1000
             if maxVal <= 0 then maxVal = 1000 end
-            local lastUpdate = tonumber(e.lastUpdate) or time()
-            local elapsed = math.max(0, time() - lastUpdate)
-            local gained = math.floor(elapsed / 360)
-            local projected = math.min(maxVal, current + gained)
-            local remaining = math.max(0, maxVal - projected)
-            local secondsToCap = remaining * 360
+            local projected, secondsToCap = PS.ForecastConcentration(e, maxVal)
             local isCapped = (projected >= maxVal)
 
             list[#list + 1] = {
@@ -443,10 +431,6 @@ function WarbandNexus:GetCraftersForRecipe(recipeID)
     return result
 end
 
--- TWW concentration recharge: 10 per hour, 1000 max, 100 hours full recharge
--- Rate is fixed and applies passively (server-side, online and offline)
-local CONCENTRATION_PER_SECOND = 10 / 3600  -- 10 per hour → per second
-
 --[[
     Current concentration entry for one profession on a stored character row.
     Concentration is keyed by expansion skillLineID; the highest one carrying this professionName is
@@ -481,14 +465,7 @@ end
 ]]
 function WarbandNexus:GetEstimatedConcentration(entry)
     if not entry or not entry.max or entry.max <= 0 then return 0 end
-    local current = entry.current or 0
-    if current >= entry.max then return entry.max end
-
-    local elapsed = time() - (entry.lastUpdate or time())
-    if elapsed < 0 then elapsed = 0 end
-
-    local estimated = current + (elapsed * CONCENTRATION_PER_SECOND)
-    return math.min(math.floor(estimated), entry.max)
+    return (PS.ForecastConcentration(entry))
 end
 
 --[[
@@ -501,13 +478,10 @@ function WarbandNexus:GetConcentrationTimeToFull(entry)
     if not entry or not entry.max or entry.max <= 0 then return "" end
 
     local L = ns.L
-    local estimated = self:GetEstimatedConcentration(entry)
+    local estimated, secondsToFull = PS.ForecastConcentration(entry)
     if estimated >= entry.max then
         return (L and L["PROF_CONCENTRATION_FULL"]) or "Full"
     end
-
-    local remainingDeficit = entry.max - estimated
-    local secondsToFull = remainingDeficit / CONCENTRATION_PER_SECOND
 
     local totalHours = math.floor(secondsToFull / 3600)
     local totalMinutes = math.floor(secondsToFull / 60)
@@ -532,13 +506,10 @@ function WarbandNexus:GetConcentrationTimeToFullDetailed(entry)
     if not entry or not entry.max or entry.max <= 0 then return "" end
 
     local L = ns.L
-    local estimated = self:GetEstimatedConcentration(entry)
+    local estimated, secondsToFull = PS.ForecastConcentration(entry)
     if estimated >= entry.max then
         return (L and L["PROF_CONCENTRATION_FULL"]) or "Full"
     end
-
-    local remainingDeficit = entry.max - estimated
-    local secondsToFull = remainingDeficit / CONCENTRATION_PER_SECOND
 
     local days = math.floor(secondsToFull / 86400)
     local hours = math.floor((secondsToFull % 86400) / 3600)

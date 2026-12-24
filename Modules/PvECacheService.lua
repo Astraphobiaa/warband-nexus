@@ -855,15 +855,17 @@ local ShouldPreserveCompletedVaultRows
 local LegacyGreatVaultArrayHasCompleted
 
 ---Midnight-safe quest completion check (pcall + secret guard).
----@return boolean
-local function SafeIsQuestFlaggedCompleted(questID)
-    if not questID or type(questID) ~= "number" then return false end
-    if not C_QuestLog or not C_QuestLog.IsQuestFlaggedCompleted then return false end
+---@return boolean|nil nil when unread (secret, failed or missing answer), which is not "not done"
+local function ReadQuestFlag(questID)
+    if not questID or type(questID) ~= "number" then return nil end
+    if not C_QuestLog or not C_QuestLog.IsQuestFlaggedCompleted then return nil end
     local ok, done = pcall(C_QuestLog.IsQuestFlaggedCompleted, questID)
-    if issecretvalue and issecretvalue(done) then return false end
-    if not ok or done == nil then return false end
+    if not ok or (issecretvalue and issecretvalue(done)) or done == nil then return nil end
     return done == true
 end
+
+---World boss / delves read this session at a value the week cannot change any more: kind -> week end.
+local finalReadingUntil = {}
 
 --- Parse "2 / 4" style progress from Delves UI copy (guards Midnight secret strings).
 ---@return number|nil current
@@ -1272,10 +1274,7 @@ function WarbandNexus:UpdateWorldBossKills(charKey)
     charKey = CanonicalizePvEKey(charKey)
     
     -- World boss kills tracked via quest completion
-    -- Midnight 12.0.5 world boss quest IDs
-    local worldBossQuests = {
-        93913, -- Midnight: World Boss (Quel'Thalas weekly world boss)
-    }
+    local worldBossQuests = Constants.PVE_WORLD_BOSS_WEEKLY_QUEST_IDS
     
     if not self.db.global.pveCache.lockouts.worldBosses then
         self.db.global.pveCache.lockouts.worldBosses = {}
@@ -1288,13 +1287,17 @@ function WarbandNexus:UpdateWorldBossKills(charKey)
     local keepKills = type(prev) == "table" and resetStart and resetStart > 0
         and (tonumber(prev.lastUpdate) or 0) >= resetStart
 
-    local row = { lastUpdate = time() }
+    -- readAt: the last time every boss was really read (exported as world_bosses_at).
+    local row = { lastUpdate = time(), readAt = type(prev) == "table" and prev.readAt or nil }
+    local allRead, allKilled = true, true
     for i = 1, #worldBossQuests do
         local questID = worldBossQuests[i]
-        if SafeIsQuestFlaggedCompleted(questID) or (keepKills and prev[questID] == true) then
-            row[questID] = true
-        end
+        local done = (keepKills and prev[questID] == true) or ReadQuestFlag(questID)
+        if done then row[questID] = true else allKilled = false end
+        if done == nil then allRead = false end
     end
+    if allRead then row.readAt = row.lastUpdate end
+    finalReadingUntil.worldBoss = allKilled and resetStart and resetStart + WEEK_SECONDS or nil
     self.db.global.pveCache.lockouts.worldBosses[charKey] = row
 end
 
@@ -1302,17 +1305,17 @@ end
 
 ---True if any configured Bountiful / Trovehunter weekly quest is flagged complete for the **current** client session.
 ---Call only while the relevant character is logged in; PvE UI uses per-char cache from UpdateDelvesData for other rows.
----@return boolean
+---@return boolean|nil nil when none is flagged and at least one could not be read
 function WarbandNexus:IsBountifulDelveWeeklyDone()
     local ids = Constants.PVE_BOUNTIFUL_WEEKLY_QUEST_IDS
-    if not ids or #ids == 0 then return false end
+    if not ids or #ids == 0 then return nil end
+    local done = false
     for i = 1, #ids do
-        local qid = ids[i]
-        if qid and SafeIsQuestFlaggedCompleted(qid) then
-            return true
-        end
+        local flag = ReadQuestFlag(ids[i])
+        if flag then return true end
+        if flag == nil then done = nil end
     end
-    return false
+    return done
 end
 
 ---True when a PvE weekly quest is flagged complete for the **current** client session.
@@ -1320,7 +1323,7 @@ end
 ---@param questID number
 ---@return boolean
 function WarbandNexus:IsPvEWeeklyQuestDone(questID)
-    return SafeIsQuestFlaggedCompleted(tonumber(questID))
+    return ReadQuestFlag(tonumber(questID)) == true
 end
 
 ---Weekly Tormented Soul state for a PvE row ("available" | "pending" | "done" | nil when never snapshotted).
@@ -1339,7 +1342,7 @@ end
 ---True when the hidden daily "Looted Tormented Soul" trigger is flagged for the **current** character.
 ---@return boolean
 function WarbandNexus:IsTormentedSoulLootedToday()
-    return SafeIsQuestFlaggedCompleted(Constants.PVE_TORMENTED_SOUL_LOOT_QUEST_ID)
+    return ReadQuestFlag(Constants.PVE_TORMENTED_SOUL_LOOT_QUEST_ID) == true
 end
 
 ---Record a Tormented Soul use for the session character (UNIT_SPELLCAST_SUCCEEDED on 1306916).
@@ -1454,33 +1457,41 @@ function WarbandNexus:UpdateDelvesData(charKey)
         if not delves.characters then delves.characters = {} end
         if not delves.characters[charKey] then delves.characters[charKey] = {} end
         
-        -- Weekly completion flags only rise inside one reset period. SafeIsQuestFlaggedCompleted
-        -- reports "unknown" (unready login read, secret, pcall error) as false; without this floor
-        -- one such read turned a done weekly back into "not done" on every alt's PvE row.
+        -- Weekly completion flags only rise inside one reset period: without this floor one unready login
+        -- read ("not done") turned a done weekly back into "not done" on every alt's PvE row.
+        -- An unread flag (nil) keeps this week's value; without one it stays unknown.
         local dc = delves.characters[charKey]
         local flagResetStart = GetCurrentWeeklyResetStartTime()
         local keepDone = flagResetStart and flagResetStart > 0 and (tonumber(dc.lastUpdate) or 0) >= flagResetStart
+        local allRead, allDone = true, true
         local function SetWeeklyFlag(field, done)
-            dc[field] = (done == true) or (keepDone and dc[field] == true) or false
+            if keepDone and dc[field] == true then done = true end
+            if done == nil then
+                allRead = false
+                if keepDone then done = dc[field] end
+            end
+            if done ~= true then allDone = false end
+            dc[field] = done
         end
 
         -- Bountiful / Trovehunter weeklies — snapshot for this character when they are logged in (quest API is session-local).
-        SetWeeklyFlag("bountifulComplete", self.IsBountifulDelveWeeklyDone and self:IsBountifulDelveWeeklyDone())
+        SetWeeklyFlag("bountifulComplete", self:IsBountifulDelveWeeklyDone())
         local gildedStashes, gildedStashesMax = GetGildedStashCounts()
-        local priorGildedStashes = tonumber(delves.characters[charKey].gildedStashes)
-        if gildedStashes >= 0 or priorGildedStashes == nil then
-            delves.characters[charKey].gildedStashes = gildedStashes
-        end
-        delves.characters[charKey].gildedStashesMax = gildedStashesMax
-        local crackedID = Constants.PVE_CRACKED_KEYSTONE_WEEKLY_QUEST_ID or 92600
-        SetWeeklyFlag("crackedKeystoneComplete", SafeIsQuestFlaggedCompleted(crackedID))
+        local priorGildedStashes = keepDone and tonumber(dc.gildedStashes) or -1
+        dc.gildedStashes = gildedStashes >= 0 and gildedStashes or priorGildedStashes
+        dc.gildedStashesMax = gildedStashesMax
+        -- All stashes claimed cannot change before the reset; any other unread count can.
+        local stashesDone = dc.gildedStashes >= gildedStashesMax
+        if gildedStashes < 0 and not stashesDone then allRead = false end
+        SetWeeklyFlag("crackedKeystoneComplete", ReadQuestFlag(Constants.PVE_CRACKED_KEYSTONE_WEEKLY_QUEST_ID or 92600))
         -- Midnight 12.1 weeklies that also award a Trovehunter's Bounty (PvE tab columns).
-        local nightmareID = Constants.PVE_NIGHTMARE_TASK_WEEKLY_QUEST_ID or 94446
-        SetWeeklyFlag("nightmareTaskComplete", SafeIsQuestFlaggedCompleted(nightmareID))
-        local purgingID = Constants.PVE_PURGING_VAULTS_WEEKLY_QUEST_ID or 95520
-        SetWeeklyFlag("purgingVaultsComplete", SafeIsQuestFlaggedCompleted(purgingID))
-        local nemesisID = Constants.PVE_DELVE_NEMESIS_WEEKLY_QUEST_ID or 92887
-        SetWeeklyFlag("delveNemesisComplete", SafeIsQuestFlaggedCompleted(nemesisID))
+        SetWeeklyFlag("nightmareTaskComplete", ReadQuestFlag(Constants.PVE_NIGHTMARE_TASK_WEEKLY_QUEST_ID or 94446))
+        SetWeeklyFlag("purgingVaultsComplete", ReadQuestFlag(Constants.PVE_PURGING_VAULTS_WEEKLY_QUEST_ID or 95520))
+        SetWeeklyFlag("delveNemesisComplete", ReadQuestFlag(Constants.PVE_DELVE_NEMESIS_WEEKLY_QUEST_ID or 92887))
+        -- readAt: the last time every flag and the stash count were really read (exported as delves_at).
+        if allRead then dc.readAt = time() end
+        finalReadingUntil.delves = allRead and allDone and stashesDone and flagResetStart
+            and flagResetStart + WEEK_SECONDS or nil
         -- Tormented Soul aura snapshot (alts read this; logged-in row also queries live).
         local tsChar = delves.characters[charKey]
         local tsActive, tsAppliedAt = ReadTormentedSoulAura()
@@ -1666,6 +1677,12 @@ function WarbandNexus:FlushPvECacheOnLogout()
     pendingUpdate = false
     if not self.db or not self.db.global then return end
     if not ns.CharacterService or not ns.CharacterService:IsCharacterTracked(self) then return end
+    -- Readings at their final value are still true until the week end that was known when they were read.
+    local cache, charKey, now = self.db.global.pveCache, GetSessionCanonicalPvEKey(), time()
+    local wb = charKey and cache and cache.lockouts and cache.lockouts.worldBosses
+    local dv = charKey and cache and cache.delves and cache.delves.characters
+    if wb and wb[charKey] and now < (finalReadingUntil.worldBoss or 0) then wb[charKey].readAt = now end
+    if dv and dv[charKey] and now < (finalReadingUntil.delves or 0) then dv[charKey].readAt = now end
     self:SavePvECache()
 end
 
@@ -2570,14 +2587,15 @@ function WarbandNexus:OnChallengeModeCompleted()
     self:UpdatePvEData()
 end
 
--- PvECacheService_MythicPlus.lua and PvECacheService_Vault.lua read this table
--- (TOC: PvECacheService.lua before both satellites).
+-- PvECacheService_MythicPlus.lua, _Vault.lua and _QuestEvents.lua read this table
+-- (TOC: PvECacheService.lua before its satellites).
 ns.PvECacheService = ns.PvECacheService or {}
 ns.PvECacheService._bind = {
     DebugPrint = DebugPrint,
     Utilities = Utilities,
     Constants = Constants,
     vaultState = vaultState,
+    ReadQuestFlag = ReadQuestFlag,
     PvECacheUserDebug = PvECacheUserDebug,
     ShouldLogPvECacheDiag = ShouldLogPvECacheDiag,
     CanonicalizePvEKey = CanonicalizePvEKey,

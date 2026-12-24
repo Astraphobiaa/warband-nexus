@@ -308,6 +308,10 @@ local Constants = {
         86371,
     },
     PVE_CRACKED_KEYSTONE_WEEKLY_QUEST_ID = 92600,
+    -- Midnight 12.0.5 world boss quests.
+    PVE_WORLD_BOSS_WEEKLY_QUEST_IDS = {
+        93913, -- Midnight: World Boss (Quel'Thalas weekly world boss)
+    },
     -- PvE tab weekly quest columns (Midnight 12.1, Prey / Vaults of Atal'Utek).
     -- 94446 = "A Nightmarish Task" (Astalor Bloodsworn, complete 3 Nightmare Hunts).
     -- 95520 = "Purging the Vaults" (Warleader Abdumati, Vaults of Atal'Utek weekly meta).

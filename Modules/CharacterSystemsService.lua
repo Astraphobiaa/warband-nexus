@@ -463,6 +463,22 @@ local function SafeNumber(v)
     return v
 end
 
+--- True when the open profession window is not this character's own: a linked or guild list, a guild
+--- member's, or an NPC crafter (the list Blizzard_Professions.lua uses). Shared with the
+--- ProfessionService collectors, which must record nothing from such a window.
+function ns.IsForeignTradeSkillWindow()
+    local TS = C_TradeSkillUI
+    if type(TS) ~= "table" then return false end
+    local function Ask(fn)
+        if type(fn) ~= "function" then return false end
+        local ok, v = pcall(fn)
+        if not ok or (issecretvalue and issecretvalue(v)) then return false end
+        return v == true
+    end
+    return Ask(TS.IsTradeSkillLinked) or Ask(TS.IsTradeSkillGuild) or Ask(TS.IsTradeSkillGuildMember)
+        or Ask(TS.IsNPCCrafting)
+end
+
 --- Why a scan cannot run right now. "foreign" means the open window is not this character's own
 --- profession (a linked or guild list, or an NPC crafter) -- retrying cannot fix that. Everything
 --- else ("dead", "notReady") is transient.
@@ -472,14 +488,7 @@ local function RecipeScanBlocker()
         if okD and dead == true then return "dead" end
     end
     local TS = C_TradeSkillUI
-    local function Ask(fn)
-        if type(fn) ~= "function" then return false end
-        local ok, v = pcall(fn)
-        return ok and v == true
-    end
-    if Ask(TS.IsTradeSkillLinked) or Ask(TS.IsTradeSkillGuild) or Ask(TS.IsNPCCrafting) then
-        return "foreign"
-    end
+    if ns.IsForeignTradeSkillWindow() then return "foreign" end
     if type(TS.IsTradeSkillReady) == "function" then
         local okR, ready = pcall(TS.IsTradeSkillReady)
         if okR and ready == false then return "notReady" end

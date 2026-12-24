@@ -70,7 +70,11 @@ end
 LoadFile("Locales/enUS.lua")
 ns.L = ns.LOCALES and ns.LOCALES.enUS
 LoadFile("Modules/Constants.lua")
+LoadFile("Modules/CharacterSystemsService.lua")
 LoadFile("Modules/ProfessionService.lua")
+LoadFile("Modules/ProfessionService_Readings.lua")
+LoadFile("Modules/ProfessionService_Cooldowns.lua")
+LoadFile("Modules/ProfessionService_Orders.lua")
 LoadFile("Modules/ProfessionService_WeeklyKnowledge.lua")
 
 -- Counted quest reads, per quest ID.

@@ -1288,6 +1288,7 @@ function WarbandNexus:OnPlayerLogout()
     if self.FlushDataServiceOnLogout then self:FlushDataServiceOnLogout() end
     if self.FlushProfessionOnLogout then self:FlushProfessionOnLogout() end
     if self.FlushPvECacheOnLogout then self:FlushPvECacheOnLogout() end
+    if self.FlushPvPOnLogout then self:FlushPvPOnLogout() end
     if self.FlushCharacterBankMoneyLogOnLogout then self:FlushCharacterBankMoneyLogOnLogout() end
     -- Companion snapshot reads the tables flushed above; pcall keeps the rest of logout running. (2026-12-21)
     if self.ExportCompanionSnapshotOnLogout then pcall(self.ExportCompanionSnapshotOnLogout, self) end
@@ -1702,8 +1703,7 @@ function WarbandNexus:OnPlayerEnteringWorld(event, isInitialLogin, isReloadingUi
                 local P = ns.Profiler
                 local lab = P and P.SliceLabel and P:SliceLabel(P.CAT.SVC, "CollectConcentration")
                 if P and P.enabled and lab then P:Start(lab) end
-                if self and self.CollectConcentrationOnLogin
-                    and not (self.IsConcentrationPersistedWarm and self:IsConcentrationPersistedWarm()) then
+                if self and self.CollectConcentrationOnLogin then
                     self:CollectConcentrationOnLogin()
                 end
                 if P and P.enabled and lab then P:Stop(lab) end
@@ -1761,13 +1761,11 @@ function WarbandNexus:OnPlayerEnteringWorld(event, isInitialLogin, isReloadingUi
             if LT then LT:Complete("pve") end
         end)
 
-        -- Core P2.5 (T+9s): Knowledge — only when not already persisted (TRAIT_* events refresh later)
+        -- Core P2.5 (T+9s): Knowledge — persisted older expansions are skipped inside (TRAIT_* events refresh later)
         C_Timer.After(9, function()
             local tracked = ns.CharacterService and ns.CharacterService:IsCharacterTracked(self)
-            if tracked then
-                if not (self.IsKnowledgePersistedWarm and self:IsKnowledgePersistedWarm()) then
-                    if self.CollectKnowledgeOnLogin then self:CollectKnowledgeOnLogin() end
-                end
+            if tracked and self.CollectKnowledgeOnLogin then
+                self:CollectKnowledgeOnLogin()
             end
             if self then
                 self._coreStartupPhasesPending = false

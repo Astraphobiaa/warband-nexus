@@ -273,7 +273,11 @@ do
     LoadFile("Locales/enUS.lua", profNs)
     profNs.L = profNs.LOCALES and profNs.LOCALES.enUS
     LoadFile("Modules/Constants.lua", profNs)
+    LoadFile("Modules/CharacterSystemsService.lua", profNs)
     LoadFile("Modules/ProfessionService.lua", profNs)
+    LoadFile("Modules/ProfessionService_Readings.lua", profNs)
+    LoadFile("Modules/ProfessionService_Cooldowns.lua", profNs)
+    LoadFile("Modules/ProfessionService_Orders.lua", profNs)
     LoadFile("Modules/ProfessionService_WeeklyKnowledge.lua", profNs)
     LoadFile("Modules/ProfessionService_Login.lua", profNs)
     LoadFile("Modules/ProfessionService_Queries.lua", profNs)

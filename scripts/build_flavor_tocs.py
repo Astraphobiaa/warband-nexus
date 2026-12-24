@@ -48,6 +48,8 @@ RETAIL_ONLY = (
     r"Modules\PvECacheService_MythicPlus.lua",
     r"Modules\PvECacheService_Vault.lua",
     r"Modules\PvECacheService_VaultSelfTest.lua",
+    # Weekly delve / world boss quests (EventManager guards the call)
+    r"Modules\PvECacheService_QuestEvents.lua",
     r"Modules\VaultScanner.lua",
     r"Modules\VaultButton_TrackerUI.lua",
     r"Modules\PlansManager_Vault.lua",

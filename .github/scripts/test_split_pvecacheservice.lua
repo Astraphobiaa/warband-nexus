@@ -34,6 +34,7 @@ local MAIN = "Modules/PvECacheService.lua"
 local SATELLITES = {
     "Modules/PvECacheService_MythicPlus.lua",
     "Modules/PvECacheService_Vault.lua",
+    "Modules/PvECacheService_QuestEvents.lua",
 }
 local FIRST_CONSUMER = "Modules/PvECacheService_VaultSelfTest.lua"
 

@@ -655,12 +655,13 @@ end
 
 -- GOLD/CURRENCY HELPERS
 
---- Get character's total copper (calculated from gold/silver/copper breakdown)
+--- Get character's total copper (calculated from gold/silver/copper breakdown), nil when the row
+--- holds no money at all (never read). For readers that must tell "unknown" from "0 gold".
 --- Prevents SavedVariables 32-bit overflow by using breakdown format
 ---@param charData table Character data from SavedVariables
----@return number Total copper amount
-function Utilities:GetCharTotalCopper(charData)
-    if not charData then return 0 end
+---@return number|nil Total copper amount
+function Utilities:GetKnownCharCopper(charData)
+    if not charData then return nil end
     
     -- New format: gold/silver/copper breakdown (to avoid 32-bit SavedVariables overflow)
     if charData.gold or charData.silver or charData.copper then
@@ -675,7 +676,14 @@ function Utilities:GetCharTotalCopper(charData)
         return charData.totalCopper
     end
     
-    return 0
+    return nil
+end
+
+--- Same amount for sums and sorting, where unknown counts as 0.
+---@param charData table Character data from SavedVariables
+---@return number Total copper amount
+function Utilities:GetCharTotalCopper(charData)
+    return self:GetKnownCharCopper(charData) or 0
 end
 
 --- Get warband bank's total copper (calculated from gold/silver/copper breakdown)
@@ -705,6 +713,15 @@ function Utilities:GetWarbandBankTotalCopper(addon, warbandData)
     return 0
 end
 
+-- A 0 can be a read before the bank data is there, so it is saved only after the bank was opened or
+-- ACCOUNT_MONEY fired this session (ExportService_Readings registers both). Otherwise it would replace the
+-- last good amount here and on the companion server. (2026-12-24)
+local warbandMoneyConfirmed = false
+
+function Utilities:NoteWarbandMoneyEvent()
+    warbandMoneyConfirmed = true
+end
+
 --- Get Warband Bank money from C_Bank API (TWW 11.0+)
 --- Simple wrapper for C_Bank.FetchDepositedMoney (read-only)
 function Utilities:GetWarbandBankMoney()
@@ -716,8 +733,9 @@ function Utilities:GetWarbandBankMoney()
             -- last known amount, so it survives a logout where the API is not answering.
             local wnDb = ns.WarbandNexus and ns.WarbandNexus.db
             local wb = wnDb and wnDb.global and wnDb.global.warbandBank
-            if type(wb) == "table" and wb.money ~= accountMoney then
+            if type(wb) == "table" and (accountMoney ~= 0 or warbandMoneyConfirmed) then
                 wb.money = accountMoney
+                -- Also for the same amount: of several WoW accounts with one bank the latest read counts.
                 wb.moneyAt = (GetServerTime and GetServerTime()) or time()
             end
             return accountMoney

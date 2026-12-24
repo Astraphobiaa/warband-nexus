@@ -187,8 +187,6 @@ end
 local collectorBurstDepth = 0
 local collectorNotifyPending = {}
 local collectorUiNotifySuppressed = false
-local lastConcentrationCollectorAt = 0
-local CONCENTRATION_HOOK_SKIP_SEC = 1.0
 local LIGHT_LIST_COLLECTOR_MIN_INTERVAL = 1.0
 local lastLightListCollectorAt = 0
 
@@ -277,6 +275,13 @@ local function GetOpenTradeSkillChildSkillLineID()
     return nil
 end
 
+---Name of the open window's base profession (e.g. "Tailoring"), nil when unreadable.
+local function GetOpenBaseProfessionName()
+    if not C_TradeSkillUI or not C_TradeSkillUI.GetBaseProfessionInfo then return nil end
+    local ok, info = pcall(C_TradeSkillUI.GetBaseProfessionInfo)
+    return ok and info and SafeAPIString(info.professionName) or nil
+end
+
 local function ProfessionWindowCollectorsNeedRetry()
     if not C_TradeSkillUI or not C_TradeSkillUI.IsTradeSkillReady then return false end
     local readyOk, ready = pcall(C_TradeSkillUI.IsTradeSkillReady)
@@ -308,17 +313,19 @@ end
     Collect concentration data for the current character's open profession.
     Called on TRADE_SKILL_SHOW after a short delay to ensure API readiness.
     
-    Stores per profession:
+    Stores per profession (PS.StoreConcentration):
     {
         current     = number,   -- Current concentration points
         max         = number,   -- Maximum concentration
+        cycleMs     = number,   -- The game's recharge: one cycle in milliseconds
+        perCycle    = number,   -- Points per cycle
         currencyID  = number,   -- Blizzard currency ID
-        lastUpdate  = number,   -- time() when recorded
+        lastUpdate  = number,   -- time() of the last successful reading
     }
 ]]
 local function CollectConcentrationData()
     if not WarbandNexus or not WarbandNexus.db then return end
-    if not C_TradeSkillUI then return end
+    if not C_TradeSkillUI or PS.IsForeignTradeSkillWindow() then return end
     if not C_TradeSkillUI.GetConcentrationCurrencyID then
         if IsDebugModeEnabled and IsDebugModeEnabled() then
             DebugPrint("[Concentration] GetConcentrationCurrencyID API not available")
@@ -392,7 +399,6 @@ local function CollectConcentrationData()
     -- First entry = current open profession window; always update that one.
     -- Later entries = from discoveredSkillLines; only set if not already set (avoid overwriting
     -- with wrong expansion or swapping between professions when opening different windows).
-    local found = 0
     local concentrationDirty = false
     for idx = 1, #skillLinesToTry do
         local entry = skillLinesToTry[idx]
@@ -404,8 +410,10 @@ local function CollectConcentrationData()
         end
 
         if concOk and currencyID and currencyID > 0 then
-            local currOk, currInfo = pcall(C_CurrencyInfo.GetCurrencyInfo, currencyID)
-            if currOk and currInfo and currInfo.maxQuantity and currInfo.maxQuantity > 0 then
+            -- Store by skillLineID so content (expansion) is kept separate
+            local isCurrentWindow = (idx == 1)
+            local alreadyHave = charData.concentration[slID] and charData.concentration[slID].currencyID
+            if isCurrentWindow or not alreadyHave then
                 local professionName = SafeAPIString(entry.profName)
                 local expansionName = nil
                 local piOk, profInfo = pcall(C_TradeSkillUI.GetProfessionInfoBySkillLineID, slID)
@@ -414,57 +422,12 @@ local function CollectConcentrationData()
                     expansionName = SafeAPIString(profInfo.professionName)
                 end
                 professionName = professionName or ("Profession_" .. slID)
-
-                -- Store by skillLineID so content (expansion) is kept separate
-                local isCurrentWindow = (idx == 1)
-                local alreadyHave = charData.concentration[slID] and charData.concentration[slID].currencyID
-                if isCurrentWindow or not alreadyHave then
-                    local newCurrent = currInfo.quantity or 0
-                    local newMax = currInfo.maxQuantity or 0
-                    local prev = charData.concentration[slID]
-                    if not prev or prev.current ~= newCurrent or prev.max ~= newMax
-                        or prev.currencyID ~= currencyID then
-                        concentrationDirty = true
-                    end
-                    local concEntry = {
-                        current        = newCurrent,
-                        max            = newMax,
-                        currencyID     = currencyID,
-                        skillLineID    = slID,
-                        professionName = professionName,
-                        expansionName  = expansionName,
-                        lastUpdate     = time(),
-                    }
-                    charData.concentration[slID] = concEntry
-                    local bucket = EnsureSkillLineBucket(charData, slID, professionName, expansionName)
-                    if bucket then
-                        bucket.concentration = {
-                            current = currInfo.quantity or 0,
-                            max = currInfo.maxQuantity or 0,
-                            currencyID = currencyID,
-                            lastUpdate = time(),
-                        }
-                    end
-                    found = found + 1
-                    if IsDebugModeEnabled and IsDebugModeEnabled() then
-                        DebugPrint("[Concentration] Stored: skillLineID=" .. tostring(slID) .. " " .. tostring(professionName) .. " = "
-                            .. tostring(currInfo.quantity) .. "/" .. tostring(currInfo.maxQuantity))
-                    end
+                if PS.StoreConcentration(charData, slID, currencyID, professionName, expansionName) then
+                    concentrationDirty = true
                 end
             end
         end
     end
-
-    if IsDebugModeEnabled and IsDebugModeEnabled() then
-        DebugPrint("[Concentration] Collection complete, found " .. found .. " concentration currencies")
-    end
-
-    -- Rebuild reverse lookup map for real-time currency matching
-    if WarbandNexus.RebuildConcentrationCurrencyMap then
-        WarbandNexus:RebuildConcentrationCurrencyMap()
-    end
-
-    lastConcentrationCollectorAt = GetTime()
 
     if concentrationDirty then
         NotifyCollectorUpdate("concentration", E.CONCENTRATION_UPDATED, charKey)
@@ -627,9 +590,10 @@ local function CollectKnowledgeForSkillLine(skillLineID, profName)
                                 -- Only count from the FIRST tab that has this currency
                                 -- (all tabs share the same knowledge pool)
                                 if not foundCurrency then
-                                    unspentTotal = ci.quantity or 0
-                                    spentTotal = ci.spent or 0
-                                    maxTotal = ci.maxQuantity or 0
+                                    -- Unreadable points are no reading; 0 is a real answer.
+                                    unspentTotal, spentTotal = PS.SafeNumber(ci.quantity), PS.SafeNumber(ci.spent)
+                                    if not unspentTotal or not spentTotal then return nil end
+                                    maxTotal = PS.SafeNumber(ci.maxQuantity) or 0
                                     foundCurrency = true
 
                                     -- Get display info (name, icon) via currencyTypesID
@@ -697,6 +661,7 @@ end
 ]]
 local function CollectKnowledgeData()
     if not WarbandNexus or not WarbandNexus.db then return end
+    if PS.IsForeignTradeSkillWindow() then return end
 
     local charKey = ResolveTrackedCharactersTableKey()
     if not charKey then return end
@@ -737,31 +702,14 @@ local function CollectKnowledgeData()
     local knowledgeDirty = false
     if result then
         local prev = charData.knowledgeData[skillLineID]
-        if not prev or prev.unspentPoints ~= (result.unspentPoints or 0)
-            or prev.spentPoints ~= (result.spentPoints or 0)
+        local differs = not prev or prev.unspentPoints ~= result.unspentPoints
+            or prev.spentPoints ~= result.spentPoints
             or prev.maxPoints ~= (result.maxPoints or 0)
-            or prev.hasUnspentPoints ~= (result.hasUnspentPoints or false) then
-            knowledgeDirty = true
-        end
-        result.professionName = profName
-        result.expansionName = expansionName
-        charData.knowledgeData[skillLineID] = result
-        -- Clean up legacy profName-keyed entry to prevent stale data
-        if profName and charData.knowledgeData[profName] then
+            or prev.hasUnspentPoints ~= (result.hasUnspentPoints or false)
+        if PS.StoreKnowledge(charData, skillLineID, profName, expansionName, result) then
+            knowledgeDirty = differs
+            -- Clean up legacy profName-keyed entry to prevent stale data
             charData.knowledgeData[profName] = nil
-        end
-        local bucket = EnsureSkillLineBucket(charData, skillLineID, profName, expansionName)
-        if bucket then
-            bucket.knowledge = {
-                hasUnspentPoints = result.hasUnspentPoints or false,
-                unspentPoints = result.unspentPoints or 0,
-                spentPoints = result.spentPoints or 0,
-                maxPoints = result.maxPoints or 0,
-                currencyName = SafeAPIString(result.currencyName) or "",
-                currencyIcon = result.currencyIcon,
-                specTabs = result.specTabs,
-                lastUpdate = result.lastUpdate or time(),
-            }
         end
     end
 
@@ -885,29 +833,13 @@ local function StoreEquipmentIfChanged(charData, profName, equipment)
     return true
 end
 
-local function CooldownStateFingerprint(entries)
-    if not entries then return "" end
-    local parts = {}
-    for recipeID, entry in pairs(entries) do
-        local remaining = 0
-        if entry.cooldownEnd and entry.lastUpdate then
-            remaining = entry.cooldownEnd - entry.lastUpdate
-        end
-        parts[#parts + 1] = tostring(recipeID) .. ":"
-            .. tostring(entry.charges or 0) .. ":"
-            .. tostring(entry.maxCharges or 0) .. ":"
-            .. tostring(remaining)
-    end
-    table.sort(parts)
-    return table.concat(parts, ";")
-end
-
 --[[
     Collect equipment for the CURRENTLY OPEN profession window.
     Uses C_TradeSkillUI.GetProfessionSlots to get the correct slot IDs from the game.
 ]]
 local function CollectEquipmentDataForCurrentProfession()
     if not WarbandNexus or not WarbandNexus.db then return end
+    if PS.IsForeignTradeSkillWindow() then return end
     local charKey = ResolveTrackedCharactersTableKey()
     if not charKey then return end
     local charData = WarbandNexus.db.global.characters and WarbandNexus.db.global.characters[charKey]
@@ -1274,7 +1206,7 @@ local function CollectAllExpansionProfessions(fromTradeSkillShow)
     end
 
     -- === PHASE 1: If profession frame is open, collect authoritative data ===
-    if fromTradeSkillShow then
+    if fromTradeSkillShow and not PS.IsForeignTradeSkillWindow() then
         local parentName, expansions = CollectExpansionFromOpenProfession()
         if parentName and expansions and #expansions > 0 then
             charData.professionExpansions[parentName] = expansions
@@ -1584,6 +1516,7 @@ local function CollectRecipeSummaryData()
     if not WarbandNexus or not WarbandNexus.db then return end
     if not C_TradeSkillUI then return end
     if not C_TradeSkillUI.GetAllRecipeIDs or not C_TradeSkillUI.GetRecipeInfo then return end
+    if PS.IsForeignTradeSkillWindow() then return end
 
     local charKey = ResolveTrackedCharactersTableKey()
     if not charKey then return end
@@ -1758,276 +1691,6 @@ local function CollectRecipeSummaryData()
     end
 end
 
--- COOLDOWN DATA COLLECTION
-
---[[
-    Collect recipe cooldown data for the currently open profession.
-    Called on TRADE_SKILL_SHOW after a delay to ensure API readiness.
-
-    Dynamically scans all known recipes for cooldowns (no hardcoded list).
-    Stores per expansion (keyed by skillLineID):
-    {
-        [recipeID] = {
-            recipeName   = string,
-            recipeIcon   = number,
-            cooldownEnd  = number,   -- time() + remaining cooldown (0 = ready)
-            duration     = number,   -- Full cooldown duration in seconds
-            charges      = number,   -- Current charges
-            maxCharges   = number,   -- Max charges
-            lastUpdate   = number,
-        },
-    }
-
-    Optimization: After first full scan, stores cooldownRecipeIDs[skillLineID]
-    so subsequent opens only check known-cooldown recipes + periodic full rescan.
-]]
-local FULL_COOLDOWN_RESCAN_INTERVAL = 3600  -- Full rescan every 1 hour
-local lastFullCooldownScan = {}             -- [skillLineID] = time()
-
-local function CollectCooldownData()
-    if not WarbandNexus or not WarbandNexus.db then return end
-    if not C_TradeSkillUI then return end
-
-    local charKey = ResolveTrackedCharactersTableKey()
-    if not charKey then return end
-
-    local charData = WarbandNexus.db.global.characters and WarbandNexus.db.global.characters[charKey]
-    if not charData then return end
-
-    -- Get the currently active child skillLineID
-    local skillLineID = nil
-    if C_TradeSkillUI.GetProfessionChildSkillLineID then
-        local ok, slID = pcall(C_TradeSkillUI.GetProfessionChildSkillLineID)
-        if ok and slID and slID > 0 then
-            skillLineID = slID
-        end
-    end
-    if not skillLineID then return end
-
-    -- Get base profession name
-    local baseProfName = nil
-    if C_TradeSkillUI.GetBaseProfessionInfo then
-        local ok, baseInfo = pcall(C_TradeSkillUI.GetBaseProfessionInfo)
-        if ok and baseInfo then baseProfName = SafeAPIString(baseInfo.professionName) end
-    end
-
-    -- Initialize tables
-    if not charData.professionCooldowns then charData.professionCooldowns = {} end
-    if not charData.cooldownRecipeIDs then charData.cooldownRecipeIDs = {} end
-    if not charData.professionCooldowns[skillLineID] then charData.professionCooldowns[skillLineID] = {} end
-
-    -- Decide: full scan vs targeted scan of known cooldown recipes
-    local now = time()
-    local needFullScan = not charData.cooldownRecipeIDs[skillLineID]
-        or not lastFullCooldownScan[skillLineID]
-        or (now - lastFullCooldownScan[skillLineID]) >= FULL_COOLDOWN_RESCAN_INTERVAL
-
-    local recipeIDsToCheck = {}
-
-    if needFullScan then
-        -- Full scan: get all recipe IDs from the open profession window
-        if C_TradeSkillUI.GetAllRecipeIDs then
-            local ok, allIDs = pcall(C_TradeSkillUI.GetAllRecipeIDs)
-            if ok and allIDs then
-                recipeIDsToCheck = allIDs
-            end
-        end
-        lastFullCooldownScan[skillLineID] = now
-    else
-        -- Targeted scan: only check known cooldown recipes
-        recipeIDsToCheck = charData.cooldownRecipeIDs[skillLineID] or {}
-    end
-
-    if #recipeIDsToCheck == 0 then return end
-
-    local cooldownEntries = charData.professionCooldowns[skillLineID]
-    local prevCooldownFingerprint = CooldownStateFingerprint(cooldownEntries)
-    local knownCooldownIDs = {}
-    local found = 0
-
-    for ri = 1, #recipeIDsToCheck do
-        local recipeID = recipeIDsToCheck[ri]
-        if C_TradeSkillUI.GetRecipeCooldown then
-            local cdOk, cooldown, isDayCooldown, charges, maxCharges = pcall(C_TradeSkillUI.GetRecipeCooldown, recipeID)
-            if cdOk then
-                local hasCooldown = (cooldown and cooldown > 0) or (maxCharges and maxCharges > 0 and charges and charges < maxCharges)
-                local wasKnown = cooldownEntries[recipeID] ~= nil
-
-                if hasCooldown or wasKnown then
-                    -- Get recipe info for name/icon
-                    local recipeName, recipeIcon
-                    if C_TradeSkillUI.GetRecipeInfo then
-                        local riOk, recipeInfo = pcall(C_TradeSkillUI.GetRecipeInfo, recipeID)
-                        if riOk and recipeInfo then
-                            recipeName = SafeAPIString(recipeInfo.name)
-                            recipeIcon = recipeInfo.icon
-                        end
-                    end
-
-                    local cooldownEnd = 0
-                    local duration = 0
-                    if cooldown and cooldown > 0 then
-                        cooldownEnd = now + cooldown
-                        duration = isDayCooldown and 86400 or cooldown
-                    end
-
-                    cooldownEntries[recipeID] = {
-                        recipeName  = recipeName
-                            or (cooldownEntries[recipeID] and cooldownEntries[recipeID].recipeName)
-                            or ((ns.L and ns.L["UNKNOWN"]) or "Unknown"),
-                        recipeIcon  = recipeIcon or (cooldownEntries[recipeID] and cooldownEntries[recipeID].recipeIcon) or 134400,
-                        cooldownEnd = cooldownEnd,
-                        duration    = duration,
-                        charges     = charges or 0,
-                        maxCharges  = maxCharges or 1,
-                        lastUpdate  = now,
-                    }
-                    knownCooldownIDs[#knownCooldownIDs + 1] = recipeID
-                    found = found + 1
-                end
-            end
-        end
-    end
-
-    -- Update known cooldown recipe IDs for targeted future scans
-    if needFullScan and #knownCooldownIDs > 0 then
-        charData.cooldownRecipeIDs[skillLineID] = knownCooldownIDs
-    end
-
-    -- Clean up expired entries that are no longer in the recipe list (profession dropped, etc.)
-    -- Only on full scan to avoid accidentally removing recipes during targeted scan
-    if needFullScan then
-        local validSet = {}
-        for vi = 1, #recipeIDsToCheck do
-            validSet[recipeIDsToCheck[vi]] = true
-        end
-        for recipeID in pairs(cooldownEntries) do
-            if not validSet[recipeID] then
-                cooldownEntries[recipeID] = nil
-            end
-        end
-    end
-
-    if IsDebugModeEnabled and IsDebugModeEnabled() then
-        DebugPrint("[Cooldowns] Collected " .. found .. " cooldown(s) for skillLineID=" .. tostring(skillLineID) .. " (fullScan=" .. tostring(needFullScan) .. ")")
-    end
-
-    local bucket = EnsureSkillLineBucket(charData, skillLineID, baseProfName, nil)
-    if bucket then
-        bucket.cooldowns = cooldownEntries
-        bucket.lastUpdate = now
-    end
-
-    if CooldownStateFingerprint(cooldownEntries) ~= prevCooldownFingerprint then
-        NotifyCollectorUpdate("cooldowns", E.PROFESSION_COOLDOWNS_UPDATED, charKey)
-    end
-end
-
--- CRAFTING ORDERS DATA COLLECTION
-
---[[
-    Collect crafting orders count for the currently open profession.
-    Called on TRADE_SKILL_SHOW after a delay.
-
-    Stores per expansion (keyed by skillLineID):
-    {
-        personalCount = number,
-        guildCount    = number,
-        publicCount   = number,
-        lastUpdate    = number,
-    }
-
-    Personal: C_CraftingOrders.GetPersonalOrdersInfo() (one entry per profession).
-    Guild: no synchronous getter exists (12.1.5 API doc); the count arrives with
-    CRAFTINGORDERS_UPDATE_ORDER_COUNT, passed in as guildCountFromEvent, else the last one seen is kept.
-]]
-local function CollectCraftingOrdersData(guildCountFromEvent)
-    if not WarbandNexus or not WarbandNexus.db then return end
-    if not C_CraftingOrders then return end
-
-    local charKey = ResolveTrackedCharactersTableKey()
-    if not charKey then return end
-
-    local charData = WarbandNexus.db.global.characters and WarbandNexus.db.global.characters[charKey]
-    if not charData then return end
-
-    -- Get the currently active child skillLineID
-    local skillLineID = nil
-    if C_TradeSkillUI and C_TradeSkillUI.GetProfessionChildSkillLineID then
-        local ok, slID = pcall(C_TradeSkillUI.GetProfessionChildSkillLineID)
-        if ok and slID and slID > 0 then
-            skillLineID = slID
-        end
-    end
-    if not skillLineID then return end
-
-    -- Initialize
-    if not charData.craftingOrders then charData.craftingOrders = {} end
-    local baseProfName = nil
-    local baseProfEnum = nil
-    if C_TradeSkillUI and C_TradeSkillUI.GetBaseProfessionInfo then
-        local ok, baseInfo = pcall(C_TradeSkillUI.GetBaseProfessionInfo)
-        if ok and baseInfo then
-            baseProfName = SafeAPIString(baseInfo.professionName)
-            if type(baseInfo.profession) == "number" then baseProfEnum = baseInfo.profession end
-        end
-    end
-
-    local prevOrders = charData.craftingOrders[skillLineID]
-    -- An unread personal list (pcall error / no table) keeps the stored count instead of writing 0.
-    local personalCount = (prevOrders and prevOrders.personalCount) or 0
-    local guildCount = guildCountFromEvent or (prevOrders and prevOrders.guildCount) or 0
-    local publicCount = 0
-
-    -- Personal orders: CraftingOrderPersonalOrdersInfo { profession (Enum.Profession), numPersonalOrders, professionName }
-    if baseProfEnum and C_CraftingOrders.GetPersonalOrdersInfo then
-        local ok, infos = pcall(C_CraftingOrders.GetPersonalOrdersInfo)
-        if ok and type(infos) == "table" then
-            personalCount = 0
-            for i = 1, #infos do
-                local info = infos[i]
-                if type(info) == "table" and info.profession == baseProfEnum then
-                    if type(info.numPersonalOrders) == "number" then personalCount = info.numPersonalOrders end
-                    break
-                end
-            end
-        end
-    end
-
-    -- Claimed order (adds to personal context)
-    if C_CraftingOrders.GetClaimedOrder then
-        local ok, order = pcall(C_CraftingOrders.GetClaimedOrder)
-        if ok and order then
-            -- Claimed order exists — count is already included in personal
-        end
-    end
-
-    local ordersDirty = not prevOrders
-        or prevOrders.personalCount ~= personalCount
-        or prevOrders.guildCount ~= guildCount
-        or prevOrders.publicCount ~= publicCount
-
-    charData.craftingOrders[skillLineID] = {
-        personalCount = personalCount,
-        guildCount    = guildCount,
-        publicCount   = publicCount,
-        lastUpdate    = time(),
-    }
-
-    local bucket = EnsureSkillLineBucket(charData, skillLineID, baseProfName, nil)
-    if bucket then
-        bucket.orders = charData.craftingOrders[skillLineID]
-    end
-
-    if IsDebugModeEnabled and IsDebugModeEnabled() then
-        DebugPrint("[Orders] Collected for skillLineID=" .. tostring(skillLineID) .. " personal=" .. personalCount .. " guild=" .. guildCount)
-    end
-
-    if ordersDirty then
-        NotifyCollectorUpdate("orders", E.CRAFTING_ORDERS_UPDATED, charKey)
-    end
-end
-
 -- EVENT HANDLERS
 
 -- TRADE_SKILL_LIST_UPDATE can fire several times per craft; full GetAllRecipeIDs scans are expensive.
@@ -2101,13 +1764,16 @@ local function RunAllProfessionCollectors(silentUiNotify, atLogout)
         collectorUiNotifySuppressed = true
     end
     BeginCollectorBurst()
-    pcall(CollectConcentrationData)
-    pcall(CollectKnowledgeData)
+    -- Readings that carry a time are not taken during PLAYER_LOGOUT teardown: such an answer cannot be
+    -- trusted. ConfirmReadingsAtLogout handles what is still known to be true.
+    if not atLogout then
+        pcall(CollectConcentrationData)
+        pcall(CollectKnowledgeData)
+        pcall(PS.CollectCooldownData)
+        pcall(PS.CollectCraftingOrdersData)
+    end
     pcall(CollectAllExpansionProfessions, true)
     pcall(CollectRecipeSummaryData)
-    pcall(CollectCooldownData)
-    -- Order counts are not re-read during PLAYER_LOGOUT teardown; the order events kept them current.
-    if not atLogout then pcall(CollectCraftingOrdersData) end
     pcall(CollectEquipmentDataForCurrentProfession)
     pcall(CollectEquipmentByDetection)
     -- Only WN_* when a collector marked dirty — never force PROFESSION_DATA_UPDATED every open.
@@ -2292,18 +1958,6 @@ function WarbandNexus:OnTradeSkillListUpdate()
 end
 
 --[[
-    Called on CRAFTINGORDERS_UPDATE_ORDER_COUNT (orderType, numOrders): the crafter order page
-    publishes its per-type tab counts here. The only source of the guild order count.
-]]
-function WarbandNexus:OnCraftingOrdersOrderCount(orderType, numOrders)
-    if not ns.Utilities:IsModuleEnabled("professions") then return end
-    if not IsCurrentCharacterTracked() then return end
-    if type(orderType) ~= "number" or type(numOrders) ~= "number" then return end
-    local guildType = Enum and Enum.CraftingOrderType and Enum.CraftingOrderType.Guild
-    pcall(CollectCraftingOrdersData, (guildType and orderType == guildType) and numOrders or nil)
-end
-
---[[
     Called on NEW_RECIPE_LEARNED.
     Refresh recipe summary for the current profession context.
 ]]
@@ -2470,87 +2124,7 @@ function WarbandNexus:OnProfessionChanged()
     pcall(CollectAllExpansionProfessions, false)
 end
 
--- REAL-TIME UPDATE SYSTEM
-
---[[
-    Build a reverse lookup: concentrationCurrencyID → professionName
-    Used by OnConcentrationCurrencyChanged to quickly identify which
-    profession's concentration was affected by a CURRENCY_DISPLAY_UPDATE.
-    
-    @return table { [currencyID] = profName, ... }
-]]
-local function BuildConcentrationCurrencyMap()
-    local map = {}
-    if not WarbandNexus or not WarbandNexus.db or not WarbandNexus.db.global then return map end
-
-    local charKey = ResolveTrackedCharactersTableKey()
-    if not charKey then return map end
-
-    local charData = WarbandNexus.db.global.characters and WarbandNexus.db.global.characters[charKey]
-    if not charData or not charData.concentration then return map end
-
-    for key, concData in pairs(charData.concentration) do
-        if type(concData) == "table" and concData.currencyID and concData.currencyID > 0 then
-            -- Legacy profession-name rows share a currencyID with their skillLineID row (separate
-            -- tables after a reload); live updates must land on the skillLineID row.
-            if type(key) == "number" or map[concData.currencyID] == nil then
-                map[concData.currencyID] = key
-            end
-        end
-    end
-    
-    return map
-end
-
--- Cache the map; rebuilt when concentration data is collected
-local concentrationCurrencyMap = {}
-
---[[
-    Called when CURRENCY_DISPLAY_UPDATE fires.
-    Checks if the updated currency is a concentration currency.
-    If so, refreshes that specific entry from the API.
-    
-    @param currencyID number - The currency that changed
-]]
-function WarbandNexus:OnConcentrationCurrencyChanged(currencyID)
-    -- Guard: skip when professions module is disabled
-    if not ns.Utilities:IsModuleEnabled("professions") then return end
-    if not IsCurrentCharacterTracked() then return end
-    if not currencyID or currencyID == 0 then return end
-    if (GetTime() - lastConcentrationCollectorAt) < CONCENTRATION_HOOK_SKIP_SEC then
-        return
-    end
-    
-    -- Rebuild map if empty (first call or after reload)
-    if not next(concentrationCurrencyMap) then
-        concentrationCurrencyMap = BuildConcentrationCurrencyMap()
-    end
-    
-    local key = concentrationCurrencyMap[currencyID]
-    if not key then return end
-
-    local charKey = ResolveTrackedCharactersTableKey()
-    if not charKey then return end
-
-    local charData = self.db and self.db.global and self.db.global.characters and self.db.global.characters[charKey]
-    if not charData or not charData.concentration or not charData.concentration[key] then return end
-
-    local ok, currInfo = pcall(C_CurrencyInfo.GetCurrencyInfo, currencyID)
-    if ok and currInfo then
-        local entry = charData.concentration[key]
-        entry.current    = currInfo.quantity or entry.current or 0
-        entry.max        = currInfo.maxQuantity or entry.max or 0
-        entry.lastUpdate = time()
-        if IsDebugModeEnabled and IsDebugModeEnabled() then
-            DebugPrint("[Concentration] Real-time update: key=" .. tostring(key) .. " = " .. tostring(entry.current) .. "/" .. tostring(entry.max))
-        end
-        
-        -- Notify consumers (tooltip, UI)
-        if self.SendMessage then
-            self:SendMessage(E.CONCENTRATION_UPDATED, charKey)
-        end
-    end
-end
+-- REAL-TIME UPDATE SYSTEM (concentration and knowledge: ProfessionService_Readings.lua)
 
 local progressCurrencyRefreshPending = false
 local pendingProgressCurrencySkillLineID = nil
@@ -2593,35 +2167,6 @@ function WarbandNexus:OnProfessionProgressCurrencyChanged(currencyID)
     end)
 end
 
---[[
-    Called when TRAIT_NODE_CHANGED or TRAIT_CONFIG_UPDATED fires.
-    Refreshes knowledge data for all professions of the current character.
-    Throttled to avoid excessive API calls during rapid spec changes.
-]]
-local knowledgeRefreshPending = false
-
-function WarbandNexus:OnKnowledgeChanged()
-    -- Guard: skip when professions module is disabled
-    if not ns.Utilities:IsModuleEnabled("professions") then return end
-    if not IsCurrentCharacterTracked() then return end
-    if knowledgeRefreshPending then return end  -- Debounce
-    knowledgeRefreshPending = true
-    
-    C_Timer.After(0.5, function()
-        knowledgeRefreshPending = false
-        if not WarbandNexus or not WarbandNexus.db then return end
-        
-        -- Re-collect knowledge for all professions
-        pcall(function()
-            WarbandNexus:CollectKnowledgeOnLogin({ reason = "event" })
-        end)
-        
-        if IsDebugModeEnabled and IsDebugModeEnabled() then
-            DebugPrint("[Knowledge] Real-time refresh triggered by spec change")
-        end
-    end)
-end
-
 ---Flush debounced profession writes on PLAYER_LOGOUT (sync; no new C_Timer).
 function WarbandNexus:FlushProfessionOnLogout()
     if not ns.Utilities:IsModuleEnabled("professions") then return end
@@ -2638,42 +2183,17 @@ function WarbandNexus:FlushProfessionOnLogout()
 
     local charKey = ResolveTrackedCharactersTableKey()
     local charData = charKey and self.db and self.db.global and self.db.global.characters and self.db.global.characters[charKey]
-    if charData and IsCurrentCharacterTracked() then
-        PS.RefreshAllMidnightKnowledgeProgressForCharacter(charData)
+    if charData then
+        PS.RefreshAllMidnightKnowledgeProgressForCharacter(charData, true)
+        PS.ConfirmReadingsAtLogout(charData)
     end
-
-    local windowOpen = false
-    if C_TradeSkillUI and C_TradeSkillUI.IsTradeSkillReady then
-        local ok, ready = pcall(C_TradeSkillUI.IsTradeSkillReady)
-        windowOpen = ok and ready == true
-    end
-
-    local listPending = tradeSkillListUpdatePending
-    local knowledgePending = knowledgeRefreshPending
-    if not windowOpen and not listPending and not knowledgePending then return end
-
-    tradeSkillListUpdatePending = false
-    knowledgeRefreshPending = false
 
     -- Only flush work a debounce still owed. An open window alone is no reason to re-read every
     -- C_TradeSkillUI collector during PLAYER_LOGOUT teardown; live events already persisted it.
-    if windowOpen and listPending then
+    if tradeSkillListUpdatePending and IsProfessionTradeWindowReady() then
         RunAllProfessionCollectors(nil, true)
     end
-
-    if knowledgePending then
-        pcall(function()
-            WarbandNexus:CollectKnowledgeOnLogin({ reason = "event" })
-        end)
-    end
-end
-
---[[
-    Rebuild the concentration currency map.
-    Called after any concentration collection to keep the map current.
-]]
-function WarbandNexus:RebuildConcentrationCurrencyMap()
-    concentrationCurrencyMap = BuildConcentrationCurrencyMap()
+    tradeSkillListUpdatePending = false
 end
 
 -- PERIODIC RECHARGE TIMER (1-minute tick)
@@ -2717,8 +2237,13 @@ function WarbandNexus:StopRechargeTimer()
     end
 end
 
--- SATELLITE EXPORTS (ProfessionService_WeeklyKnowledge / _Login / _Queries bind these at load)
+-- SATELLITE EXPORTS (the ProfessionService_*.lua files bind these at load)
 
+PS.IsForeignTradeSkillWindow = ns.IsForeignTradeSkillWindow
+PS.IsProfessionTradeWindowReady = IsProfessionTradeWindowReady -- true for a foreign window too
+PS.GetOpenTradeSkillChildSkillLineID = GetOpenTradeSkillChildSkillLineID
+PS.GetOpenBaseProfessionName = GetOpenBaseProfessionName
+PS.MIDNIGHT_PARENT_TO_SKILLLINE = MIDNIGHT_PARENT_TO_SKILLLINE
 PS.IsCurrentCharacterTracked = IsCurrentCharacterTracked
 PS.ResolveTrackedCharactersTableKey = ResolveTrackedCharactersTableKey
 PS.CurrentSessionCanonicalCharacterKey = CurrentSessionCanonicalCharacterKey

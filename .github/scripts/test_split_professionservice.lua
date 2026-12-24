@@ -45,7 +45,11 @@ local function ReadFile(rel)
 end
 
 local MAIN = "Modules/ProfessionService.lua"
+local WEEKLY, LOGIN = "Modules/ProfessionService_WeeklyKnowledge.lua", "Modules/ProfessionService_Login.lua"
 local SATELLITES = {
+    "Modules/ProfessionService_Readings.lua",
+    "Modules/ProfessionService_Cooldowns.lua",
+    "Modules/ProfessionService_Orders.lua",
     "Modules/ProfessionService_WeeklyKnowledge.lua",
     "Modules/ProfessionService_Login.lua",
     "Modules/ProfessionService_Queries.lua",
@@ -53,13 +57,16 @@ local SATELLITES = {
 
 -- Public names each satellite defines (WarbandNexus methods; ns.* noted separately).
 local MOVED = {
+    ["Modules/ProfessionService_Readings.lua"] = { "OnKnowledgeChanged" },
+    ["Modules/ProfessionService_Cooldowns.lua"] = {},
+    ["Modules/ProfessionService_Orders.lua"] = { "OnCraftingOrdersOrderCount" },
     ["Modules/ProfessionService_WeeklyKnowledge.lua"] = {
         "HasWeeklyResetOccurredForTimestamp", "SanitizeWeeklyKnowledgeProgress", "GetCharacterWeeklyKnowledge",
     },
     ["Modules/ProfessionService_Login.lua"] = {
         "CollectConcentrationOnLogin", "CollectMidnightKnowledgeOnLogin", "CollectExpansionProfessionsOnLogin",
         "IsExpansionProfessionsPersistedWarm", "IsKnowledgePersistedWarm", "ShouldSkipKnowledgeLoginWarmup",
-        "IsConcentrationPersistedWarm", "IsProfessionEquipmentPersistedWarm", "CollectKnowledgeOnLogin",
+        "IsProfessionEquipmentPersistedWarm", "CollectKnowledgeOnLogin",
     },
     ["Modules/ProfessionService_Queries.lua"] = {
         "GetAllConcentrationData", "GetProjectedConcentration", "GetConcentrationExpiringAlerts",
@@ -121,7 +128,10 @@ do
         assert_true(at ~= nil and (not firstConsumer or at < firstConsumer),
             sat .. " listed before its first consumer (" .. tostring(firstConsumer and order[firstConsumer]) .. ")")
     end
-    local w, l = index[SATELLITES[1]], index[SATELLITES[2]]
+    for i = 2, #SATELLITES do
+        assert_true((index[SATELLITES[i - 1]] or 0) < (index[SATELLITES[i]] or 0), SATELLITES[i] .. " listed after " .. SATELLITES[i - 1])
+    end
+    local w, l = index[WEEKLY], index[LOGIN]
     assert_true(w and l and w < l, "ProfessionService_Login.lua listed after ProfessionService_WeeklyKnowledge.lua")
 end
 
@@ -183,7 +193,7 @@ do
     LoadFile("Locales/enUS.lua", ns)
     ns.L = ns.LOCALES and ns.LOCALES.enUS
     LoadFile("Modules/Constants.lua", ns)
-    local ok, err = LoadFile(SATELLITES[2], ns)
+    local ok, err = LoadFile(LOGIN, ns)
     assert_eq(ok, false, "ProfessionService_Login.lua refuses to load before the main file")
     assert_true(tostring(err):find("check the TOC") ~= nil, "assert message names the TOC")
 end
@@ -194,6 +204,7 @@ do
     LoadFile("Locales/enUS.lua", ns)
     ns.L = ns.LOCALES and ns.LOCALES.enUS
     LoadFile("Modules/Constants.lua", ns)
+    LoadFile("Modules/CharacterSystemsService.lua", ns)
     local ok, err = LoadFile(MAIN, ns)
     assert_eq(ok, true, "ProfessionService.lua loads (" .. tostring(err) .. ")")
     for i = 1, #SATELLITES do

@@ -180,9 +180,34 @@ function PvPService:SnapshotRatedInfo(skipEmit, authoritative)
     if WarbandNexus.SupportsFeature and not WarbandNexus:SupportsFeature("ratedPvP") then
         return
     end
+    -- Season number (GetCurrentArenaSeason: 0 = no active season). Read before the brackets: a new
+    -- season drops the old one's rows, an unknown season (0 / unreadable) drops nothing.
+    local seasonChanged, currentSeason = false, nil
+    if GetCurrentArenaSeason then
+        local okS, season = pcall(GetCurrentArenaSeason)
+        if okS then
+            local n = SafeNum(season)
+            if n and n > 0 then
+                local prevSeason = SafeNum(store.seasonNumber)
+                if prevSeason and prevSeason ~= n then
+                    seasonChanged = true
+                    store.brackets = {}
+                    self:ForgetReadings()
+                end
+                currentSeason = n
+                store.seasonNumber = n
+                changed = true
+            end
+        end
+    end
+    -- Until the server replies, the client may still hold the old season's numbers. Only the reply
+    -- may fill the emptied brackets.
+    local awaitReply = seasonChanged and not authoritative
+    if awaitReply then self:RequestRatedRefresh() end
+    if authoritative then self:BeginRatedReply(charKey, currentSeason) end
     for i = 1, #RATED_BRACKETS do
         local b = RATED_BRACKETS[i]
-        if GetPersonalRatedInfo then
+        if GetPersonalRatedInfo and not awaitReply then
             local ok, rating, seasonBest, weeklyBest, seasonPlayed, seasonWon,
                 weeklyPlayed, weeklyWon, _lastWeeksBest, _hasWonToday, tier, _ranking,
                 roundsSeasonPlayed, roundsSeasonWon, roundsWeeklyPlayed, roundsWeeklyWon
@@ -216,18 +241,15 @@ function PvPService:SnapshotRatedInfo(skipEmit, authoritative)
                 store.brackets[b.key] = row
                 changed = true
                 -- Only a read carrying real values (or the server reply) proves the stats are current.
-                if authoritative or not incomingEmpty then bracketWritten = true end
-            end
-        end
-    end
-    -- Season number (GetCurrentArenaSeason: 0 = no active season)
-    if GetCurrentArenaSeason then
-        local okS, season = pcall(GetCurrentArenaSeason)
-        if okS then
-            local n = SafeNum(season)
-            if n and n > 0 then
-                store.seasonNumber = n
-                changed = true
+                -- An unreadable (secret) number kept the stored one above, so it proves nothing.
+                local readable = SafeNum(rating) and SafeNum(seasonPlayed) and SafeNum(seasonWon)
+                    and SafeNum(weeklyPlayed) and SafeNum(weeklyWon)
+                -- Nor does any read from the start of a match until the reply after it (IsRatingUnsettled).
+                if readable and (authoritative or not incomingEmpty) and not self:IsRatingUnsettled() then
+                    row.updatedAt = time()
+                    bracketWritten = true
+                    if authoritative then self:NoteRatingReply(charKey, b.key) end
+                end
             end
         end
     end
@@ -286,7 +308,10 @@ function PvPService:GetTierLabel(tierID)
 end
 
 function PvPService:SnapshotHonor(skipEmit)
-    if not CanCollect() then return end
+    if not CanCollect() then
+        self:ForgetReadings() -- this change is not read, so nothing may be confirmed at logout
+        return
+    end
     local charKey = GetCharKey()
     if not charKey then return end
     local store = GetProgressStore(charKey)
@@ -298,8 +323,12 @@ function PvPService:SnapshotHonor(skipEmit)
     store.honor.level = (okLvl and SafeNum(lvl)) or store.honor.level or 0
     store.honor.current = (okCur and SafeNum(cur)) or store.honor.current or 0
     store.honor.max = (okMax and SafeNum(mx)) or store.honor.max or 0
+    self:NoteHonorRead(charKey, okLvl and SafeNum(lvl) and okCur and SafeNum(cur) and okMax and SafeNum(mx))
     local ladder = PvPService:ReadRankLadder()
     if ladder then store.rankLadder = ladder end
+    local conquest = PvPService:ReadConquest()
+    -- Right after a currency event the amount may be the old one; the delayed read saves it then.
+    if PvPService:NoteConquest(charKey, conquest) and conquest then store.conquest = conquest end
     store.lastUpdated = time()
     if not skipEmit then EmitUpdated() end
 end
@@ -502,30 +531,12 @@ function PvPService:ResetMatchStats(charKey, scope)
     EmitUpdated()
 end
 
-local HONOR_CURRENCY_ID = 1792
-local CONQUEST_CURRENCY_ID = 1602
-
-local function ReadCurrencyCaps(currencyID)
-    if not (C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo) then return nil end
-    local ok, info = pcall(C_CurrencyInfo.GetCurrencyInfo, currencyID)
-    if not ok or type(info) ~= "table" then return nil end
-    return {
-        quantity = SafeNum(info.quantity) or 0,
-        maxQuantity = SafeNum(info.maxQuantity) or 0,
-        totalEarned = SafeNum(info.totalEarned) or 0,
-        weeklyEarned = SafeNum(info.quantityEarnedThisWeek) or 0,
-        weeklyMax = SafeNum(info.maxWeeklyQuantity) or 0,
-        canEarnPerWeek = SafeBool(info.canEarnPerWeek) or false,
-        -- Seasonal moving cap (Conquest): remaining = maxQuantity - totalEarned.
-        useTotalEarnedForMaxQty = SafeBool(info.useTotalEarnedForMaxQty) or false,
-    }
-end
-
----Live Honor/Conquest quantities with weekly + seasonal cap fields (UI display).
----@return table|nil honor, table|nil conquest
-function PvPService:GetCurrencyOverview()
-    return ReadCurrencyCaps(HONOR_CURRENCY_ID), ReadCurrencyCaps(CONQUEST_CURRENCY_ID)
-end
+-- Helpers for PvPService_Conquest.lua (Honor / Conquest currency reads) and
+-- PvPService_SessionReadings.lua (which readings are still true at logout).
+PvPService._bind = {
+    SafeNum = SafeNum, SafeBool = SafeBool, CanCollect = CanCollect, GetWeekStart = GetWeekStart,
+    GetCharKey = GetCharKey, GetProgressStore = GetProgressStore, EmitUpdated = EmitUpdated,
+}
 
 ---Read-only snapshot for UI consumption.
 function PvPService:GetSummary(charKey)
@@ -935,6 +946,15 @@ function PvPService:SetEventsRegistered(on)
             WarbandNexus.UnregisterEvent(PvPEvents, event)
         end
     end
+    local currencyUpdated = ns.Constants.EVENTS.CURRENCY_UPDATED
+    if on then
+        WarbandNexus.RegisterMessage(PvPEvents, currencyUpdated, function(_, currencyID)
+            PvPService:OnCurrencyUpdated(currencyID)
+        end)
+    else
+        WarbandNexus.UnregisterMessage(PvPEvents, currencyUpdated)
+    end
+    self:WatchSessionReadings(on)
 end
 
 ---Settings > Modules toggled PvP: drop or restore the whole pipeline (ModuleManager delegate).

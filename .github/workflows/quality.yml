@@ -195,6 +195,11 @@ jobs:
             lua5.1 .github/scripts/test_ui_service_delegates.lua
             lua5.1 .github/scripts/test_reputation_scan_merge.lua
             lua5.1 .github/scripts/test_pve_pvp_snapshots.lua
+            lua5.1 .github/scripts/test_pvp_logout_readings.lua
+            lua5.1 .github/scripts/test_companion_export_unknowns.lua
+            lua5.1 .github/scripts/test_profession_readings.lua
+            lua5.1 .github/scripts/test_pve_weekly_readings.lua
+            lua5.1 .github/scripts/test_trade_probe.lua
             lua5.1 .github/scripts/test_data_guards_round3.lua
             lua5.1 .github/scripts/test_deposit_consumables.lua
             lua5.1 .github/scripts/test_account_wide_currency_value.lua

@@ -9,9 +9,11 @@ local ADDON_NAME, ns = ...
 
 local WarbandNexus = ns.WarbandNexus
 local E = ns.Constants.EVENTS
+local issecretvalue = issecretvalue
 local PS = ns.ProfessionServiceShared
 
-assert(PS and PS.NotifyCollectorUpdate, "ProfessionService_WeeklyKnowledge.lua loaded before ProfessionService.lua - check the TOC")
+assert(PS and PS.NotifyCollectorUpdate and PS.SafeNumber,
+    "ProfessionService_WeeklyKnowledge.lua loaded before ProfessionService.lua / ProfessionService_Readings.lua - check the TOC")
 
 local ResolveTrackedCharactersTableKey = PS.ResolveTrackedCharactersTableKey
 local SafeAPIString = PS.SafeAPIString
@@ -163,42 +165,49 @@ local function CollectOwnedParentSkillLines(charData)
     return owned
 end
 
+---@return boolean|nil answer nil when the call is missing, failed or secret
+local function AskQuestLog(fn, questID)
+    if not fn then return nil end
+    local ok, done = pcall(fn, questID)
+    if not ok or (issecretvalue and issecretvalue(done)) then return nil end
+    return done
+end
+
 --- True if the quest counts as "done" for UI: flagged complete, in-log complete, or ready to turn in.
 --- Matches DailyQuestManager so weekly profession rows update before the flag bit catches up.
+--- nil when the answer is missing, failed or secret: that is unread, not "not done".
 local function QuestProgressComplete(questID)
-    if not questID or not C_QuestLog then return false end
-    if C_QuestLog.IsQuestFlaggedCompleted then
-        local ok, done = pcall(C_QuestLog.IsQuestFlaggedCompleted, questID)
-        if ok and done == true then return true end
-    end
-    if C_QuestLog.IsComplete then
-        local ok, done = pcall(C_QuestLog.IsComplete, questID)
-        if ok and done == true then return true end
-    end
-    if C_QuestLog.ReadyForTurnIn then
-        local ok, done = pcall(C_QuestLog.ReadyForTurnIn, questID)
-        if ok and done == true then return true end
-    end
+    if not questID or not C_QuestLog then return nil end
+    local flagged = AskQuestLog(C_QuestLog.IsQuestFlaggedCompleted, questID)
+    if flagged == true then return true end
+    local complete = AskQuestLog(C_QuestLog.IsComplete, questID)
+    -- ReadyForTurnIn answers nil for a quest that is not in the log, so nil is no failed read there.
+    if complete == true or AskQuestLog(C_QuestLog.ReadyForTurnIn, questID) == true then return true end
     -- (A QuestInfo.isComplete branch lived here; QuestInfo has no such field (12.1.5 API doc), so it
     -- never fired. C_QuestLog.IsComplete / ReadyForTurnIn above already cover "in log, objectives done".)
+    if flagged == nil or complete == nil then return nil end
     return false
 end
 
+---@return number current, number total, boolean read false when an unread quest could change the count
 local function CountCompletedQuests(questIDs, limit)
     if type(questIDs) ~= "table" or #questIDs == 0 then
-        return 0, 0
+        return 0, 0, true
     end
-    local completed = 0
+    local completed, read = 0, true
     for i = 1, #questIDs do
-        local questID = questIDs[i]
-        if questID and QuestProgressComplete(questID) then
+        local done = QuestProgressComplete(questIDs[i])
+        if done then
             completed = completed + 1
+        elseif done == nil then
+            read = false
         end
     end
     if limit and limit > 0 then
-        return (completed >= limit) and limit or completed, limit
+        if completed >= limit then return limit, limit, true end
+        return completed, limit, read
     end
-    return completed, #questIDs
+    return completed, #questIDs, read
 end
 
 --- Counter already at its cap with the same total: the no-drop clamp in the collector would keep it
@@ -208,7 +217,7 @@ local function CountCompletedQuestsUnlessFull(prevEntry, canKeep, questIDs, limi
     if canKeep and type(prevEntry) == "table" and type(questIDs) == "table" and #questIDs > 0 then
         local total = (limit and limit > 0) and limit or #questIDs
         if (tonumber(prevEntry.total) or 0) == total and (tonumber(prevEntry.current) or 0) >= total then
-            return total, total
+            return total, total, true
         end
     end
     return CountCompletedQuests(questIDs, limit)
@@ -311,7 +320,10 @@ local function WeeklyKnowledgeProgressEqual(prev, next)
     return true
 end
 
-local function CollectMidnightKnowledgeProgressForSkillLine(charData, skillLineID, professionName, expansionName)
+--- progress.readAt: time() of the last pass that read every source (exported as weekly_measured_at).
+--- lastUpdate only says which week the counters belong to; it moves on every pass.
+---@param atLogout boolean|nil teardown: the client answers "not done" for every quest, so it is no reading
+local function CollectMidnightKnowledgeProgressForSkillLine(charData, skillLineID, professionName, expansionName, atLogout)
     local source = MIDNIGHT_WEEKLY_SOURCES[skillLineID]
     if not source then return false end
 
@@ -333,19 +345,22 @@ local function CollectMidnightKnowledgeProgressForSkillLine(charData, skillLineI
     if type(prev) ~= "table" then prev = nil end
     local prevSameWeek = prev and not HasWeeklyResetOccurredForTimestamp(prev.lastUpdate or 0) or false
 
-    local uniquesCur, uniquesTotal = CountCompletedQuestsUnlessFull(prev and prev.uniques, true, source.uniques)
-    local treatiseCur, treatiseTotal = CountCompletedQuestsUnlessFull(prev and prev.treatise, prevSameWeek, source.treatise)
-    local weeklyCur, weeklyTotal = CountCompletedQuestsUnlessFull(prev and prev.weeklyQuest, prevSameWeek,
+    local uniquesCur, uniquesTotal, uniquesRead = CountCompletedQuestsUnlessFull(prev and prev.uniques, true, source.uniques)
+    local treatiseCur, treatiseTotal, treatiseRead = CountCompletedQuestsUnlessFull(prev and prev.treatise, prevSameWeek, source.treatise)
+    local weeklyCur, weeklyTotal, weeklyRead = CountCompletedQuestsUnlessFull(prev and prev.weeklyQuest, prevSameWeek,
         source.weeklyQuest, source.weeklyQuestLimit or 1)
-    local treasureCur, treasureTotal = CountCompletedQuestsUnlessFull(prev and prev.treasure, prevSameWeek, source.treasure)
-    local gatheringCur, gatheringTotal = CountCompletedQuestsUnlessFull(prev and prev.gathering, prevSameWeek, source.gathering)
+    local treasureCur, treasureTotal, treasureRead = CountCompletedQuestsUnlessFull(prev and prev.treasure, prevSameWeek, source.treasure)
+    local gatheringCur, gatheringTotal, gatheringRead = CountCompletedQuestsUnlessFull(prev and prev.gathering, prevSameWeek, source.gathering)
 
-    local catchUpCurrent, catchUpTotal = 0, 0
+    local catchUpCurrent, catchUpTotal, catchUpRead = 0, 0, true
     if source.catchUpCurrencyID and source.catchUpCurrencyID > 0 and C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo then
         local ok, currencyInfo = pcall(C_CurrencyInfo.GetCurrencyInfo, source.catchUpCurrencyID)
-        if ok and currencyInfo then
-            catchUpCurrent = currencyInfo.quantity or 0
-            catchUpTotal = currencyInfo.maxQuantity or 0
+        local quantity = ok and currencyInfo and PS.SafeNumber(currencyInfo.quantity)
+        local cap = ok and currencyInfo and PS.SafeNumber(currencyInfo.maxQuantity)
+        if quantity and cap then
+            catchUpCurrent, catchUpTotal = quantity, cap
+        else
+            catchUpRead = false
         end
     end
     -- Unreadable currency (nil info / 0 cap) keeps the previous catch-up entry.
@@ -355,8 +370,11 @@ local function CollectMidnightKnowledgeProgressForSkillLine(charData, skillLineI
         if type(prevCatchUp) == "table" and (tonumber(prevCatchUp.total) or 0) > 0 then
             catchUpCurrent = tonumber(prevCatchUp.current) or 0
             catchUpTotal = tonumber(prevCatchUp.total) or 0
+            catchUpRead = false
         end
     end
+    local allRead = not atLogout and uniquesRead and treatiseRead and weeklyRead and treasureRead
+        and gatheringRead and catchUpRead
 
     local progress = {
         firstCraft  = BuildProgressEntry(firstCraftCurrent, firstCraftTotal, "api_recipe"),
@@ -367,6 +385,7 @@ local function CollectMidnightKnowledgeProgressForSkillLine(charData, skillLineI
         gathering   = BuildProgressEntry(gatheringCur, gatheringTotal, "hardcoded_quest"),
         catchUp     = BuildProgressEntry(catchUpCurrent, catchUpTotal, "api_currency"),
         lastUpdate = time(),
+        readAt = allRead and time() or (prev and prev.readAt) or nil,
     }
 
     -- Quest-flag counters never drop inside one weekly period (uniques never drop at all).
@@ -381,6 +400,8 @@ local function CollectMidnightKnowledgeProgressForSkillLine(charData, skillLineI
                 and (tonumber(old.total) or 0) == new.total
                 and (tonumber(old.current) or 0) > new.current then
                 new.current = tonumber(old.current)
+                -- The answer contradicts this week's own progress (quest data not loaded yet).
+                progress.readAt = prev.readAt
             end
         end
     end
@@ -388,6 +409,7 @@ local function CollectMidnightKnowledgeProgressForSkillLine(charData, skillLineI
     if WeeklyKnowledgeProgressEqual(bucket.weeklyKnowledge, progress) then
         if bucket.weeklyKnowledge then
             bucket.weeklyKnowledge.lastUpdate = progress.lastUpdate or time()
+            bucket.weeklyKnowledge.readAt = progress.readAt
         end
         return false
     end
@@ -405,13 +427,13 @@ local function CollectMidnightKnowledgeProgressForSkillLine(charData, skillLineI
     return true
 end
 
-local function RefreshAllMidnightKnowledgeProgressForCharacter(charData)
+local function RefreshAllMidnightKnowledgeProgressForCharacter(charData, atLogout)
     if not charData then return 0 end
     local owned = CollectOwnedParentSkillLines(charData)
     local refreshed = 0
     for skillLineID in pairs(MIDNIGHT_WEEKLY_SOURCES) do
         if (owned[MIDNIGHT_SKILLLINE_TO_PARENT[skillLineID]] or owned[skillLineID])
-            and CollectMidnightKnowledgeProgressForSkillLine(charData, skillLineID, nil, "Midnight") then
+            and CollectMidnightKnowledgeProgressForSkillLine(charData, skillLineID, nil, "Midnight", atLogout) then
             refreshed = refreshed + 1
         end
     end

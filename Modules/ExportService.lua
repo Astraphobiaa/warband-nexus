@@ -8,7 +8,8 @@
 
     Rules (2026-12-21):
     - Reads persisted db.global tables only. No live API reads at logout (teardown reads are
-      unreliable, see GearService FlushGearCacheOnLogout) except GetCurrentRegion / GetLocale.
+      unreliable, see GearService FlushGearCacheOnLogout) except GetCurrentRegion / GetLocale and
+      icon file IDs, which are client data (mounts on Retail, equipped items elsewhere).
     - Never exports itemLink, mail, guild bank, coordinates, recipe lists or settings.
     - Weekly staleness is NOT applied here; the server applies it from reset_anchor_at.
     - JSON is built by a local encoder with sorted object keys so the same data always gives the
@@ -226,8 +227,8 @@ M.Num, M.Int, M.Str, M.Bool = Num, Int, Str, Bool
 
 local function CopperOf(row)
     local U = ns.Utilities
-    if U and U.GetCharTotalCopper then
-        local ok, c = pcall(U.GetCharTotalCopper, U, row)
+    if U and U.GetKnownCharCopper then
+        local ok, c = pcall(U.GetKnownCharCopper, U, row)
         if ok then return Int(c) end
     end
     return nil
@@ -324,6 +325,7 @@ function M.BuildState(g)
     local data = {
         reset_anchor_at = anchor,
         warband_money_copper = Int(wb.money),
+        warband_money_at = Int(wb.moneyAt), -- the part's own time also moves for the companion below
         delve_companion_name = Str(comp.name),
         delve_companion_renown = Int(comp.renownLevel),
         delve_companion_renown_max = Int(comp.maxLevel),
@@ -695,6 +697,7 @@ function M.BuildProfessions(row)
             stamp = MaxStamp(stamp, c.lastUpdate)
             stamp = MaxStamp(stamp, k.lastUpdate)
             stamp = MaxStamp(stamp, o.lastUpdate)
+            local ordersPersonal, ordersGuild, ordersAt = M.ReadOrders(o)
             out.skill_lines[#out.skill_lines + 1] = {
                 skill_line_id = sl,
                 base_skill_line_id = baseByChild[sl],
@@ -702,9 +705,12 @@ function M.BuildProfessions(row)
                 skill = Int(skill.current), skill_max = Int(skill.max),
                 conc_current = Int(c.current), conc_max = Int(c.max),
                 conc_currency_id = Int(c.currencyID), conc_measured_at = Int(c.lastUpdate),
+                conc_cycle_ms = Int(c.cycleMs), conc_per_cycle = Int(c.perCycle),
                 kp_unspent = Int(k.unspentPoints), kp_spent = Int(k.spentPoints), kp_max = Int(k.maxPoints),
-                orders_personal = Int(o.personalCount), orders_guild = Int(o.guildCount),
-                orders_public = Int(o.publicCount),
+                kp_measured_at = Int(k.lastUpdate),
+                weekly_measured_at = Int((Tbl(b.weeklyKnowledge) or {}).readAt),
+                orders_personal = ordersPersonal, orders_guild = ordersGuild, orders_measured_at = ordersAt,
+                cooldowns_measured_at = Int(b.cooldownsReadAt),
                 recipes_known = Int(r.knownCount), recipes_total = Int(r.totalCount),
                 first_craft_done = Int(r.firstCraftDoneCount), first_craft_total = Int(r.firstCraftTotalCount),
             }
@@ -791,7 +797,8 @@ function M.BuildWeekly(g, guid)
     local mp = Tbl(pve.mythicPlus) or {}
     local lo = Tbl(pve.lockouts) or {}
     local dv = Tbl(pve.delves) or {}
-    local out = {}
+    -- reading_times: this version sends *_at, so a missing one means "never read", not "older addon".
+    local out = { reading_times = 1 }
     local stamp
 
     local act = PerChar(gv.activities, guid)
@@ -917,6 +924,7 @@ function M.BuildWeekly(g, guid)
     out.world_bosses = M.Array()
     if wb then
         stamp = MaxStamp(stamp, wb.lastUpdate)
+        out.world_bosses_at = Int(wb.readAt)
         local ids = NumericKeys(wb)
         for i = 1, #ids do
             if MapGet(wb, ids[i]) == true then out.world_bosses[#out.world_bosses + 1] = { quest_id = ids[i] } end
@@ -942,10 +950,13 @@ function M.BuildWeekly(g, guid)
     local d = PerChar(dv.characters, guid)
     if d then
         stamp = MaxStamp(stamp, d.lastUpdate)
+        out.delves_at = Int(d.readAt)
+        local stashes = Int(d.gildedStashes)
+        if stashes and stashes < 0 then stashes = nil end -- the PvE tab's marker for an unread count
         out.delves = { season = Int(dv.season), bountiful_done = Bool(d.bountifulComplete),
             cracked_keystone_done = Bool(d.crackedKeystoneComplete), nightmare_done = Bool(d.nightmareTaskComplete),
             purging_done = Bool(d.purgingVaultsComplete), nemesis_done = Bool(d.delveNemesisComplete),
-            gilded_stashes = Int(d.gildedStashes), gilded_stashes_max = Int(d.gildedStashesMax),
+            gilded_stashes = stashes, gilded_stashes_max = Int(d.gildedStashesMax),
             tormented_buff_active = Bool(d.tormentedSoulBuffActive), tormented_used_at = Int(d.tormentedSoulUsedAt) }
     end
     return out, Int(stamp)
@@ -1027,8 +1038,9 @@ function M.BuildStats(row)
     return { rows = rows }
 end
 
+---@param withItemInfo boolean|nil add item_name and icon_id: the companion's item list is Retail's
 ---@return table|nil data, number|nil dataAt
-function M.BuildGear(g, guid)
+function M.BuildGear(g, guid, withItemInfo)
     local gd = PerChar(g.gearData, guid)
     if not gd then return nil end
     local slots = Tbl(gd.slots) or {}
@@ -1046,6 +1058,8 @@ function M.BuildGear(g, guid)
                 missing_gem = s.isMissingGem and 1 or 0, sockets = Int(s.socketCount),
                 upgrade_track = Str(s.upgradeTrack), upgrade_cur = Int(s.currUpgrade), upgrade_max = Int(s.maxUpgrade),
                 is_crafted = s.isCrafted and 1 or 0,
+                item_name = withItemInfo and M.ItemName(s.itemLink) or nil,
+                icon_id = withItemInfo and M.ItemIcon(Int(s.itemID)) or nil,
                 watermark_ilvl = (type(mark) == "table") and Int(mark.itemLevel or mark.ilvl) or Int(mark) }
         end
     end
@@ -1060,9 +1074,12 @@ function M.BuildPvP(g, guid)
     prog, matches = prog or {}, matches or {}
     local honor = Tbl(prog.honor) or {}
     local ladder = Tbl(prog.rankLadder) or {}
+    local conquest = Tbl(prog.conquest) or {}
     local out = {
         pvp = { season = Int(prog.seasonNumber), honor_level = Int(honor.level), honor_current = Int(honor.current),
             honor_max = Int(honor.max), rated_updated_at = Int(prog.ratedUpdated),
+            conquest = Int(conquest.amount), conquest_earned = Int(conquest.earned),
+            conquest_cap = Int(conquest.cap), conquest_at = Int(conquest.at),
             rank = Int(ladder.rank), rank_earned = Int(ladder.earned), rank_threshold = Int(ladder.threshold),
             lifetime_hk = Int(ladder.lifetimeHK), highest_rank = Int(ladder.highestRank) },
         brackets = M.Array(), mode_totals = M.Array(), matches = M.Array(),
@@ -1076,7 +1093,7 @@ function M.BuildPvP(g, guid)
     for i = 1, #bnames do
         local b = Tbl(brackets[bnames[i]])
         if b then
-            out.brackets[#out.brackets + 1] = { bracket = bnames[i], rating = Int(b.rating),
+            out.brackets[#out.brackets + 1] = { bracket = bnames[i], updated_at = Int(b.updatedAt), rating = Int(b.rating),
                 season_best = Int(b.seasonBest), weekly_best = Int(b.weeklyBest),
                 season_played = Int(b.seasonPlayed), season_won = Int(b.seasonWon),
                 weekly_played = Int(b.weeklyPlayed), weekly_won = Int(b.weeklyWon), tier = Int(b.tier),
@@ -1224,7 +1241,7 @@ function M.BuildSnapshot(g, prevDB, now, env)
             local weekly, weeklyAt = M.BuildWeekly(g, guid)
             putChar("weekly", weekly, weeklyAt)
             putChar("currencies", M.BuildCurrencies(g, guid))
-            local gear, gearAt = M.BuildGear(g, guid)
+            local gear, gearAt = M.BuildGear(g, guid, env.flavor ~= "retail")
             putChar("gear", gear, gearAt)
             putChar("stats", M.BuildStats(row))
             if Tbl(repChars[guid]) then
@@ -1249,10 +1266,19 @@ function M.BuildSnapshot(g, prevDB, now, env)
     }
 end
 
+---The companion's name for this client; nil for one the addon has no port for (Classic Era, TBC,
+---MoP). WOW_PROJECT_ID is 1 on Retail (WOW_PROJECT_MAINLINE, warcraft.wiki.gg, 2026-12-24).
+function M.CurrentFlavor()
+    local C = ns.Constants
+    if C and C.IS_FOREVER_BUILD then return "forever" end
+    if type(WOW_PROJECT_ID) == "number" and WOW_PROJECT_ID ~= 1 then return nil end
+    return "retail"
+end
+
 function M.CurrentEnv()
     local C = ns.Constants
     local env = {
-        flavor = (C and C.IS_FOREVER_BUILD) and "forever" or "retail",
+        flavor = M.CurrentFlavor(),
         addon_version = ns.ADDON_VERSION or (C and C.ADDON_VERSION),
     }
     if GetCurrentRegion then
@@ -1319,13 +1345,15 @@ end
 function WarbandNexus:ExportCompanionSnapshotOnLogout()
     local db = self.db
     if not db or type(db.global) ~= "table" then return end
+    -- Loaded by force on another client: its characters must not be sent as Retail ones.
+    if not M.CurrentFlavor() then return end
     local now = (GetServerTime and GetServerTime()) or time()
     -- Lockout quests of the character logging out (the quest API only answers for the player).
     local srcDB = ns.CollectibleSourceDB
     if srcDB and srcDB.lockoutQuests and UnitGUID and C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then
         pcall(M.CaptureLockoutQuests, db.global, UnitGUID("player"), srcDB.lockoutQuests, C_QuestLog.IsQuestFlaggedCompleted, now)
     end
-    -- Fresh warband gold for the export; a failed read keeps the last persisted amount.
+    -- Fresh warband gold for the export; a failed read or an unconfirmed 0 keeps the last amount.
     if ns.Utilities and ns.Utilities.GetWarbandBankMoney then pcall(ns.Utilities.GetWarbandBankMoney, ns.Utilities) end
     local env = M.CurrentEnv()
     env.player_guid = UnitGUID and Str(UnitGUID("player")) or nil
@@ -1335,8 +1363,11 @@ function WarbandNexus:ExportCompanionSnapshotOnLogout()
     end
     local ok, snapshot = pcall(M.BuildSnapshot, db.global, _G.WarbandNexusCompanionDB, now, env)
     if ok and type(snapshot) == "table" then
-        _G.WarbandNexusCompanionDB = snapshot
-    elseif ns.DebugPrint then
+        _G.WarbandNexusCompanionDB = snapshot -- a new table, so an older error mark is gone
+        return
+    end
+    M.MarkFailedExport(now, snapshot)
+    if ns.DebugPrint then
         ns.DebugPrint("|cffff6600[WN Export]|r companion snapshot failed: " .. tostring(snapshot))
     end
 end

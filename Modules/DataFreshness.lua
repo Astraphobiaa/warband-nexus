@@ -184,30 +184,6 @@ function DF.IsExpansionProfessionsWarm(charData)
     return anyDiscovered
 end
 
---- Concentration rows exist for discovered lines (skip login discovery scan).
----@param charData table|nil
----@return boolean
-function DF.IsConcentrationWarm(charData)
-    if not charData or not charData.discoveredSkillLines then return false end
-    local conc = charData.concentration
-    if not DF.HasTableRows(conc) then return false end
-    for _, skillLines in pairs(charData.discoveredSkillLines) do
-        if skillLines and #skillLines > 0 then
-            for sli = 1, #skillLines do
-                local sl = skillLines[sli]
-                local slID = sl and (sl.id or sl)
-                if slID then
-                    local row = conc[slID] or conc[tostring(slID)]
-                    if not row or not tonumber(row.lastUpdate) then
-                        return false
-                    end
-                end
-            end
-        end
-    end
-    return true
-end
-
 --- Profession equipment snapshot exists (skip login gear detection scan).
 ---@param charData table|nil
 ---@return boolean

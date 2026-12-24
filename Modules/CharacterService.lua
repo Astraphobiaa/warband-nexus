@@ -450,8 +450,7 @@ function CharacterService:ConfirmCharacterTracking(addon, charKey, isTracked)
                     return
                 end
                 if addonInstance then
-                    if addonInstance.CollectConcentrationOnLogin
-                        and not (addonInstance.IsConcentrationPersistedWarm and addonInstance:IsConcentrationPersistedWarm()) then
+                    if addonInstance.CollectConcentrationOnLogin then
                         addonInstance:CollectConcentrationOnLogin()
                     end
                     if addonInstance.CollectEquipmentOnLogin
@@ -495,8 +494,7 @@ function CharacterService:ConfirmCharacterTracking(addon, charKey, isTracked)
                             addonInstance:UpdatePvEData()
                         end
                     end
-                    if addonInstance.CollectKnowledgeOnLogin
-                        and not (addonInstance.IsKnowledgePersistedWarm and addonInstance:IsKnowledgePersistedWarm()) then
+                    if addonInstance.CollectKnowledgeOnLogin then
                         addonInstance:CollectKnowledgeOnLogin()
                     end
                 end

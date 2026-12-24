@@ -28,6 +28,7 @@ ignore:
   - Modules/PvECacheService_MythicPlus.lua
   - Modules/PvECacheService_Vault.lua
   - Modules/PvECacheService_VaultSelfTest.lua
+  - Modules/PvECacheService_QuestEvents.lua
   - Modules/VaultScanner.lua
   - Modules/VaultButton_TrackerUI.lua
   - Modules/PlansManager_Vault.lua

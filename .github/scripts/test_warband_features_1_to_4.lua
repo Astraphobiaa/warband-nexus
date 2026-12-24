@@ -108,7 +108,11 @@ LoadFile("Modules/Data/SeasonData.lua")
 LoadFile("Modules/GearService_Slots.lua")
 LoadFile("Modules/GearService_UpgradeTracks.lua")
 LoadFile("Modules/GearService.lua")
+LoadFile("Modules/CharacterSystemsService.lua")
 LoadFile("Modules/ProfessionService.lua")
+LoadFile("Modules/ProfessionService_Readings.lua")
+LoadFile("Modules/ProfessionService_Cooldowns.lua")
+LoadFile("Modules/ProfessionService_Orders.lua")
 LoadFile("Modules/ProfessionService_WeeklyKnowledge.lua")
 LoadFile("Modules/ProfessionService_Login.lua")
 LoadFile("Modules/ProfessionService_Queries.lua")
@@ -139,14 +143,14 @@ do
         name = "TailorAlt",
         classFile = "PRIEST",
         concentration = {
-            [197] = { current = 950, max = 1000, lastUpdate = now - 360 } -- 6 mins ago: gained 1 pt -> 951, remaining 49 pts = 17640s = 4.9 hrs
+            [197] = { current = 950, max = 1000, lastUpdate = now - 360 } -- 6 mins ago: gained 1 pt -> 951, remaining 49 pts = 16934s = 4.7 hrs
         }
     }
 
     local p1 = WarbandNexus:GetProjectedConcentration("Player-01", 171)
     assert_eq(p1.projected, 410, "Player-01 projected concentration after 1 hour (400 + 10)")
     assert_eq(p1.isCapped, false, "Player-01 is not capped")
-    assert_eq(p1.secondsToCap, (1000 - 410) * 360, "Player-01 seconds to cap matches remaining * 360")
+    assert_eq(p1.secondsToCap, (1000 - 410) * 345.6, "Player-01 seconds to cap matches remaining * 345.6 (12.1.7 recharge)")
 
     local p2 = WarbandNexus:GetProjectedConcentration("Player-02", 164)
     assert_eq(p2.projected, 1000, "Player-02 capped at 1000 after 2 hours")
@@ -154,7 +158,7 @@ do
     assert_eq(p2.secondsToCap, 0, "Player-02 secondsToCap is 0")
 
     local alerts = WarbandNexus:GetConcentrationExpiringAlerts(6) -- alert if capping within 6 hours
-    assert_eq(#alerts, 2, "Found 2 characters capping within 6 hours (Player-02 already capped, Player-03 in 4.9h)")
+    assert_eq(#alerts, 2, "Found 2 characters capping within 6 hours (Player-02 already capped, Player-03 in 4.7h)")
 
     local queue = WarbandNexus:GetConcentrationQueue()
     assert_eq(#queue, 3, "Queue returned 3 concentration records")

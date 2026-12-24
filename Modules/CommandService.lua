@@ -391,6 +391,12 @@ function CommandService:HandleSlashCommand(addon, input)
         end
         return
 
+    -- Temporary, goes away with Modules/TradeProbe.lua. Not in the help list: it is no player feature.
+    elseif cmd == "tradeprobe" and ns.TradeProbe then
+        local _, sub = addon:GetArgs(input, 2)
+        ns.TradeProbe:HandleCommand(addon, sub)
+        return
+
     elseif cmd == "debug" then
         local _, sub, third = addon:GetArgs(input, 3)
         if not (issecretvalue and issecretvalue(sub)) and sub then

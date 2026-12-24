@@ -48,6 +48,10 @@ Modules\Capabilities.lua
 # ApiSnapshot: /wn caps api diagnostic only; nothing on the login path calls it.
 Modules\ApiSnapshot.lua
 Modules\CharacterProbe.lua
+# TradeProbe: temporary, /wn tradeprobe only, off by default. The trade recorder replaces it.
+Modules\TradeProbe.lua
+Modules\TradeProbe_Mail.lua
+Modules\TradeProbe_Auctions.lua
 # LegacyService: WoW Forever account-wide progression (renown track 2802 + achievement tree).
 Modules\LegacyService.lua
 Config.lua
@@ -101,8 +105,11 @@ Modules\CurrencyCacheService.lua
 Modules\PvECacheService.lua
 Modules\PvECacheService_MythicPlus.lua
 Modules\PvECacheService_Vault.lua
+Modules\PvECacheService_QuestEvents.lua
 Modules\PvECacheService_VaultSelfTest.lua
 Modules\PvPService.lua
+Modules\PvPService_Conquest.lua
+Modules\PvPService_SessionReadings.lua
 Modules\PvPService_SelfTest.lua
 Modules\ItemsCacheService.lua
 Modules\ItemsCacheService_BagPerf.lua
@@ -112,6 +119,9 @@ Modules\ChatMessageService.lua
 
 # Modules (Features)
 Modules\ProfessionService.lua
+Modules\ProfessionService_Readings.lua
+Modules\ProfessionService_Cooldowns.lua
+Modules\ProfessionService_Orders.lua
 Modules\ProfessionService_WeeklyKnowledge.lua
 Modules\ProfessionService_Login.lua
 Modules\ProfessionService_Queries.lua
@@ -307,3 +317,4 @@ Modules\CharacterBankMoneyLogService.lua
 Modules\MailSnapshotService.lua
 Modules\BagLayoutService.lua
 Modules\ExportService.lua
+Modules\ExportService_Readings.lua
