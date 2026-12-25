@@ -1,27 +1,25 @@
 --[[
     Warband Nexus - Characters tab: last known location of a row.
-    It is always in the tooltip of the name and Last Seen cells. It also gets a cell of its own in the space
-    left between the last column and the right rail, on windows wide enough to have some: the other columns
-    never shrink for it.
+    Its column is budgeted with the others in SharedWidgets_CharRow, so it shows at every window width; the full
+    zone name is also in the tooltip of the location, name and Last Seen cells.
 ]]
 local _, ns = ...
 local CharactersUI = assert(ns.CharactersUI, "CharactersUI_RowExtras: load Modules/UI/CharactersUI.lua first")
 local FontManager = ns.FontManager
 local CreateFrame = function(...) return (ns.UI_CreateFrame or _G.CreateFrame)(...) end
 
-local LAYOUT = { gap = 8, locationMin = 90, locationMax = 170, hoverH = 40 }
+local LAYOUT = { hoverH = 40 }
 
 local function ZoneText(char)
     local zone = char.zoneName
     return zone and zone ~= "" and zone or "--"
 end
 
---- Width of the location cell in `free` pixels; 0 = no room.
+--- Width of the location cell with `free` pixels up to the right rail: all of it, within the column's limits.
 ---@return number
 function CharactersUI.ComputeRowLocationWidth(free)
-    local w = free - LAYOUT.gap
-    if w < LAYOUT.locationMin then return 0 end
-    return math.min(w, LAYOUT.locationMax)
+    local col = ns.UI_CHAR_ROW_COLUMNS.location
+    return math.max(col.min, math.min(free - col.spacing, col.max))
 end
 
 local function OnEnter(self)
@@ -55,7 +53,7 @@ end
 
 --- Paint or re-place the location.
 ---@param row Frame a character row whose other columns are laid out
----@param startX number right edge of the last column
+---@param startX number left edge of the location column
 ---@param rowW number
 function CharactersUI.LayoutRowLocation(row, startX, rowW)
     local char = row._wnCharRowChar
@@ -71,15 +69,16 @@ function CharactersUI.LayoutRowLocation(row, startX, rowW)
         text:SetMaxLines(1)
         row.locationText = text
     end
-    text:SetShown(width > 0)
-    if width > 0 then
-        text:ClearAllPoints()
-        text:SetPoint("LEFT", startX + LAYOUT.gap, 0)
-        text:SetWidth(width)
-        text:SetText(ZoneText(char))
-        ns.UI_SetTextColorRole(text, "Normal")
-    end
+    text:ClearAllPoints()
+    text:SetPoint("LEFT", startX, 0)
+    text:SetWidth(width)
+    text:SetText(ZoneText(char))
+    ns.UI_SetTextColorRole(text, "Normal")
 
+    local locationHover = EnsureHover(row, "_wnLocationHover", row)
+    locationHover._wnChar = char
+    locationHover:SetPoint("LEFT", startX, 0)
+    locationHover:SetSize(width, LAYOUT.hoverH)
     local nameHover = EnsureHover(row, "_wnNameHover", row)
     nameHover._wnChar = char
     nameHover:SetPoint("LEFT", ns.UI_GetColumnOffset("name"), 0)

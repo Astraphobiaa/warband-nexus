@@ -193,6 +193,40 @@ do
     end
 end
 
+print("Phase 5: every column fits at every row width, location included (issue 81 follow-up)")
+do
+    local function span(w, spacing) return w > 0 and w + (spacing or 0) or 0 end
+    for _, case in ipairs({ { name = "retail", caps = RETAIL },
+        { name = "forever", caps = setmetatable({ firstAidProfession = true }, { __index = FOREVER }) } }) do
+        local caps = case.caps
+        if case.name == "retail" then caps = setmetatable({ firstAidProfession = false }, { __index = RETAIL }) end
+        local ns = LoadForClient(caps)
+        local c = ns.UI_CHAR_ROW_COLUMNS
+        local floor = ns.UI_ComputeCharactersMinScrollWidth()
+        local worst, narrow, shrunk = math.huge, math.huge, nil
+        for _, guildW in ipairs({ 60, 90, 130, 200, 280 }) do
+            for rowW = floor, floor + 700 do
+                local f = ns.UI_ComputeCharRowFlexColumns(rowW, guildW)
+                -- The chain DrawCharacterRow and ApplyCharacterRowInteriorLayout build.
+                local x = ns.UI_GetColumnOffset("guild") + f.guild + c.guild.spacing + c.mail.total
+                    + span(f.realmType, c.realmType.spacing) + f.itemLevel + c.itemLevel.spacing
+                    + f.gold + c.gold.spacing + f.professions + ns.UI_CharRowProfessionColumnSpacing()
+                    + span(f.skills, c.skills.spacing) + span(f.talents, c.talents.spacing)
+                    + span(f.mythicKey, c.mythicKey.spacing)
+                local free = rowW - ns.UI_GetCharRowRightRailWidth() - ns.UI_CHAR_ROW_RIGHT_MARGIN - x
+                worst = math.min(worst, free - (f.location or 0))
+                narrow = math.min(narrow, f.location or 0)
+                for _, key in ipairs({ "guild", "itemLevel", "gold", "professions", "mythicKey" }) do
+                    if f[key] > 0 and f[key] < (c[key].min or c[key].width) then shrunk = key .. "@" .. rowW end
+                end
+            end
+        end
+        check(worst >= (c.location and c.location.spacing or 8),
+            case.name .. ": the last column never runs under the right rail (tightest gap " .. worst .. " px)")
+        check(narrow >= 80, case.name .. ": the location column is always at least 80 px (got " .. narrow .. ")")
+        eq(shrunk, nil, case.name .. ": no column goes below its minimum")
+    end
+end
 
 print(string.format("\nTotal: %d checks, %d failed", checks, failures))
 if failures > 0 then

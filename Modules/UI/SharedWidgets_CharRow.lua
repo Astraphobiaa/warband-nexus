@@ -49,10 +49,9 @@ local CHAR_ROW_COLUMNS = {
         min = 60,
     },
     level = {
-        width = 82,
+        width = 82, -- fixed: Name and Guild read their offset from its full width
         spacing = 10,
         total = 92,
-        min = 70,   -- "Zzz 150.00%" rested line
     },
     itemLevel = {
         width = 82,
@@ -81,7 +80,6 @@ local CHAR_ROW_COLUMNS = {
         width = 54,
         spacing = 10,
         total = 64,
-        min = 40,
     },
     -- WoW Forever only (see CHAR_ROW_OPTIONAL_COLUMNS). Skills shows how many abilities are
     -- waiting at the trainer; Talents shows points per tab the way a vanilla build is read.
@@ -105,6 +103,14 @@ local CHAR_ROW_COLUMNS = {
         spacing = 15,
         total = 135,
         min = 96,   -- icon + "+10 - AD"
+    },
+    -- Last known zone (CharactersUI_RowExtras). Always shown; takes up to `max` where the row has room.
+    location = {
+        width = 120,
+        spacing = 8,
+        total = 128,
+        min = 80,
+        max = 170,
     },
     mail = {
         width = 36,
@@ -143,7 +149,7 @@ local CHAR_ROW_COLUMN_ORDER = {
     -- Only Guild has a measured width, so everything after it is chained off that rather than
     -- read from this order; see ApplyCharacterRowInteriorLayout.
     "favorite", "faction", "race", "class", "spec", "level", "name", "guild", "mail", "realmType",
-    "itemLevel", "gold", "professions", "skills", "talents", "mythicKey",
+    "itemLevel", "gold", "professions", "skills", "talents", "mythicKey", "location",
     "reorder", "lastSeen", "headerAssign", "tracking", "delete",
 }
 
@@ -221,18 +227,6 @@ local function GetColumnOffset(columnKey)
 end
 
 
-local function GetCharRowTotalWidth()
-    local width = 10
-    for oi = 1, #CHAR_ROW_COLUMN_ORDER do
-        local key = CHAR_ROW_COLUMN_ORDER[oi]
-        if CharRowColumnEnabled(key) then
-            width = width + (key == "professions" and CharRowProfessionColumnTotal()
-                or CHAR_ROW_COLUMNS[key].total)
-        end
-    end
-    return width + 10
-end
-
 --- Name column width.
 ---
 --- This used to widen to 165 px on WoW Forever so "Elementalist Vhorzen" fit on one line. It no
@@ -249,14 +243,6 @@ local function CharRowMythicKeyEnabled()
     return CharRowColumnEnabled("mythicKey")
 end
 ns.UI_CharRowMythicKeyEnabled = CharRowMythicKeyEnabled
-
-local function GetCharRowTotalWidthForGuild(guildColW)
-    local base = GetCharRowTotalWidth()
-    local gCol = CHAR_ROW_COLUMNS.guild or {}
-    local gTot = gCol.total or 145
-    local actual = (guildColW or gCol.width or 130) + (gCol.spacing or 15)
-    return base + math.max(0, actual - gTot)
-end
 
 local CHAR_ROW_RIGHT_MARGIN = 6
 local CHAR_ROW_RIGHT_GAP = 6
@@ -276,40 +262,46 @@ local function GetCharRowRightRailWidth()
         + CHAR_ROW_RIGHT_MARGIN
 end
 
-local function GetCharRowMiddleBlockWidth()
+--- Columns that give width back on a narrow row, each toward its `min`. The rest are fixed.
+local CHAR_ROW_FLEX_ORDER = { "guild", "itemLevel", "gold", "professions", "skills", "talents", "mythicKey", "location" }
+
+--- Fixed-slot professions (WoW Forever, five slots) keep their width: flexing them from the
+--- retail 150/128 numbers shrank the icons to 22-33 px depending on window width while the
+--- Skills / Talents squares and gaps moved with them (2026-11-23).
+local function CharRowFlexColumnMin(key)
+    local col = CHAR_ROW_COLUMNS[key]
+    if key == "professions" and CharRowProfessionColumnWidth() ~= col.width then
+        return CharRowProfessionColumnWidth()
+    end
+    return col.min or col.width
+end
+
+--- Row width at which every column has its ideal width and the last one ends at the right rail.
+--- Same chain as the row paint: fixed offset up to Guild, then widths + gaps, then the rail.
+---@param guildW number
+---@return number
+local function GetCharRowIdealWidth(guildW)
     local c = CHAR_ROW_COLUMNS
-    return (c.level and c.level.total or 97)
-        + (c.itemLevel and c.itemLevel.total or 90)
-        + (c.gold and c.gold.total or 205)
-        + CharRowProfessionColumnTotal()
-        + (CharRowColumnEnabled("realmType") and (c.realmType and c.realmType.total or 66) or 0)
-        + (CharRowColumnEnabled("skills") and (c.skills and c.skills.total or 72) or 0)
-        + (CharRowColumnEnabled("talents") and (c.talents and c.talents.total or 104) or 0)
-        + (CharRowColumnEnabled("mythicKey") and (c.mythicKey and c.mythicKey.total or 135) or 0)
+    local width = GetColumnOffset("guild") + guildW + c.guild.spacing + c.mail.total
+        + c.itemLevel.total + c.gold.total + CharRowProfessionColumnTotal() + c.location.total
+        + GetCharRowRightRailWidth() + CHAR_ROW_RIGHT_MARGIN
+    if CharRowColumnEnabled("realmType") then width = width + c.realmType.total end
+    if CharRowColumnEnabled("skills") then width = width + c.skills.total end
+    if CharRowColumnEnabled("talents") then width = width + c.talents.total end
+    if CharRowColumnEnabled("mythicKey") then width = width + c.mythicKey.total end
+    return width
 end
-
-local function ComputeCharRowGuildColumnWidth(listRowW, measuredGuildW)
-    local guildOffset = GetColumnOffset("guild")
-    local railW = GetCharRowRightRailWidth()
-    local middleW = GetCharRowMiddleBlockWidth()
-    local maxGuild = (listRowW or 800) - guildOffset - middleW - railW - 4
-    local gCol = CHAR_ROW_COLUMNS.guild or {}
-    local measured = measuredGuildW or gCol.width or 130
-    return math.min(measured, math.max(gCol.min or 60, maxGuild))
-end
-
-local CHAR_ROW_FLEX_ORDER = { "level", "itemLevel", "gold", "professions", "skills", "talents", "mythicKey" }
 
 --- Effective column widths for a given row width. At or above the ideal total every column
---- keeps its ideal width; below it, guild compresses first (measured cap), then the flex pool
---- shrinks proportionally toward each column's `min`. Offsets stay chained in the callers.
+--- keeps its ideal width; below it the flex pool shrinks proportionally toward each column's
+--- `min`. Offsets stay chained in the callers.
 ---@param rowW number|nil Row paint width
 ---@param measuredGuildW number|nil Widest guild name measured for the roster
----@return table effWidths { guild, level, itemLevel, gold, professions, mythicKey }
+---@return table effWidths { guild, level, itemLevel, gold, professions, mythicKey, location, ... }
 local function ComputeCharRowFlexColumns(rowW, measuredGuildW)
     local c = CHAR_ROW_COLUMNS
     local out = {
-        guild = ComputeCharRowGuildColumnWidth(rowW, measuredGuildW),
+        guild = measuredGuildW or c.guild.width,
         level = c.level.width,
         itemLevel = c.itemLevel.width,
         gold = c.gold.width,
@@ -318,53 +310,46 @@ local function ComputeCharRowFlexColumns(rowW, measuredGuildW)
         skills = CharRowColumnEnabled("skills") and c.skills.width or 0,
         talents = CharRowColumnEnabled("talents") and c.talents.width or 0,
         mythicKey = CharRowColumnEnabled("mythicKey") and c.mythicKey.width or 0,
+        location = c.location.width,
     }
     if not rowW or rowW < 1 then return out end
-    local deficit = GetCharRowTotalWidthForGuild(out.guild) - rowW
+    local deficit = GetCharRowIdealWidth(out.guild) - rowW
     if deficit <= 0 then return out end
-    -- A collapsed column has no width to give and must not be handed any back: writing
-    -- out[key] unconditionally below would resurrect a hidden column as soon as the row got
-    -- narrow enough to have a deficit.
-    -- Fixed-slot professions (WoW Forever, five slots) keep their width: flexing them from the
-    -- retail 150/128 numbers shrank the icons to 22-33 px depending on window width while the
-    -- Skills / Talents squares and gaps moved with them (2026-11-23).
-    local fixedProf = CharRowProfessionColumnWidth() ~= c.professions.width
+    -- A collapsed column (width 0) has no width to give and must not be handed any back.
     local slack = 0
     for i = 1, #CHAR_ROW_FLEX_ORDER do
         local key = CHAR_ROW_FLEX_ORDER[i]
-        if CharRowColumnEnabled(key) and not (fixedProf and key == "professions") then
-            local col = c[key]
-            slack = slack + math.max(0, col.width - (col.min or col.width))
-        end
+        slack = slack + math.max(0, out[key] - CharRowFlexColumnMin(key))
     end
     if slack <= 0 then return out end
     local ratio = math.min(1, deficit / slack)
     for i = 1, #CHAR_ROW_FLEX_ORDER do
         local key = CHAR_ROW_FLEX_ORDER[i]
-        if CharRowColumnEnabled(key) and not (fixedProf and key == "professions") then
-            local col = c[key]
-            local give = math.max(0, col.width - (col.min or col.width)) * ratio
-            out[key] = math.floor(col.width - give + 0.5)
+        local min = CharRowFlexColumnMin(key)
+        if out[key] > min then
+            -- Rounded down: the widths together never exceed the row.
+            out[key] = math.max(min, math.floor(out[key] - (out[key] - min) * ratio))
         end
     end
     return out
 end
 
+--- Guild column width alone (same resolver, so it cannot disagree with the row).
+local function ComputeCharRowGuildColumnWidth(listRowW, measuredGuildW)
+    return ComputeCharRowFlexColumns(listRowW or 800, measuredGuildW).guild
+end
+
+--- Narrowest row on which no column runs under the right rail.
 local function GetCharRowTotalWidthAtMinimums()
-    local width = 10
-    for oi = 1, #CHAR_ROW_COLUMN_ORDER do
-        local key = CHAR_ROW_COLUMN_ORDER[oi]
+    local width = GetCharRowIdealWidth(CHAR_ROW_COLUMNS.guild.width)
+    for i = 1, #CHAR_ROW_FLEX_ORDER do
+        local key = CHAR_ROW_FLEX_ORDER[i]
         if CharRowColumnEnabled(key) then
-            local col = CHAR_ROW_COLUMNS[key]
-            if key == "professions" then
-                width = width + CharRowProfessionColumnTotal()
-            else
-                local w = (col.min or col.width) + (col.spacing or 0)
-                width = width + math.min(col.total, w)
-            end
+            local ideal = key == "professions" and CharRowProfessionColumnWidth() or CHAR_ROW_COLUMNS[key].width
+            width = width - (ideal - CharRowFlexColumnMin(key))
         end
     end
-    return width + 10
+    return width
 end
 
 local function ComputeCharactersMinScrollWidth(_addon, _guildColW)
