@@ -294,6 +294,12 @@ local EMPTY_STATE_CONFIG = {
         titleFallback = "No Legacy data yet",
         descFallback = "Legacy progress is read a few seconds after login.\nLog in on WoW Forever to load your Legacy points and challenges.",
     },
+    pastExpansions = {
+        titleKey = "PASTEXP_EMPTY_TITLE",
+        descKey = "PASTEXP_EMPTY_DESC",
+        titleFallback = "No tracked characters",
+        descFallback = "Log in to a character and track it to record its past expansion progress.",
+    },
     professions = {
         titleFallback = "No profession data",
         descKey = "NO_PROFESSIONS_DATA",
@@ -320,6 +326,7 @@ local EMPTY_STATE_ICON_KEYS = {
     gear = "cuirass", gear_filter = "cuirass",
     professions = "anvil",
     legacy = "trophy",
+    pastExpansions = "compass",
 }
 
 local SEARCH_EMPTY_TAB_KEY = "search"

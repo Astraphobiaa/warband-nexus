@@ -686,7 +686,7 @@ function M.GetLauncherLeftClickLookup()
 end
 
 --- Main tabs that only exist where a capability is on (mirrors UI_MainShell TAB_CAPABILITY).
-local LAUNCHER_TAB_FEATURE = { pve = "pveTab", professions = "professionsTab", legacy = "legacy" }
+local LAUNCHER_TAB_FEATURE = { pve = "pveTab", professions = "professionsTab", legacy = "legacy", pastExpansions = "pastExpansions" }
 
 --- False when the action leads to a system this client does not have (Forever: Vault Tracker,
 --- the PvE tab). Menu rows, left-click choices and Settings checkboxes all skip those.

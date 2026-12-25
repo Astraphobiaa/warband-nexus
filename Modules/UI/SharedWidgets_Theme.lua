@@ -1555,6 +1555,7 @@ ns.UI_MAIN_TAB_ORDER = ns.UI_MAIN_TAB_ORDER or {
     "collections",
     "plans",
     "legacy",  -- WoW Forever only: built only where the "legacy" capability is on
+    "pastExpansions",  -- Retail only, labelled "Legacy": past-expansion progress per character
     "stats",
 }
 

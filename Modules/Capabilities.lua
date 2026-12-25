@@ -58,6 +58,7 @@ local FEATURES = {
     "tryCounterRetailSources", -- Try Counter drop sources from every expansion + boss-kill statistics
     "worldQuests",         -- Set Alert quest picker: world quests + content events of the modern zones
     "specializations",     -- class specs (Havoc, Holy, ...) with a role: the Characters Spec column
+    "pastExpansions",      -- Retail Legacy tab: covenants, garrisons, order halls, Heart of Azeroth, artifacts
 }
 
 local caps = {}
@@ -221,6 +222,8 @@ local FOREVER_SUPPORT = {
     -- GetSpecializationInfo is retail-only and no spec ID is ever stored here, so the Characters
     -- Spec column would be an empty strip.
     specializations     = false,
+    -- Covenants, garrisons, order halls, azerite and artifacts are all post-vanilla systems.
+    pastExpansions      = false,
     -- renown is deliberately absent: GetMajorFactionIDs returned table(2) on Forever. Until it
     -- is known whether those are real factions or leftover Mainline client data, renown stays
     -- on -- hiding a working panel is worse than showing an empty one.

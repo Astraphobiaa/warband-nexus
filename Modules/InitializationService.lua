@@ -509,6 +509,9 @@ function InitializationService:InitializeBackgroundServices(addon)
             if addon and addon.InitializeBagLayoutService then
                 addon:InitializeBagLayoutService()
             end
+            if addon and addon.InitializePastExpansionsService then
+                addon:InitializePastExpansionsService()
+            end
         end, "BankMoneyServices")
     end)
     

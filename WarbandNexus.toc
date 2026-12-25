@@ -334,5 +334,10 @@ Modules\WarbandBankDepositService.lua
 Modules\CharacterBankMoneyLogService.lua
 Modules\MailSnapshotService.lua
 Modules\BagLayoutService.lua
+# Retail Legacy tab (past expansions): API readers -> DB service -> view model -> view
+Modules\PastExpansionsReaders.lua
+Modules\PastExpansionsService.lua
+Modules\PastExpansionsViewModel.lua
+Modules\UI\PastExpansionsUI.lua
 Modules\ExportService.lua
 Modules\ExportService_Readings.lua

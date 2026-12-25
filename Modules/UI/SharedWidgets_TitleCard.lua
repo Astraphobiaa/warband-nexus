@@ -39,6 +39,7 @@ local TAB_REGISTRY_ICON_KEYS = {
     pvp = "pvp",
     stats = "bar_chart",
     legacy = "trophy",
+    pastExpansions = "compass",
     collections = "book",
     professions = "anvil",
     gear = "cuirass",

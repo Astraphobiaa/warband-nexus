@@ -537,6 +537,7 @@ function ns.UI_RefreshRouter.RegisterMainShellListeners(ctx)
         end
         if tab ~= "chars" and tab ~= "stats" and tab ~= "gear" then return end
         if payload and payload.dataType == "bagLayout" then return end -- shown on Bank > Bag Sizes only
+        if payload and payload.dataType == "pastExpansions" then return end -- shown on the Legacy tab only
         -- Character sheet saved (DataService "stats"): only the Gear stats card shows it.
         if payload and payload.dataType == "stats" then
             if tab == "gear" and WarbandNexus.ScheduleGearSideCardRefresh then

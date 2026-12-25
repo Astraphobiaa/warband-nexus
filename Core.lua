@@ -194,6 +194,7 @@ local defaults = {
             professions = true,  -- Profession tracking and companion window
             gear = true,         -- Gear management tab
             collections = true,  -- Collections (mounts, pets, toys) tab
+            pastExpansions = true, -- Legacy tab (past-expansion progress per character)
             tryCounter = true,   -- Automatic try counter for drop attempts
         },
         

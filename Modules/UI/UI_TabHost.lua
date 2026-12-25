@@ -60,7 +60,7 @@ local WarbandNexus = ns.WarbandNexus
 local TRACKED_ONLY_TABS = {
     items = true, pve = true, pvp = true, reputations = true,
     currency = true, professions = true, gear = true, collections = true,
-    plans = true, stats = true,
+    plans = true, stats = true, pastExpansions = true,
 }
 
 local function PopulateContentBody(self, forceRepaint)
@@ -361,6 +361,9 @@ local function PopulateContentBody(self, forceRepaint)
     elseif tab == "legacy" then
         -- Account-wide (db.global.legacy): no tracked-character gate.
         height = self.DrawLegacyTab and self:DrawLegacyTab(scrollChild) or 200
+    elseif tab == "pastExpansions" then
+        -- Not in WarbandNexus_Forever.toc (gated off there too).
+        height = self.DrawPastExpansionsTab and self:DrawPastExpansionsTab(scrollChild) or 200
     elseif tab == "professions" and not self.DrawProfessionsTab then
         height = 200
     elseif tab == "professions" then

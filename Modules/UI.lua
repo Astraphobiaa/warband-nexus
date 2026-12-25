@@ -105,6 +105,7 @@ local MAIN_TAB_ORDER = ns.UI_MAIN_TAB_ORDER or {
     "collections",
     "plans",
     "legacy",  -- WoW Forever only: built only where the "legacy" capability is on
+    "pastExpansions",  -- Retail only, labelled "Legacy": past-expansion progress per character
     "stats",
 }
 
@@ -1548,7 +1549,7 @@ end
 --- A tab can be missing on this client (Legacy is Forever-only, Professions is hidden there),
 --- and the saved lastTab does not know that. Opening onto one would show content with no nav
 --- button to leave it, so an unavailable key falls back to Characters.
-local TAB_OPEN_CAPABILITY = { professions = "professionsTab", pve = "pveTab", legacy = "legacy" }
+local TAB_OPEN_CAPABILITY = { professions = "professionsTab", pve = "pveTab", legacy = "legacy", pastExpansions = "pastExpansions" }
 local function MainTabAvailable(tabKey)
     local capKey = TAB_OPEN_CAPABILITY[tabKey]
     if not capKey then return true end
@@ -1821,6 +1822,7 @@ local TAB_TO_MODULE = {
     gear = "gear",
     collections = "collections",
     plans = "plans",
+    pastExpansions = "pastExpansions",
 }
 
 local function IsTabModuleEnabled(key)

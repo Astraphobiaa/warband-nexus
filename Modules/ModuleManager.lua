@@ -226,11 +226,11 @@ end
 
 -- Profile switch support (2026-10-22; called from Core OnInitialize / OnProfileChanged).
 -- Module keys (Settings > Modules) and the ModuleManager setter that owns each one's side effects
--- (PvP event registration, recharge timer, PvE loading state). gear / collections have no setter:
+-- (PvP event registration, recharge timer, PvE loading state). gear / collections / pastExpansions have no setter:
 -- their listeners act on WN_MODULE_TOGGLED alone.
 local MODULE_ENABLE_KEYS = {
     "currencies", "reputations", "items", "storage", "pve", "pvp",
-    "plans", "professions", "gear", "collections", "tryCounter",
+    "plans", "professions", "gear", "collections", "tryCounter", "pastExpansions",
 }
 local MODULE_ENABLE_SETTERS = {
     currencies = "SetCurrencyModuleEnabled",

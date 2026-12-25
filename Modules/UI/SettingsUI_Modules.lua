@@ -177,6 +177,15 @@ function ns.SettingsUI.AppendModulesPanel(ctx)
                 end,
             },
         }
+        if WarbandNexus:SupportsFeature("pastExpansions") then
+            moduleOptions[#moduleOptions + 1] = {
+                key = "pastExpansions",
+                label = (ns.L and ns.L["TAB_LEGACY"]) or "Legacy",
+                tooltip = (ns.L and ns.L["PASTEXP_MODULE_DESC"]) or "Track covenants, garrisons, order halls, the Heart of Azeroth and artifacts for each character. Disabling stops all reads for this tab.",
+                get = function() return WarbandNexus.db.profile.modulesEnabled.pastExpansions ~= false end,
+                set = function(value) WarbandNexus:SetModuleEnabled("pastExpansions", value) end,
+            }
+        end
 
         cy = CreateCheckboxGrid(inner, moduleOptions, cy, iw)
 

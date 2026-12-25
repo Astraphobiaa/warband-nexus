@@ -79,6 +79,11 @@ RETAIL_ONLY = (
     r"Modules\GoldManagementService.lua",
     r"Modules\WarbandBankDepositService.lua",
     r"Modules\CharacterBankMoneyLogService.lua",
+    # Retail Legacy tab (covenants, garrisons, order halls, azerite, artifacts)
+    r"Modules\PastExpansionsReaders.lua",
+    r"Modules\PastExpansionsService.lua",
+    r"Modules\PastExpansionsViewModel.lua",
+    r"Modules\UI\PastExpansionsUI.lua",
 )
 
 HEADER = (

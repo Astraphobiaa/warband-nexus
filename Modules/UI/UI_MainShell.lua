@@ -1095,6 +1095,7 @@ function ns.UIShell.CreateMainWindow(self)
         collections = (ns.L and ns.L["TAB_COLLECTIONS"]) or "Collections",
         plans       = (ns.L and ns.L["TAB_PLANS"]) or "To-Do",
         legacy      = (ns.L and ns.L["TAB_LEGACY"]) or "Legacy",
+        pastExpansions = (ns.L and ns.L["TAB_LEGACY"]) or "Legacy",
         stats       = (ns.L and ns.L["TAB_STATISTICS"]) or "Statistics",
         about       = (ns.L and ns.L["SETTINGS_PANEL_ABOUT"]) or "About",
     }
@@ -1107,7 +1108,7 @@ function ns.UIShell.CreateMainWindow(self)
         -- Legacy is WoW Forever only. On retail the button is not built at all, so the nav keeps
         -- its shape instead of carrying a tab that opens an empty page.
         -- A tab whose whole data model is missing on this client is not built at all.
-        local TAB_CAPABILITY = { professions = "professionsTab", pve = "pveTab", legacy = "legacy" }
+        local TAB_CAPABILITY = { professions = "professionsTab", pve = "pveTab", legacy = "legacy", pastExpansions = "pastExpansions" }
         local capKey = TAB_CAPABILITY[key]
         local skipTab = capKey and WarbandNexus.SupportsFeature
             and not WarbandNexus:SupportsFeature(capKey)

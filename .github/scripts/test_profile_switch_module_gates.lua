@@ -132,7 +132,7 @@ function WarbandNexus:ResetStorageTreeExpandState() end
 assert(Extract("Core.lua", "OnProfileChanged", WarbandNexus, ns))
 
 local MODULE_KEYS = { "currencies", "reputations", "items", "storage", "pve", "pvp",
-    "plans", "professions", "gear", "collections", "tryCounter" }
+    "plans", "professions", "gear", "collections", "tryCounter", "pastExpansions" }
 local moduleDefaults = {}
 for i = 1, #MODULE_KEYS do moduleDefaults[MODULE_KEYS[i]] = true end
 

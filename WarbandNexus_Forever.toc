@@ -308,5 +308,6 @@ Modules\UI\UI_TabHost.lua
 # Gold & Bank Management (MUST load after UI modules)
 Modules\MailSnapshotService.lua
 Modules\BagLayoutService.lua
+# Retail Legacy tab (past expansions): API readers -> DB service -> view model -> view
 Modules\ExportService.lua
 Modules\ExportService_Readings.lua

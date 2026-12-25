@@ -193,7 +193,7 @@ function ns.UI_PaintAboutContent(parent, innerWidth, opts)
     local CARD_TITLE_GAP = 8
     -- Tabs this client does not have (Forever: PvE, Professions) get no card; Legacy exists only
     -- there (same capability keys as UI_MainShell's TAB_CAPABILITY).
-    local FEATURE_TAB_CAPABILITY = { pve = "pveTab", professions = "professionsTab", legacy = "legacy" }
+    local FEATURE_TAB_CAPABILITY = { pve = "pveTab", professions = "professionsTab", legacy = "legacy", pastExpansions = "pastExpansions" }
     local function AvailableFeatures(items)
         local out = {}
         for i = 1, #items do
@@ -450,6 +450,7 @@ function ns.UI_PaintAboutContent(parent, innerWidth, opts)
         { tab = "plans", title = (ns.L and ns.L["INFO_TAB_PLANS"]) or "To-Do", desc = (ns.L and ns.L["PLANS_DESC"]) or "Track uncollected mounts, pets, toys, and achievements. Add goals, view drop sources, and monitor try counts. Access via /wn plan or minimap icon." },
         { tab = "stats", title = (ns.L and ns.L["INFO_TAB_STATISTICS"]) or "Statistics", desc = (ns.L and ns.L["STATISTICS_DESC"]) or "View achievement points, mount/pet/toy/illusion/title collection progress, unique pet count, and bag/bank usage statistics." },
         { tab = "legacy", title = (ns.L and ns.L["TAB_LEGACY"]) or "Legacy", desc = (ns.L and ns.L["LEGACY_SUBTITLE"]) or "Account-wide Legacy points, reward tiers and challenges" },
+        { tab = "pastExpansions", title = (ns.L and ns.L["TAB_LEGACY"]) or "Legacy", desc = (ns.L and ns.L["PASTEXP_INFO_DESC"]) or "See past expansion progress for every character: covenants, garrisons, order halls, the Heart of Azeroth and artifacts." },
     })
 
     AddDivider()
