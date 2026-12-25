@@ -44,7 +44,11 @@
       - guaranteed: optional; 100% drop, no try count
       - repeatable: optional; resets try count on obtain
       - yields: optional; for "item" that leads to mount/pet (e.g. egg -> mount)
-      - statisticIds: on the NPC array and/or per drop row — list every WoW Statistics column that counts
+      - collectedQuestID: optional; quest that flags the drop as learned (drakewatcher manuscripts)
+      - covenantID: optional; Shadowlands covenant the drop is limited to (1 Kyrian .. 4 Necrolord)
+      - pickpocket: optional; only pickpocketing gives it, kills are not attempts
+      - statisticIds, dropDifficulty, difficultyIDs: per source row or per drop. A row's value is stamped
+        on each of its drops while merging; the merged per-NPC array holds none. statisticIds: list every WoW Statistics column that counts
         toward kills (GetStatistic achievement IDs). Verified against wago.tools Achievement DB2
         build 12.0.1.65617 where noted. In-game: /dump GetStatistic(id) after a kill.
         kills/attempts for that source (LFR, Normal, Heroic, Mythic, legacy 10/25, etc.). Same mount from
@@ -63,22 +67,30 @@ local ADDON_NAME, ns = ...
 -- 12.1.5 removed the global item/coin fallbacks; bind the namespaced APIs.
 local GetItemInfo = C_Item.GetItemInfo
 
+-- AQ40 trash (six mob types share one table)
+local _qirajiCrystals = {
+    { type = "mount", itemID = 21218, name = "Blue Qiraji Resonating Crystal" },
+    { type = "mount", itemID = 21323, name = "Green Qiraji Resonating Crystal" },
+    { type = "mount", itemID = 21324, name = "Yellow Qiraji Resonating Crystal" },
+    { type = "mount", itemID = 21321, name = "Red Qiraji Resonating Crystal" },
+}
+
 -- BfA "Zone Drop" mounts - shared drop tables (referenced by multiple NPC entries)
 -- These mounts drop from specific mob factions within a zone, NOT every mob.
 --
 -- Cross-check: community-maintained BfA mount datasets (baseline npcs={} per itemId) and
 -- third-party "dropped by" listings (often larger: shared loot templates, phasing, creature templates).
 local _duneScavenger = {
-    { type = "mount", itemID = 163576, name = "Captured Dune Scavenger", repeatable = true },
+    { type = "mount", itemID = 163576, name = "Captured Dune Scavenger" },
 }
 local _terrifiedPackMule = {
-    { type = "mount", itemID = 163574, name = "Chewed-On Reins of the Terrified Pack Mule", repeatable = true },
+    { type = "mount", itemID = 163574, name = "Chewed-On Reins of the Terrified Pack Mule" },
 }
 local _bloodfeaster = {
-    { type = "mount", itemID = 163575, name = "Reins of a Tamed Bloodfeaster", repeatable = true },
+    { type = "mount", itemID = 163575, name = "Reins of a Tamed Bloodfeaster" },
 }
 local _goldenmane = {
-    { type = "mount", itemID = 163573, name = "Goldenmane's Reins", repeatable = true },
+    { type = "mount", itemID = 163573, name = "Goldenmane's Reins" },
 }
 
 -- TWW "Isle of Dorn" Crackling Shard - shared drop table (17 rares, â‰¥1% drop rate)
@@ -114,8 +126,27 @@ local _mechagonPeacekeeper = {
 }
 
 -- Dawn of the Infinite (Mythic megadungeon) — Deios mount; no DotI Mythic Deios kill statistic in DB2.
+-- The item turns into one unlearned dungeon mount (AllTheThings), so it has no journal entry itself.
 local _quantumCourser = {
-    { type = "mount", itemID = 208216, name = "Reins of the Quantum Courser" },
+    { type = "item", itemID = 208216, name = "Reins of the Quantum Courser", repeatable = true,
+      yields = {
+          { type = "mount", itemID = 68823, name = "Armored Razzashi Raptor" },
+          { type = "mount", itemID = 186638, name = "Cartel Master's Gearglider" },
+          { type = "mount", itemID = 13335, name = "Deathcharger's Reins" },
+          { type = "mount", itemID = 181819, name = "Marrowfang's Reins" },
+          { type = "mount", itemID = 168826, name = "Mechagon Peacekeeper" },
+          { type = "mount", itemID = 142236, name = "Midnight's Eternal Reins" },
+          { type = "mount", itemID = 159921, name = "Mummified Raptor Skull" },
+          { type = "mount", itemID = 44151, name = "Reins of the Blue Proto-Drake" },
+          { type = "mount", itemID = 63040, name = "Reins of the Drake of the North Wind" },
+          { type = "mount", itemID = 32768, name = "Reins of the Raven Lord" },
+          { type = "mount", itemID = 63043, name = "Reins of the Vitreous Stone Drake" },
+          { type = "mount", itemID = 159842, name = "Sharkbait's Favorite Crackers" },
+          { type = "mount", itemID = 35513, name = "Swift White Hawkstrider" },
+          { type = "mount", itemID = 68824, name = "Swift Zulian Panther" },
+          { type = "mount", itemID = 160829, name = "Underrot Crawg Harness" },
+      },
+    },
 }
 
 -- Return to Karazhan secret boss (loot-miss only; no per-boss kill statistic).
@@ -380,8 +411,11 @@ ns.CollectibleSourceDB = {
         { sourceType = "lockout_quest", npcID = 248700, questID = 94462 },  -- Abysslick
         { sourceType = "lockout_quest", npcID = 248068, questID = 94460 },  -- Nullspiral
         { sourceType = "lockout_quest", npcID = 248823, questID = 94463 },  -- Blackcore
+        -- Faction variants of one rare (shared quest). These two do drop the Voidstorm mounts.
         { sourceType = "lockout_quest", npcID = 257199, questID = 94461 },  -- Hardin Steellock (Horde)
-        { sourceType = "lockout_quest", npcID = 257231, questID = 94461 },  -- Gar'chak Skullcleave (Alliance, shared quest)
+        { sourceType = "lockout_quest", npcID = 257231, questID = 94461 },  -- Gar'chak Skullcleave (Alliance)
+        { sourceType = "world_rare", npcID = 257199, drops = _voidstormRareMounts },
+        { sourceType = "world_rare", npcID = 257231, drops = _voidstormRareMounts },
 
         -- MIDNIGHT 12.1 — The Coiled Isle daily rares ("Coiled to Strike").
         -- npcIDs + tracking questIDs from zarillion/handynotes-plugins coiled_isles.lua (2026-08-18);
@@ -418,7 +452,7 @@ ns.CollectibleSourceDB = {
         -- World Rares
         { sourceType = "world_rare", npcID = 180978,
           -- Hirukon (Zereth Mortis, summoned via Aurelid Lure from Strange Goop)
-          drops = { { type = "mount", itemID = 187676, name = "Deepstar Polyp" } },
+          drops = { { type = "mount", itemID = 187676, name = "Deepstar Polyp", guaranteed = true } },
         },
 
         -- Game Objects (chests / post-boss caches)
@@ -435,7 +469,7 @@ ns.CollectibleSourceDB = {
         { sourceType = "object", objectID = 210220,  -- Elementium Fragment (Dragon Soul - post-Deathwing chest)
           drops = {
               { type = "mount", itemID = 77067, name = "Reins of the Blazing Drake" },
-              { type = "mount", itemID = 77069, name = "Life-Binder's Handmaiden" },
+              { type = "mount", itemID = 77069, name = "Life-Binder's Handmaiden", dropDifficulty = "Heroic" },
           },
         },
         -- MoP
@@ -444,8 +478,7 @@ ns.CollectibleSourceDB = {
         },
         -- Shadowlands
         { sourceType = "object", objectID = 369898,  -- Domination-Etched Treasure Cache (Sanctum of Domination, post-Sylvanas)
-          -- Chest spawns on every difficulty; the mount is Mythic-only, so gate the drop itself
-          -- (object rows have no NPC-level dropDifficulty channel in MergeDropArray).
+          -- Chest spawns on every difficulty; the mount is Mythic-only.
           drops = { { type = "mount", itemID = 186642, name = "Vengeance's Reins", dropDifficulty = "Mythic" } },
         },
         -- Dragonflight
@@ -470,15 +503,16 @@ ns.CollectibleSourceDB = {
         { sourceType = "fishing", mapIDs = { 885, 830, 882 },  -- Antoran Wastes, Krokuun, Mac'Aree
           drops = { { type = "mount", itemID = 152912, name = "Pond Nettle" } },
         },
-        -- BfA zones - Great Sea Ray (BoE, repeatable)
+        -- BfA zones - Great Sea Ray (BoE)
         { sourceType = "fishing",
           mapIDs = { 896, 895, 942, 862, 863, 864, 1462 },  -- Drustvar, Tiragarde Sound, Stormsong Valley, Zuldazar, Nazmir, Vol'dun, Mechagon Island
-          drops = { { type = "mount", itemID = 163131, name = "Great Sea Ray", repeatable = true } },
+          drops = { { type = "mount", itemID = 163131, name = "Great Sea Ray" } },
         },
         -- Zereth Mortis (Shadowlands 9.2) - Strange Goop (BoE, extremely rare ~0.04%)
         -- Fishing material for Deepstar Aurelid mount via Hirukon summon chain.
         { sourceType = "fishing", mapID = 1970,
-          drops = { { type = "item", itemID = 187662, name = "Strange Goop", repeatable = true } },
+          drops = { { type = "item", itemID = 187662, name = "Strange Goop", repeatable = true,
+                      yields = { { type = "mount", itemID = 187676, name = "Deepstar Polyp" } } } },
         },
 
         -- Containers
@@ -620,22 +654,28 @@ ns.CollectibleSourceDB = {
         { sourceType = "container", containerItemID = 267299,  -- Slayer's Duellum Trove (Voidstorm paragon cache)
           drops = { { type = "mount", itemID = 257176, name = "Duskbrute Harrower" } },
         },
-        { sourceType = "container", containerItemID = 267300,  -- Victorious Stormarion Pinnacle Cache
+        { sourceType = "container", containerItemID = 260940,  -- Victorious Stormarion Pinnacle Cache (Midnight Season 1)
           drops = {
               { type = "mount", itemID = 257180, name = "Reins of the Contained Stormarion Defender" },
-              { type = "pet",   itemID = 257178, name = "Kai" },
+              { type = "pet",   itemID = 265030, name = "Kai" },
           },
         },
         { sourceType = "container", containerItemID = 268485,  -- Victorious Stormarion Pinnacle Cache (Midnight Preseason)
           drops = {
               { type = "mount", itemID = 257180, name = "Reins of the Contained Stormarion Defender" },
-              { type = "pet",   itemID = 257178, name = "Kai" },
+              { type = "pet",   itemID = 265030, name = "Kai" },
+          },
+        },
+        { sourceType = "container", containerItemID = 279526,  -- Victorious Stormarion Pinnacle Cache (Midnight Season 2)
+          drops = {
+              { type = "mount", itemID = 257180, name = "Reins of the Contained Stormarion Defender" },
+              { type = "pet",   itemID = 265030, name = "Kai" },
           },
         },
         { sourceType = "container", containerItemID = 260979,  -- Victorious Stormarion Cache (blue/uncommon weekly)
           drops = {
               { type = "mount", itemID = 257180, name = "Reins of the Contained Stormarion Defender" },
-              { type = "pet",   itemID = 257178, name = "Kai" },
+              { type = "pet",   itemID = 265030, name = "Kai" },
           },
         },
         -- Holiday Containers
@@ -645,8 +685,6 @@ ns.CollectibleSourceDB = {
           drops = {
               { type = "mount", itemID = 50250,  name = "Big Love Rocket" },
               { type = "mount", itemID = 235658, name = "Spring Butterfly" },
-              { type = "mount", itemID = 210976, name = "X-45 Heartbreaker" },
-              { type = "mount", itemID = 235823, name = "Love Witch's Sweeper" },
           },
         },
         { sourceType = "container", containerItemID = 209024,  -- Loot-Filled Pumpkin (Hallow's End - modern retail)
@@ -719,6 +757,11 @@ ns.CollectibleSourceDB = {
           drops = { { type = "mount", itemID = 13335, name = "Deathcharger's Reins" } },
           statisticIds = { 1097 },
         },
+        { sourceType = "instance_boss", npcID = 45412,  -- Lord Aurius Rivendare (the retail Stratholme boss)
+          drops = { { type = "mount", itemID = 13335, name = "Deathcharger's Reins" } },
+          statisticIds = { 1097 },
+        },
+        { sourceType = "encounter", encounterID = 484, npcIDs = { 10440, 45412 } },
         -- Original (vanilla) Zul'Gurub, as WoW Forever runs it. Retail ZG is the Cataclysm rebuild
         -- (rows below: Mandokir 52151, Kilnara 52059), so these only load on Forever.
         -- warcraft.wiki.gg: item 19872 <- Bloodlord Mandokir 11382, item 19902 <- High Priest Thekal 14509.
@@ -730,52 +773,22 @@ ns.CollectibleSourceDB = {
         },
         -- AQ40 Trash Mobs
         { sourceType = "npc", npcID = 15246,  -- Qiraji Mindslayer (AQ40)
-          drops = {
-              { type = "mount", itemID = 21218, name = "Yellow Qiraji Resonating Crystal" },
-              { type = "mount", itemID = 21219, name = "Blue Qiraji Resonating Crystal" },
-              { type = "mount", itemID = 21220, name = "Green Qiraji Resonating Crystal" },
-              { type = "mount", itemID = 21321, name = "Red Qiraji Resonating Crystal" },
-          },
+          drops = _qirajiCrystals,
         },
         { sourceType = "npc", npcID = 15317,  -- Qiraji Champion (AQ40)
-          drops = {
-              { type = "mount", itemID = 21218, name = "Yellow Qiraji Resonating Crystal" },
-              { type = "mount", itemID = 21219, name = "Blue Qiraji Resonating Crystal" },
-              { type = "mount", itemID = 21220, name = "Green Qiraji Resonating Crystal" },
-              { type = "mount", itemID = 21321, name = "Red Qiraji Resonating Crystal" },
-          },
+          drops = _qirajiCrystals,
         },
         { sourceType = "npc", npcID = 15247,  -- Vekniss Stinger (AQ40)
-          drops = {
-              { type = "mount", itemID = 21218, name = "Yellow Qiraji Resonating Crystal" },
-              { type = "mount", itemID = 21219, name = "Blue Qiraji Resonating Crystal" },
-              { type = "mount", itemID = 21220, name = "Green Qiraji Resonating Crystal" },
-              { type = "mount", itemID = 21321, name = "Red Qiraji Resonating Crystal" },
-          },
+          drops = _qirajiCrystals,
         },
         { sourceType = "npc", npcID = 15311,  -- Anubisath Sentinel (AQ40)
-          drops = {
-              { type = "mount", itemID = 21218, name = "Yellow Qiraji Resonating Crystal" },
-              { type = "mount", itemID = 21219, name = "Blue Qiraji Resonating Crystal" },
-              { type = "mount", itemID = 21220, name = "Green Qiraji Resonating Crystal" },
-              { type = "mount", itemID = 21321, name = "Red Qiraji Resonating Crystal" },
-          },
+          drops = _qirajiCrystals,
         },
         { sourceType = "npc", npcID = 15249,  -- Vekniss Wasp (AQ40)
-          drops = {
-              { type = "mount", itemID = 21218, name = "Yellow Qiraji Resonating Crystal" },
-              { type = "mount", itemID = 21219, name = "Blue Qiraji Resonating Crystal" },
-              { type = "mount", itemID = 21220, name = "Green Qiraji Resonating Crystal" },
-              { type = "mount", itemID = 21321, name = "Red Qiraji Resonating Crystal" },
-          },
+          drops = _qirajiCrystals,
         },
         { sourceType = "npc", npcID = 15310,  -- Vekniss Hive Crawler (AQ40)
-          drops = {
-              { type = "mount", itemID = 21218, name = "Yellow Qiraji Resonating Crystal" },
-              { type = "mount", itemID = 21219, name = "Blue Qiraji Resonating Crystal" },
-              { type = "mount", itemID = 21220, name = "Green Qiraji Resonating Crystal" },
-              { type = "mount", itemID = 21321, name = "Red Qiraji Resonating Crystal" },
-          },
+          drops = _qirajiCrystals,
         },
 
         -- THE BURNING CRUSADE
@@ -896,7 +909,8 @@ ns.CollectibleSourceDB = {
         { sourceType = "instance_boss", npcID = 56173,  -- Madness of Deathwing (Dragon Soul)
           drops = {
               { type = "mount", itemID = 77067, name = "Reins of the Blazing Drake" },
-              { type = "mount", itemID = 77069, name = "Life-Binder's Handmaiden", dropDifficulty = "Heroic" },
+              { type = "mount", itemID = 77069, name = "Life-Binder's Handmaiden", dropDifficulty = "Heroic",
+                statisticIds = { 6168 } },  -- Heroic kills only; 6167 counts Normal
           },
           statisticIds = { 6167, 6168 },
         },
@@ -1007,11 +1021,10 @@ ns.CollectibleSourceDB = {
           dropDifficulty = "Mythic",
         },
         { sourceType = "encounter", encounterID = 2291, npcIDs = { 155157, 150190 } },     -- HK-8 Aerial Oppression Unit
-        { sourceType = "instance_boss", npcID = 198933,  -- Chrono-Lord Deios (Dawn of the Infinite Mythic)
-          drops = _quantumCourser,
-          dropDifficulty = "Mythic",
-        },
-        { sourceType = "encounter", encounterID = 2673, npcIDs = { 198933 } },             -- Chrono-Lord Deios (Dawn of the Infinite)
+        -- Chrono-Lord Deios (Dawn of the Infinite Mythic). 199000: AllTheThings + Rarity, 209892: warcraft.wiki.gg.
+        { sourceType = "instance_boss", npcID = 199000, drops = _quantumCourser, dropDifficulty = "Mythic" },
+        { sourceType = "instance_boss", npcID = 209892, drops = _quantumCourser, dropDifficulty = "Mythic" },
+        { sourceType = "encounter", encounterID = 2673, npcIDs = { 199000, 209892 } },
         { sourceType = "instance_boss", npcID = 126983,  -- Harlan Sweete (Freehold Mythic)
           drops = _sharkbaitCrackers,
           statisticIds = { 12752 },
@@ -1306,13 +1319,13 @@ ns.CollectibleSourceDB = {
         { sourceType = "lockout_quest", npcID = 200584, questID = 73111 },  -- Vraken the Hunter
         { sourceType = "lockout_quest", npcID = 200600, questID = 73117 },  -- Reisa the Drowned
         { sourceType = "lockout_quest", npcID = 200610, questID = 73118 },  -- Duzalgor
-        { sourceType = "lockout_quest", npcID = 200681, questID = 74341 },  -- Bonesifter Marwak
-        { sourceType = "lockout_quest", npcID = 200717, questID = 74342 },  -- Galakhad
+        { sourceType = "lockout_quest", npcID = 200681, questID = 73150 },  -- Bonesifter Marwak
+        { sourceType = "lockout_quest", npcID = 200717, questID = 73152 },  -- Galakhad
         { sourceType = "lockout_quest", npcID = 200721, questID = 73154 },  -- Grugoth the Hullcrusher
         { sourceType = "lockout_quest", npcID = 200885, questID = 73222 },  -- Lady Shaz'ra
         { sourceType = "lockout_quest", npcID = 200904, questID = 73229 },  -- Veltrax
         { sourceType = "lockout_quest", npcID = 200911, questID = 73225 },  -- Volcanakk
-        { sourceType = "lockout_quest", npcID = 200956, questID = 74349 },  -- Ookbeard
+        { sourceType = "lockout_quest", npcID = 200956, questID = 73366 },  -- Ookbeard
         { sourceType = "lockout_quest", npcID = 200960, questID = 73367 },  -- Warden Entrix
         { sourceType = "lockout_quest", npcID = 200978, questID = 73385 },  -- Pyrachniss
         { sourceType = "lockout_quest", npcID = 201013, questID = 73409 },  -- Wyrmslayer Angvardi
@@ -1324,7 +1337,7 @@ ns.CollectibleSourceDB = {
         -- TWW: Azj-Kahet (daily lockout)
         { sourceType = "lockout_quest", npcID = 216046, questID = 82289 },  -- Tka'ktath
         -- TWW 11.1: Undermine — Darkfuse Precipitant (weekly loot lockout)
-        { sourceType = "lockout_quest", npcID = 231310, questID = 85010 },  -- Darkfuse Precipitant
+        { sourceType = "lockout_quest", npcID = 231310, questID = 90492 },  -- Darkfuse Precipitant
         -- TWW 11.1: Undermine — weekly elite rares
         { sourceType = "lockout_quest", npcID = 230746, questID = 84877 },  -- Ephemeral Agent Lathyd
         { sourceType = "lockout_quest", npcID = 230793, questID = 84884 },  -- The Junk-Wall
@@ -1486,11 +1499,6 @@ ns.CollectibleSourceDB = {
             -- NOTE: Biweekly world boss; region alternates between mount and pet reward weekly.
             -- Requires attunement (activate 10 Hungering Orbs hidden across Broken Isles).
             -- Lockout quest 43798 (DANGER: Kosumoth the Hungering); NPC 111573; mount 138201 / pet 140261 (warcraft.wiki.gg).
-        },
-
-        -- Toys
-        [100230] = { -- Nazak the Fiend (Suramar)
-            { type = "toy", itemID = 129149, name = "Skin of the Soulflayer" },
         },
 
         -- BATTLE FOR AZEROTH
@@ -1735,7 +1743,10 @@ ns.CollectibleSourceDB = {
             { type = "mount", itemID = 180581, name = "Hopecrusher Gargon" },
         },
         [160821] = { -- Worldedge Gorger (Revendreth)
-            { type = "mount", itemID = 180583, name = "Impressionable Gorger Spawn" },
+            { type = "item", itemID = 180583, name = "Impressionable Gorger Spawn", repeatable = false,
+              questStarters = { { type = "mount", itemID = 182589, name = "Loyal Gorger", mountID = 1391 } },
+              tryCountReflectsTo = { type = "mount", itemID = 182589, name = "Loyal Gorger", mountID = 1391 },
+            },
         },
 
         -- Maldraxxus Rares
@@ -1816,22 +1827,23 @@ ns.CollectibleSourceDB = {
         },
 
         -- 9.2 Korthia/Maw additions
-        [180042] = { -- Fleshwing (The Maw - Perdition Hold)
-            { type = "mount", itemID = 186489, name = "Bound Shadehound" },
-        },
+        -- Fleshwing 180042: Small Corpsefly Egg -> Lord of the Corpseflies (see the backfill)
         [180032] = { -- Wild Worldcracker (Zereth Mortis)
-            { type = "mount", itemID = 187282, name = "Rampaging Worldcracker" },
+            { type = "item", itemID = 187282, name = "Intact Aquilon Core", repeatable = false, covenantID = 1,
+              questStarters = { { type = "mount", itemID = 186483, name = "Forsworn Aquilon", mountID = 1493 } },
+              tryCountReflectsTo = { type = "mount", itemID = 186483, name = "Forsworn Aquilon", mountID = 1493 },
+            },
         },
         [179985] = { -- Stygian Stonecrusher (The Maw)
-            { type = "mount", itemID = 187283, name = "Stygian Stonecrusher" },
+            { type = "item", itemID = 187283, name = "Gravewing Crystal", repeatable = false, covenantID = 2,
+              questStarters = { { type = "mount", itemID = 186479, name = "Mastercraft Gravewing", mountID = 803 } },
+              tryCountReflectsTo = { type = "mount", itemID = 186479, name = "Mastercraft Gravewing", mountID = 803 },
+            },
         },
 
         -- Zereth Mortis
         [182120] = { -- Rhuv, Gorger of Ruin (Zereth Mortis)
             { type = "mount", itemID = 190765, name = "Iska's Mawrat Leash" },
-        },
-        [180978] = { -- Hirukon (Zereth Mortis)
-            { type = "mount", itemID = 187676, name = "Deepstar Polyp" },
         },
 
         -- Raid Bosses [Verified]
@@ -1920,8 +1932,8 @@ ns.CollectibleSourceDB = {
 
         -- Raid Bosses
         [189492] = { -- Raszageth the Storm-Eater (Vault of the Incarnates) - ALL DIFFICULTIES
-            { type = "mount", itemID = 201790, name = "Renewed Proto-Drake: Embodiment of the Storm-Eater" },
-            statisticIds = { 16391, 16392, 16393, 16394 },  -- Raszageth kills (LFR, N, H, M Vault of the Incarnates); DB2 12.0.1
+            { type = "mount", itemID = 201790, name = "Renewed Proto-Drake: Embodiment of the Storm-Eater", collectedQuestID = 72367 },
+            statisticIds = { 16370, 16378, 16386, 16394 },  -- Raszageth kills (LFR, N, H, M); wago Achievement 2026-12-25
             -- NOTE: Drops on ALL difficulties (LFR, Normal, Heroic, Mythic)
         },
         [204931] = { -- Fyrakk (Amirdrassil Mythic)
@@ -1931,7 +1943,7 @@ ns.CollectibleSourceDB = {
             -- NOTE: Mythic-only phoenix mount from Dragonflight final raid
         },
         [201791] = { -- Scalecommander Sarkareth (Aberrus, the Shadowed Crucible Mythic)
-            { type = "mount", itemID = 205876, name = "Highland Drake: Embodiment of the Hellforged" },
+            { type = "mount", itemID = 205876, name = "Highland Drake: Embodiment of the Hellforged", collectedQuestID = 75967 },
             statisticIds = { 18227 },  -- Sarkareth kills (Mythic Aberrus); DB2 12.0.1
             dropDifficulty = "Mythic",
             -- NOTE: Mythic-only drakewatcher manuscript; encounterID 2685
@@ -2030,9 +2042,7 @@ ns.CollectibleSourceDB = {
         -- Midnight zone rare NPC IDs verified against in-game / wago DB2 at data entry
 
         -- Harandar Zone Rares (Rootstalker Grimlynx / Vibrant Petalwing)
-        [242086] = { -- Aln'sharan (unique: Echo of Aln'sharan)
-            { type = "mount", itemID = 256424, name = "Echo of Aln'sharan" },
-        },
+        -- Echo of Aln'sharan 256424 is not a kill drop: Kuri sells it for 500 Mysterious Skyshards.
         [248741] = _harandarRareMounts, -- Rhazul
         [249844] = _harandarRareMounts, -- Chironex
         [249849] = _harandarRareMounts, -- Ha'kalawe
@@ -2176,7 +2186,8 @@ ns.CollectibleSourceDB = {
     -- open-world rares work with GUID-based lookup.
     npcNameIndex = {
         -- Classic
-        ["Baron Rivendare"] = { 10440 },
+        ["Baron Rivendare"] = { 10440, 45412 },
+        ["Lord Aurius Rivendare"] = { 10440, 45412 },
         -- AQ40 Trash (Temple of Ahn'Qiraj)
         ["Qiraji Mindslayer"] = { 15246 },
         ["Qiraji Champion"] = { 15317 },
@@ -2259,7 +2270,7 @@ ns.CollectibleSourceDB = {
         ["The Jailer"] = { 180990 },
         -- Dragonflight
         ["Raszageth the Storm-Eater"] = { 189492 },
-        ["Chrono-Lord Deios"] = { 198933 },
+        ["Chrono-Lord Deios"] = { 199000, 209892 },
         ["Fyrakk the Blazing"] = { 204931 },
         ["Scalecommander Sarkareth"] = { 201791 },
         -- TWW
@@ -2280,7 +2291,6 @@ ns.CollectibleSourceDB = {
         ["Nek'zali the Soulcoiler"] = { 253563 },
         ["Ral'kala"] = { 258928 },
         -- Midnight zone rares (mount drops)
-        ["Aln'sharan"] = { 242086 },
         ["Rhazul"] = { 248741 },
         ["Sthaarbs"] = { 234845 },
         ["Shartabb"] = { 234845 },  -- in-game display name (Karesh phase rare)
@@ -2346,46 +2356,17 @@ ns.CollectibleSourceDB = {
         ["Far'thana the Mad"] = { 256821 },
         ["Eruundi"] = { 245182 },
         ["Rakshur the Bonegrinder"] = { 257027 },
+        ["Hardin Steellock"] = { 257199 },
+        ["Gar'chak Skullcleave"] = { 257231 },
     },
 }
 
 -- SOURCE NORMALIZATION (typed `sources` -> legacy tables)
 -- Keeps backward compatibility while allowing a single standardized source schema.
-local function CopyDropArray(drops)
-    if type(drops) ~= "table" then return nil end
-    local copy = {}
-    for i = 1, #drops do
-        copy[i] = drops[i]
-    end
-    if drops.statisticIds then copy.statisticIds = drops.statisticIds end
-    if drops.dropDifficulty then copy.dropDifficulty = drops.dropDifficulty end
-    if drops.difficultyIDs then copy.difficultyIDs = drops.difficultyIDs end
-    return copy
-end
-
-local function MergeDropArray(target, incoming, statisticIds, dropDifficulty, difficultyIDs)
-    if type(target) ~= "table" or type(incoming) ~= "table" then return end
-    local seen = {}
-    for i = 1, #target do
-        local d = target[i]
-        if d and d.itemID then
-            seen[d.type .. "\0" .. tostring(d.itemID)] = true
-        end
-    end
-    for i = 1, #incoming do
-        local d = incoming[i]
-        if d and d.itemID then
-            local key = d.type .. "\0" .. tostring(d.itemID)
-            if not seen[key] then
-                target[#target + 1] = d
-                seen[key] = true
-            end
-        end
-    end
-    if statisticIds and not target.statisticIds then target.statisticIds = statisticIds end
-    if dropDifficulty and not target.dropDifficulty then target.dropDifficulty = dropDifficulty end
-    if difficultyIDs and not target.difficultyIDs then target.difficultyIDs = difficultyIDs end
-end
+--
+-- Gates belong to one source ROW: CollectibleSourceDB_Merge.lua stamps them on each drop.
+local MergeDropArray = ns.CollectibleSourceMerge.MergeDropArray
+ns.CollectibleSourceDB.MergeDropArray = MergeDropArray
 
 local function ForEachID(source, singleKey, listKey, fn)
     local id = source[singleKey]
@@ -2410,33 +2391,34 @@ local function ApplyTypedSources(db)
     db.encounters = {}
     db.encounterNames = {}
     db.lockoutQuests = {}
+    db.lockoutOnce = {}  -- [npcID] = true: the quest never resets (loot once per character)
     if #db.sources == 0 then return end
 
     for i = 1, #db.sources do
         local source = db.sources[i]
         if type(source) == "table" then
             local sourceType = source.sourceType
-            local drops = CopyDropArray(source.drops)
+            local drops = type(source.drops) == "table" and source.drops or nil
 
             if sourceType == "instance_boss" or sourceType == "npc" then
                 local npcID = tonumber(source.npcID or source.id)
                 if npcID and drops then
                     local target = db.npcs[npcID] or {}
-                    MergeDropArray(target, drops, source.statisticIds, source.dropDifficulty, source.difficultyIDs)
+                    MergeDropArray(target, drops, source)
                     db.npcs[npcID] = target
                 end
             elseif sourceType == "world_rare" then
                 local npcID = tonumber(source.npcID or source.id)
                 if npcID and drops then
                     local rareTarget = db.rares[npcID] or {}
-                    MergeDropArray(rareTarget, drops, source.statisticIds, source.dropDifficulty, source.difficultyIDs)
+                    MergeDropArray(rareTarget, drops, source)
                     db.rares[npcID] = rareTarget
                 end
             elseif sourceType == "object" then
                 local objectID = tonumber(source.objectID or source.id)
                 if objectID and drops then
                     local target = db.objects[objectID] or {}
-                    MergeDropArray(target, drops)
+                    MergeDropArray(target, drops, source)
                     db.objects[objectID] = target
                 end
             elseif sourceType == "container" then
@@ -2445,7 +2427,7 @@ local function ApplyTypedSources(db)
                     local entry = db.containers[containerItemID] or {}
                     local target = entry.drops or entry
                     if type(target) ~= "table" then target = {} end
-                    MergeDropArray(target, drops)
+                    MergeDropArray(target, drops, source)
                     db.containers[containerItemID] = { drops = target }
                 end
             elseif sourceType == "fishing" then
@@ -2454,7 +2436,7 @@ local function ApplyTypedSources(db)
                         local mapID = tonumber(rawMapID)
                         if mapID then
                             local target = db.fishing[mapID] or {}
-                            MergeDropArray(target, drops)
+                            MergeDropArray(target, drops, source)
                             db.fishing[mapID] = target
                         end
                     end)
@@ -2471,7 +2453,7 @@ local function ApplyTypedSources(db)
                             else
                                 zoneEntry = { drops = type(existing) == "table" and existing or {} }
                             end
-                            MergeDropArray(zoneEntry.drops, drops)
+                            MergeDropArray(zoneEntry.drops, drops, source)
                             if source.raresOnly then zoneEntry.raresOnly = true end
                             if source.hostileOnly then zoneEntry.hostileOnly = true end
                             db.zones[mapID] = zoneEntry
@@ -2496,22 +2478,21 @@ local function ApplyTypedSources(db)
                     elseif type(source.questIDs) == "table" and #source.questIDs > 0 then
                         db.lockoutQuests[npcID] = source.questIDs
                     end
+                    if source.once then db.lockoutOnce[npcID] = true end
                 end
             end
         end
     end
 end
 
--- Fold in the generated backfill catalog (CollectibleSourceDB_Backfill.lua, earlier in the TOC)
--- before typed-source normalization so its rows flow through the same npcs/containers/zones build.
-do
-    local backfill = ns.CollectibleSourceDB_BackfillSources
-    if type(backfill) == "table" then
+-- Fold in the satellite row lists (earlier in the TOC) before typed-source normalization, so their
+-- rows flow through the same npcs/containers/zones build.
+for _, field in ipairs({ "CollectibleSourceDB_BackfillSources", "CollectibleSourceDB_LockoutSources" }) do
+    local rows = ns[field]
+    if type(rows) == "table" then
         local sources = ns.CollectibleSourceDB.sources
-        for i = 1, #backfill do
-            sources[#sources + 1] = backfill[i]
-        end
-        ns.CollectibleSourceDB_BackfillSources = nil
+        for i = 1, #rows do sources[#sources + 1] = rows[i] end
+        ns[field] = nil
     end
 end
 
@@ -2527,7 +2508,7 @@ end
 local FOREVER_DROP_ITEMS = {
     [13335] = true,                                             -- Deathcharger's Reins (Rivendare)
     [19872] = true, [19902] = true,                             -- ZG raptor, ZG tiger
-    [21218] = true, [21219] = true, [21220] = true, [21321] = true, -- Qiraji Resonating Crystals (AQ40)
+    [21218] = true, [21321] = true, [21323] = true, [21324] = true, -- Qiraji Resonating Crystals (AQ40)
     -- Vanilla world / dungeon pets (CollectibleSourceDB_Backfill Pets/Classic)
     [8491] = true, [8492] = true, [8494] = true, [8498] = true, [8499] = true,
     [10822] = true, [11474] = true, [20769] = true,
@@ -2602,7 +2583,7 @@ local function MergeLegacyNpcs(db)
     for npcID, data in pairs(db.legacyNpcs) do
         if type(data) == "table" then
             local target = db.npcs[npcID] or {}
-            MergeDropArray(target, data, data.statisticIds, data.dropDifficulty, data.difficultyIDs)
+            MergeDropArray(target, data, data)
             db.npcs[npcID] = target
         end
     end
@@ -2870,10 +2851,10 @@ end
 ns.CollectibleSourceDB.dropRates = {
     -- Classic / Vanilla
     [13335] = 0.01, -- Deathcharger's Reins (Baron Rivendare, Stratholme)
-    [21218] = 0.1, -- Yellow Qiraji Resonating Crystal (AQ40 trash)
-    [21219] = 0.1, -- Blue Qiraji Resonating Crystal (AQ40 trash)
-    [21220] = 0.1, -- Green Qiraji Resonating Crystal (AQ40 trash)
+    [21218] = 0.1, -- Blue Qiraji Resonating Crystal (AQ40 trash)
     [21321] = 0.015, -- Red Qiraji Resonating Crystal (AQ40 rare drop)
+    [21323] = 0.1, -- Green Qiraji Resonating Crystal (AQ40 trash)
+    [21324] = 0.1, -- Yellow Qiraji Resonating Crystal (AQ40 trash)
     [30480] = 0.007, -- Fiery Warhorse's Reins (Attumen the Huntsman, Karazhan)
     -- TBC
     [32458] = 0.013, -- Ashes of Al'ar (Kael'thas Sunstrider, Tempest Keep)
@@ -2933,7 +2914,6 @@ ns.CollectibleSourceDB.dropRates = {
     [116780] = 0.05, -- Warsong Direfang (Nakk the Thunderer type / Nagrand rares)
     [116786] = 0.03, -- Smoky Direwolf (Garrison Invasion Strongbox)
     [123890] = 0.01, -- Felsteel Annihilator (Archimonde Mythic, Hellfire Citadel)
-    [129149] = 0.02, -- Skin of the Soulflayer (Rare toy, Tanaan Jungle)
     -- Legion
     [137574] = 0.01, -- Living Infernal Core (Gul'dan Mythic, Nighthold)
     [137575] = 0.01, -- Fiendish Hellfire Core (Gul'dan Normal/Heroic, Nighthold)
@@ -3016,6 +2996,7 @@ ns.CollectibleSourceDB.dropRates = {
     [182081] = 0.02, -- Reins of the Colossal Slaughterclaw (Necroray / Theater of Pain rares)
     [182084] = 0.02, -- Gorespine (Nerissa Heartless rare, Maldraxxus)
     [182085] = 0.02, -- Blisterback Bloodtusk (Warbringer Mal'Korak rare, Maldraxxus)
+    [182589] = 0.02, -- Loyal Gorger (Impressionable Gorger Spawn, Worldedge Gorger)
     [182650] = 0.02, -- Unusual Ally (Wildseed / Ardenweald rares)
     [183800] = 0.03, -- Amber Ardenmoth (Wild Hunt Paragon Cache)
     [184062] = 0.02, -- Gnawed Reins of the Battle-Bound Warhound (Theater of Pain rare elites)
@@ -3026,7 +3007,7 @@ ns.CollectibleSourceDB.dropRates = {
     [185996] = 0.03, -- Harvester's Dredwing Saddle (Court of Harvesters Paragon Cache)
     [186000] = 0.03, -- Legsplitter War Harness (Undying Army Paragon Cache)
     [186103] = 0.03, -- Undying Darkhound's Harness (Undying Army Paragon Cache)
-    [186489] = 0.02, -- Bound Shadehound (Craven Crying / Maw Rift rares)
+    [186489] = 0.02, -- Lord of the Corpseflies (Small Corpsefly Egg, Fleshwing)
     [186638] = 0.01, -- Cartel Master's Gearglider (So'leah, Tazavesh the Veiled Market)
     [186641] = 0.03, -- Tamed Mauler Harness (Death's Advance Paragon Cache)
     [186642] = 0.01, -- Vengeance's Reins (Sylvanas Windrunner Mythic, Sanctum of Domination)
@@ -3038,10 +3019,7 @@ ns.CollectibleSourceDB.dropRates = {
     [186657] = 0.03, -- Soulbound Gloomcharger's Reins (Maw / Korthia Supply Cache)
     [186659] = 0.01, -- Fallen Charger's Reins (Fallen Charger rare, The Maw)
     [187183] = 0.02, -- Rampaging Mauler (Konthrogz the Obliterator rare, Korthia)
-    [187282] = 0.02, -- Rampaging Worldcracker (Mor'geth World Boss, Korthia)
-    [187283] = 0.02, -- Stygian Stonecrusher (Korthia rare elites)
     [187662] = 0.001, -- Strange Goop (Zereth Mortis Fishing)
-    [187676] = 0.02, -- Deepstar Polyp (Hirukon rare, Zereth Mortis)
     [190765] = 0.02, -- Iska's Mawrat Leash (Rhuv the Gorger / ZM rares)
     [190768] = 0.01, -- Fractal Cypher of the Zereth Overseer (The Jailer Mythic, Sepulcher)
     -- Dragonflight
@@ -3054,7 +3032,6 @@ ns.CollectibleSourceDB.dropRates = {
     [205876] = 0.01, -- Highland Drake: Embodiment of the Hellforged (Scalecommander Sarkareth Mythic, Aberrus)
     [208216] = 0.01, -- Reins of the Quantum Courser (Chrono-Lord Deios, Dawn of the Infinite)
     [210061] = 0.01, -- Reins of Anu'relos, Flame's Guidance (Fyrakk Mythic, Amirdrassil)
-    [210976] = 0.0003, -- X-45 Heartbreaker (Apothecary Hummel Heart-Shaped Box)
     [212645] = 0.02, -- Clayscale Hornstrider (Emerald Dream rare vignettes)
     -- The War Within & Season 1-2
     [221765] = 0.01, -- Stonevault Mechsuit (Speaker Brokk / E.D.N.A., The Stonevault)
@@ -3087,7 +3064,6 @@ ns.CollectibleSourceDB.dropRates = {
     [233064] = 0.03, -- Bronze Goblin Waveshredder (Undermine Waveshredder container)
     [234741] = 0.02, -- Miscellaneous Mechanica (Undermine Quest/Starter item)
     [235658] = 0.01, -- Spring Butterfly (Brightly Colored Egg, Noblegarden)
-    [235823] = 0.01, -- Love Witch's Sweeper (Heart-Shaped Box, Love is in the Air)
     [236960] = 0.03, -- Prototype A.S.M.R. (Chrome King Gallywix, Liberation of Undermine)
     [239563] = 0.03, -- Void-Scarred Lynx (Hallowfall 11.1.5 Supply container)
     [242734] = 0.03, -- Curious Slateback (Karesh Curious Cache container)
@@ -3098,19 +3074,18 @@ ns.CollectibleSourceDB.dropRates = {
     [247721] = 0.01, -- The Headless Horseman's Ghoulish Charger (Hallow's End modern box)
     [248761] = 0.015, -- Brewfest Barrel Bomber (Coren Direbrew Keg-Shaped Chest)
     [252012] = 0.01, -- Vibrant Petalwing (Midnight Encounter drop)
-    [256424] = 0.03, -- Echo of Aln'sharan (Quel'Thalas Void Rare)
     [257085] = 0.01, -- Augmented Stormray (Midnight Encounter drop)
     [257147] = 0.01, -- Cobalt Dragonhawk (Midnight Encounter drop)
     [257152] = 0.01, -- Amani Sharptalon (Midnight Encounter drop)
     [257156] = 0.01, -- Cerulean Hawkstrider (Midnight Encounter drop)
     [257176] = 0.03, -- Duskbrute Harrower (Voidstorm Paragon container)
-    [257178] = 0.03, -- Kai (Voidstorm Paragon Pet container)
     [257180] = 0.03, -- Reins of the Contained Stormarion Defender (Stormarion Pinnacle Cache)
     [257200] = 0.01, -- Escaped Witherbark Pango (Midnight Encounter drop)
     [260231] = 0.03, -- Lucent Hawkstrider (Quel'Thalas Sunstrider rare)
     [260635] = 0.01, -- Sanguine Harrower (Midnight Encounter drop)
     [260916] = 0.0001, -- Nether-Warped Drake (Midnight Fishing pools)
     [262914] = 0.03, -- Spectral Hawkstrider (Ghostlands / Sunwell rare)
+    [265030] = 0.03, -- Kai (Victorious Stormarion caches)
     [268730] = 0.01, -- Nether-Warped Egg (Midnight rare drop)
     [275464] = 0.03, -- Sun Festival's Painted Roc (Sun Festival event container)
     [275658] = 0.5, -- Primeval Skyfriend (Ula'tek Mythic raid, ~50% per-player)

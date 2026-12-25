@@ -191,11 +191,13 @@ function WarbandNexus:OnTryCounterSpellcastSent(event, unit, target, castGUID, s
     if spellID and PICKPOCKET_SPELLS[spellID] then
         V.isPickpocketing = true
         V.lootSpellFlagTime = GetTime()
+        V.lootSpellCastGUID = Fns.SafeGuardGUID(castGUID)
         return
     end
     if spellID and PROFESSION_LOOT_SPELLS[spellID] then
         V.isProfessionLooting = true
         V.lootSpellFlagTime = GetTime()
+        V.lootSpellCastGUID = Fns.SafeGuardGUID(castGUID)
         return
     end
 
@@ -233,7 +235,7 @@ function WarbandNexus:OnTryCounterSpellcastChannelStart(event, unit, castGUID, s
     end
 end
 
----UNIT_SPELLCAST_INTERRUPTED / UNIT_SPELLCAST_FAILED_QUIET handler.
+---UNIT_SPELLCAST_INTERRUPTED / UNIT_SPELLCAST_FAILED / UNIT_SPELLCAST_FAILED_QUIET handler.
 ---Clears fishing context immediately when the initial cast fails (player moved, interrupted).
 ---Without this, fishingCtx.active stays true for up to 20s (safety timer), during which
 ---unrelated loot events (chests, untracked mobs) could be misclassified as fishing.
@@ -243,8 +245,18 @@ end
 ---@param castGUID string
 ---@param spellID number
 function WarbandNexus:OnTryCounterSpellcastFailed(event, unit, castGUID, spellID)
+    if issecretvalue and (issecretvalue(unit) or issecretvalue(spellID)) then return end
     if unit ~= "player" then return end
-    if issecretvalue and issecretvalue(spellID) then return end
+    if event == "UNIT_SPELLCAST_FAILED" then
+        -- Also sent for a second key press while the first cast still runs, so only the cast that set
+        -- the flag may clear it. The fishing context below keeps to the other two events.
+        local failedGUID = Fns.SafeGuardGUID(castGUID)
+        if failedGUID and failedGUID == V.lootSpellCastGUID and not RT.lootSession.opened then
+            V.isPickpocketing = false
+            V.isProfessionLooting = false
+        end
+        return
+    end
     -- A pickpocket / gathering cast that fails opens no loot window, so LOOT_CLOSED never clears its
     -- skip flag and the next kill, catch or container would be dropped as profession loot.
     if spellID and not RT.lootSession.opened then
@@ -355,7 +367,7 @@ function Fns.TryProcessTrackedObjectCurrencyFallback(self)
     local trackable = {}
     for i = 1, #drops do
         local drop = drops[i]
-        if drop and (drop.repeatable or not Fns.IsCollectibleCollected(drop)) then
+        if drop and not Fns.IsDropAttemptDone(drop) then
             trackable[#trackable + 1] = drop
         end
     end
@@ -380,87 +392,7 @@ function Fns.TryProcessTrackedObjectCurrencyFallback(self)
     })
 end
 
----Bag count of a container item (carried bags only; C_Item.GetItemCount defaults exclude banks).
----C_Item.GetItemCount(itemInfo [, includeBank ...]) -> count (warcraft.wiki.gg, checked 2026-10-09).
-function Fns.GetCarriedContainerCount(itemID)
-    if not (C_Item and C_Item.GetItemCount) then return nil end
-    local ok, count = pcall(C_Item.GetItemCount, itemID)
-    if not ok or type(count) ~= "number" or (issecretvalue and issecretvalue(count)) then return nil end
-    return count
-end
-
-function Fns.ScheduleContainerOpenAttempt(cItemID, bagID, slotID)
-    if not cItemID or not RT.containerDropDB[cItemID] then return end
-    -- Merchant / bank / mail / trade: a right-click or drag there sells, stores or hands the cache over.
-    if V.isBlockingInteractionOpen then return end
-    local now = GetTime()
-    V.lastContainerItemID = cItemID
-    V.lastContainerItemTime = now
-    V.lastObservedContainerItemID = cItemID
-    V.lastObservedContainerItemTime = now
-
-    -- One check per action. A drag or a use fires ITEM_LOCK_CHANGED for the lock and again for the
-    -- unlock (and for both slots of a move); the later events must not replace the baseline count,
-    -- which is taken while the item is still in the bags (hooks and the lock event run before the
-    -- server consumes it).
-    local pending = V.pendingContainerCheck
-    if pending and pending.itemID == cItemID and (now - pending.time) < 0.75 then return end
-    local baseline = Fns.GetCarriedContainerCount(cItemID)
-    pending = { itemID = cItemID, time = now }
-    V.pendingContainerCheck = pending
-
-    -- Safety fallback timer: if no LOOT_OPENED, CHAT_MSG_LOOT, or CHAT_MSG_CURRENCY fired
-    -- within 0.75s (e.g. silent unpack or slow client event dispatch), commit the attempt if the
-    -- container was really consumed. "Consumed" is the carried count dropping: a slot that merely
-    -- changed is a move, sort or bag swap, not an open.
-    C_Timer.After(0.75, function()
-        if V.pendingContainerCheck == pending then V.pendingContainerCheck = nil end
-        local consumed
-        local nowCount = baseline and Fns.GetCarriedContainerCount(cItemID)
-        if baseline and nowCount then
-            consumed = baseline - nowCount
-        elseif bagID and slotID and C_Container and C_Container.GetContainerItemID then
-            consumed = (C_Container.GetContainerItemID(bagID, slotID) == cItemID) and 0 or 1
-        else
-            consumed = 0   -- no evidence either way (UseItemByName / GUID with no count API)
-        end
-        if consumed <= 0 then
-            -- Not an open: stop the CHAT_MSG_* container paths from claiming the next loot for it.
-            if V.lastContainerItemID == cItemID then
-                V.lastContainerItemID = nil
-                V.lastContainerItemTime = 0
-            end
-            if V.lastObservedContainerItemID == cItemID then V.lastObservedContainerItemID = nil end
-            return
-        end
-        if V.lastContainerItemID == cItemID and (GetTime() - (V.lastContainerItemTime or 0)) <= 3.0 then
-            local nowTimer = GetTime()
-            local containerSourceKey = "container_" .. tostring(cItemID)
-            if V.lastTryCountSourceKey ~= containerSourceKey or (nowTimer - (V.lastTryCountSourceTime or 0)) >= RT.CHAT_LOOT_DEBOUNCE then
-                V.lastContainerItemID = nil
-                V.lastContainerItemTime = 0
-                V.lastObservedContainerItemID = nil
-                V.lastTryCountSourceKey = containerSourceKey
-                V.lastTryCountSourceTime = nowTimer
-                local cData = RT.containerDropDB[cItemID]
-                local cDrops = cData and (cData.drops or cData)
-                if cDrops and type(cDrops) == "table" and #cDrops > 0 then
-                    local trackable = {}
-                    for i = 1, #cDrops do
-                        local d = cDrops[i]
-                        if d.repeatable or not Fns.IsCollectibleCollected(d) then
-                            trackable[#trackable + 1] = d
-                        end
-                    end
-                    if #trackable > 0 then
-                        Fns.TryCounterLootDebugDropLines(WarbandNexus, "Container-Direct-Fallback", trackable)
-                        Fns.ProcessMissedDrops(trackable, nil, { sync = true, attemptTimes = consumed })
-                    end
-                end
-            end
-        end
-    end)
-end
+-- Container open bookkeeping: Modules/TryCounterService_Containers.lua
 
 ---CHAT_MSG_CURRENCY / CHAT_MSG_MONEY fallback logic.
 ---In WoW, when opening containers (like Keg-Shaped Treasure Chest for Brewfest Prize Tokens)
@@ -470,33 +402,12 @@ end
 function WarbandNexus:OnTryCounterChatMsgCurrency(event, message)
     if not Fns.IsAutoTryCounterEnabled() then return end
     local now = GetTime()
-    if V.lastContainerItemID and RT.containerDropDB[V.lastContainerItemID]
-        and (now - (V.lastContainerItemTime or 0)) < 15 then
-        local cItemID = V.lastContainerItemID
-        local cData = RT.containerDropDB[cItemID]
-        local cDrops = cData and (cData.drops or cData)
-        if cDrops and type(cDrops) == "table" and #cDrops > 0 then
-            local trackable = {}
-            for i = 1, #cDrops do
-                local d = cDrops[i]
-                if d.repeatable or not Fns.IsCollectibleCollected(d) then
-                    trackable[#trackable + 1] = d
-                end
-            end
-            local containerSourceKey = "container_" .. tostring(cItemID)
-            if V.lastTryCountSourceKey ~= containerSourceKey or (now - (V.lastTryCountSourceTime or 0)) >= RT.CHAT_LOOT_DEBOUNCE then
-                V.lastContainerItemID = nil
-                V.lastContainerItemTime = 0
-                V.lastObservedContainerItemID = nil
-                V.lastTryCountSourceKey = containerSourceKey
-                V.lastTryCountSourceTime = now
-                if #trackable > 0 then
-                    Fns.TryCounterLootDebugDropLines(self, "Chat-Container-Currency", trackable)
-                    Fns.ProcessMissedDrops(trackable, nil, { sync = true })
-                end
-                return
-            end
-        end
+    local cItemID = V.lastContainerItemID
+    if cItemID and RT.containerDropDB[cItemID] and (now - (V.lastContainerItemTime or 0)) < 15
+        and not Fns.IsContainerOpenJustCounted(cItemID, now) then
+        Fns.MarkLastUseCounted(cItemID)
+        Fns.CommitContainerMiss(self, cItemID, 1, "Chat-Container-Currency")
+        return
     end
     Fns.TryProcessTrackedObjectCurrencyFallback(self)
 end
@@ -581,7 +492,7 @@ Fns.GetFishingTrackableForCurrentZone = function()
     local trackable = {}
     for i = 1, #drops do
         local d = drops[i]
-        if d.repeatable or not Fns.IsCollectibleCollected(d) then trackable[#trackable + 1] = d end
+        if not Fns.IsDropSettled(d) then trackable[#trackable + 1] = d end
     end
     return trackable
 end
@@ -812,9 +723,8 @@ end
 --                   never from cast timer + empty sources alone.
 --   4. NPC/OBJECT — ProcessNPCLoot (exact GUID→ID match only)
 
----Backstop for pickpocket / gathering casts that fail without UNIT_SPELLCAST_INTERRUPTED or
----FAILED_QUIET (e.g. "no pockets to pick" is a plain FAILED, not registered): their loot window
----opens right after the cast, so a flag older than this with no window open is stale.
+---Backstop for pickpocket / gathering casts whose failure event is missing or secret: their loot
+---window opens right after the cast, so a flag older than this with no window open is stale.
 function Fns.ExpireStaleLootSpellFlags()
     if not (V.isPickpocketing or V.isProfessionLooting) then return end
     if RT.lootSession.opened then return end
@@ -1164,49 +1074,4 @@ function Fns.MatchGuidExact(guid)
         return RT.objectDropDB[objectID], nil, objectID
     end
     return nil
-end
-
-function Fns.CountCorpsesSharingDropTable(allSourceGUIDs, dropsTable)
-    if not dropsTable or not allSourceGUIDs or #allSourceGUIDs == 0 then return 1 end
-    local seen = {}
-    local n = 0
-    for i = 1, #allSourceGUIDs do
-        local g = allSourceGUIDs[i]
-        if type(g) == "string" and not (issecretvalue and issecretvalue(g)) then
-            -- Already-counted corpses must not inflate the multiplier: loot A alone (+1, A marked),
-            -- then a window merging A+B scored 2 and charged a second attempt for A.
-            if not g:match("^GameObject") and not seen[g] and not RT.processedGUIDs[g] then
-                seen[g] = true
-                local d2 = Fns.MatchGuidExact(g)
-                if d2 == dropsTable then
-                    n = n + 1
-                end
-            end
-        end
-    end
-    return math.max(1, n)
-end
-
-function Fns.CountUniqueLootSourcesForNpcID(allSourceGUIDs, npcID)
-    if not npcID or not allSourceGUIDs or #allSourceGUIDs == 0 then return 0 end
-    local needle = "-" .. tostring(npcID) .. "-"
-    local seen = {}
-    local n = 0
-    for i = 1, #allSourceGUIDs do
-        local g = allSourceGUIDs[i]
-        if type(g) == "string" and not (issecretvalue and issecretvalue(g)) and not seen[g]
-            and not RT.processedGUIDs[g] then
-            seen[g] = true
-            if not g:match("^GameObject") then
-                local nid = Fns.GetNPCIDFromGUID(g)
-                if nid == npcID then
-                    n = n + 1
-                elseif not nid and (g:match("^Creature") or g:match("^Vehicle")) and g:find(needle, 1, true) then
-                    -- unparsed GUID only: on a parsed one the needle can hit server/instance/zone fields
-                    n = n + 1
-                end
-            end
-        end
-    end
-    return n
 end

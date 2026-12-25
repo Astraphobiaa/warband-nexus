@@ -72,10 +72,6 @@ function WarbandNexus:OnTryCounterEncounterStart(event, encounterID, encounterNa
         RT.currentEncounterCache._graceTimer:Cancel()
         RT.currentEncounterCache._graceTimer = nil
     end
-    -- A new pull starts a new kill: a lootless-miss mark left by an earlier kill (instance reset and
-    -- re-farm inside its TTL) must not swallow this kill's corpse loot.
-    if RT.lootlessMissCountedAt then wipe(RT.lootlessMissCountedAt) end
-
     -- Filter secrets: partial capture is still useful (e.g. have difficultyID + name but not ID).
     local safeEncID = (type(encounterID) == "number" and not (issecretvalue and issecretvalue(encounterID))) and encounterID or nil
     -- 2026-10-22: secret check before the "" compare (a secret name errored here and lost the try).
@@ -83,6 +79,10 @@ function WarbandNexus:OnTryCounterEncounterStart(event, encounterID, encounterNa
         and encounterName ~= "") and encounterName or nil
     local safeDiff  = (type(difficultyID) == "number" and not (issecretvalue and issecretvalue(difficultyID))) and difficultyID or nil
     local safeSize  = (type(groupSize) == "number" and not (issecretvalue and issecretvalue(groupSize))) and groupSize or nil
+
+    -- Only this boss: the corpse of another one may still wait for its loot.
+    Fns.ForgetBossKill(safeEncID, safeName)
+    Fns.DropPendingEncounterLoot(self)
 
     -- Snapshot instanceID for scope (ENCOUNTER_END may leak across instances if we ignore scope).
     local _, _, _, _, _, _, _, iid = GetInstanceInfo()
@@ -95,6 +95,7 @@ function WarbandNexus:OnTryCounterEncounterStart(event, encounterID, encounterNa
     RT.currentEncounterCache.startTime     = GetTime()
     RT.currentEncounterCache.instanceID    = iid
     RT.currentEncounterCache.consumed      = false
+    RT.currentEncounterCache.ended         = false
 
     -- Feed tooltip service so it can surface encounter context (mirrors ENCOUNTER_END path).
     if self.Tooltip and self.Tooltip._feedEncounterKill and safeName then
@@ -152,6 +153,7 @@ end
 ---@param success number 1 = killed, 0 = wipe
 function WarbandNexus:OnTryCounterEncounterEnd(event, encounterID, encounterName, difficultyID, groupSize, success)
     if not Fns.IsAutoTryCounterEnabled() then return end
+    RT.currentEncounterCache.ended = true -- also when `success` is secret: the fight is over either way
 
     -- On WIPE (success != 1) we still clear the ENCOUNTER_START cache so the next pull starts fresh.
     -- Kept in-line (not deferred) because there's no loot/chat path that needs the cached values.
@@ -160,6 +162,7 @@ function WarbandNexus:OnTryCounterEncounterEnd(event, encounterID, encounterName
         return
     end
     if success ~= 1 then
+        Fns.DropPendingEncounterLoot(self)
         if RT.currentEncounterCache._graceTimer then RT.currentEncounterCache._graceTimer:Cancel() end
         RT.currentEncounterCache.encounterID = nil
         RT.currentEncounterCache.encounterName = nil
@@ -229,19 +232,6 @@ function WarbandNexus:OnTryCounterEncounterEnd(event, encounterID, encounterName
     local npcIDs = nil
     local encounterKey = nil
     local useNameFallback = false
-    local function TryResolveEncounterNPCFromLastTarget()
-        -- Fallback for encounters not present in RT.encounterDB/RT.encounterNameToNpcs:
-        -- if we recently had a valid tracked target GUID, attribute this kill to that NPC.
-        -- This is especially important for custom tracked bosses and new patch encounters.
-        if not RT.lastLootSourceGUID then return nil end
-        if not RT.lastLootSourceTime or (GetTime() - RT.lastLootSourceTime) > 120 then return nil end
-        local fallbackNpcID = Fns.GetNPCIDFromGUID(RT.lastLootSourceGUID)
-        if not fallbackNpcID then return nil end
-        if not RT.tryCounterNpcEligible[fallbackNpcID] then return nil end
-        if not RT.npcDropDB[fallbackNpcID] then return nil end
-        return fallbackNpcID
-    end
-
     -- Journal-discovered boss loot, counted straight off the DungeonEncounterID. These rows have
     -- no npcID (EJ_GetCreatureInfo cannot give one), so they never reach the npc path below.
     -- Guarded against a secret encounterID inside; strictly additive to the npc lane.
@@ -268,11 +258,12 @@ function WarbandNexus:OnTryCounterEncounterEnd(event, encounterID, encounterName
                 encounterKey = "name_" .. encounterName
             end
         else
-            local fallbackNpcID = TryResolveEncounterNPCFromLastTarget()
+            local fallbackNpcID = Fns.ResolveEncounterNpcFromLastTarget()
             if fallbackNpcID then
-                npcIDs = { fallbackNpcID }
                 useNameFallback = true
                 local canonicalEncID = Fns.GetEncounterIDForNpcID(fallbackNpcID)
+                -- The whole council: its other corpses are the same kill.
+                npcIDs = canonicalEncID and RT.encounterDB[canonicalEncID] or { fallbackNpcID }
                 if canonicalEncID then
                     encounterKey = "encounter_" .. tostring(canonicalEncID)
                 else
@@ -301,7 +292,7 @@ function WarbandNexus:OnTryCounterEncounterEnd(event, encounterID, encounterName
             end
         end
         if not npcIDs then
-            local fallbackNpcID = TryResolveEncounterNPCFromLastTarget()
+            local fallbackNpcID = Fns.ResolveEncounterNpcFromLastTarget(type(encounterID) == "number")
             if fallbackNpcID then
                 npcIDs = { fallbackNpcID }
                 useNameFallback = true
@@ -344,12 +335,15 @@ function WarbandNexus:OnTryCounterEncounterEnd(event, encounterID, encounterName
     for i = 1, #npcIDs do
         local npcID = npcIDs[i]
             if RT.tryCounterNpcEligible[npcID] and RT.npcDropDB[npcID] then
-                if Fns.IsRaidOrDungeonInstance() and Fns.NpcEntryHasStatisticIds(RT.npcDropDB[npcID]) then
-                    Fns.MarkNpcForRuntimeStatReseed(npcID, safeDiffID)
-                    statRefreshScheduled = true
-                elseif Fns.IsRaidOrDungeonInstance() and not lootlessMissNpcID
-                    and not Fns.NpcEntryHasStatisticIds(RT.npcDropDB[npcID]) then
-                    lootlessMissNpcID = npcID
+                -- A boss can hold both kinds: the statistic sync counts one, the lootless miss the other.
+                if Fns.IsRaidOrDungeonInstance() then
+                    if Fns.NpcEntryHasStatisticIds(RT.npcDropDB[npcID]) then
+                        Fns.MarkNpcForRuntimeStatReseed(npcID, safeDiffID)
+                        statRefreshScheduled = true
+                    end
+                    if not lootlessMissNpcID and Fns.NpcEntryHasStatlessDrop(RT.npcDropDB[npcID]) then
+                        lootlessMissNpcID = npcID
+                    end
                 end
                 local syntheticGUID
             if useNameFallback then
@@ -379,8 +373,8 @@ function WarbandNexus:OnTryCounterEncounterEnd(event, encounterID, encounterName
     if statRefreshScheduled and Fns.ScheduleEncounterStatisticsRefresh then
         Fns.ScheduleEncounterStatisticsRefresh()
     end
-    if lootlessMissNpcID and Fns.ScheduleEncounterLootlessMissFallback then
-        Fns.ScheduleEncounterLootlessMissFallback(lootlessMissNpcID, safeDiffID, encounterKey)
+    if lootlessMissNpcID then
+        Fns.ScheduleEncounterLootlessMissFallback(lootlessMissNpcID, safeDiffID, encounterKey, npcIDs)
     end
     
     -- DEFERRED RETRY: If a chest was opened BEFORE this encounter ended (RP/cinematic timing),
@@ -389,7 +383,7 @@ function WarbandNexus:OnTryCounterEncounterEnd(event, encounterID, encounterName
     if self._pendingEncounterLoot then
         self._pendingEncounterLoot = nil
         self._pendingEncounterLootRetried = true
-        local canReplay = RT.pendingEncounterLootSnapshot and (RT.pendingEncounterLootSnapshot.numLoot or 0) > 0
+        local canReplay = Fns.HasReplayableEncounterLoot()
         C_Timer.After(0.5, function()
             self._pendingEncounterLootRetried = nil
             if canReplay and Fns.TryReplayPendingEncounterLoot then
@@ -532,7 +526,7 @@ function WarbandNexus:OnTryCounterLootClosed()
     -- DO NOT clear processedGUIDs here — let TTL-based cleanup handle it (PROCESSED_GUID_TTL = 300s)
 end
 local function ProcessChatLootEncounterForNpc(self, itemID, npcID, killDifficulty, now, clearRecentKillGuid)
-    local drops = RT.npcDropDB[npcID]
+    local drops = Fns.GetEncounterDrops(npcID)
     if not drops then return false end
     local inInst = IsInInstance()
     if issecretvalue and issecretvalue(inInst) then inInst = nil end
@@ -540,6 +534,9 @@ local function ProcessChatLootEncounterForNpc(self, itemID, npcID, killDifficult
     local trackable = Fns.FilterDropsByDifficulty(drops, encDiff)
     if #trackable == 0 then return false end
 
+    -- Before the commit below: a repeat kill inside the lockout period, or a kill that is already
+    -- counted, can still show its item, but the other drops of the NPC take no second miss.
+    local isRepeatKill = Fns.IsLockoutDuplicate(npcID) or Fns.IsBossKillCounted(npcID)
     local encForKey = Fns.GetEncounterIDForNpcID(npcID)
     -- Canonical chat key is encounter_<id> or npc_<id>. ENCOUNTER_END lootless fallbacks may arm
     -- under fallback_target_<id> when the encounter is unmapped; key equality alone cannot cancel
@@ -547,11 +544,7 @@ local function ProcessChatLootEncounterForNpc(self, itemID, npcID, killDifficult
     local sourceKey = encForKey and ("encounter_" .. tostring(encForKey)) or ("npc_" .. tostring(npcID))
     V.lastTryCountSourceKey = sourceKey
     V.lastTryCountSourceTime = now
-    if Fns.NotifyLootTryOutcomeCommitted then
-        Fns.NotifyLootTryOutcomeCommitted(sourceKey, npcID)
-    elseif Fns.CancelEncounterLootlessMissFallback then
-        Fns.CancelEncounterLootlessMissFallback()
-    end
+    Fns.NotifyLootTryOutcomeCommitted(sourceKey, npcID)
 
     local foundDrop = nil
     local missed = {}
@@ -571,7 +564,7 @@ local function ProcessChatLootEncounterForNpc(self, itemID, npcID, killDifficult
     end
 
     if foundDrop then
-        if not foundDrop.repeatable and foundDrop.type == "item" then Fns.MarkItemObtained(foundDrop.itemID) end
+        Fns.LatchDropObtained(foundDrop)
         local tcType, tryKey = Fns.GetTryCountTypeAndKey(foundDrop)
         if tryKey and Fns.IsObtainOutcomeApplied(tcType, tryKey, foundDrop) then
             -- obtain chat+reset already handled (e.g. LOOT_CLOSED finalize)
@@ -581,7 +574,7 @@ local function ProcessChatLootEncounterForNpc(self, itemID, npcID, killDifficult
             preResetCount = Fns.AdjustPreResetForDelayedReseed(preResetCount, tcType, tryKey)
             local didReset = Fns.ShouldResetOnObtain(tcType, tryKey, foundDrop)
             if didReset then
-                self:ResetTryCount(tcType, tryKey)
+                Fns.ResetTryCountOnObtain(tcType, tryKey)
             end
             local cacheKey = tcType .. "\0" .. tostring(tryKey)
             RT.pendingPreResetCounts[cacheKey] = preResetCount or 0
@@ -594,7 +587,7 @@ local function ProcessChatLootEncounterForNpc(self, itemID, npcID, killDifficult
                 local GetItemInfoFn = C_Item and C_Item.GetItemInfo or _G.GetItemInfo
                 local itemName, _, _, _, _, _, _, _, _, itemIcon = GetItemInfoFn(foundDrop.itemID)
                 SendTryCounterCollectibleObtained(self, {
-                    type = tcType, id = (foundDrop.type == "item") and foundDrop.itemID or tryKey,
+                    type = foundDrop.type, id = (foundDrop.type == "item") and foundDrop.itemID or tryKey,
                     name = itemName or foundDrop.name or "Unknown", icon = itemIcon,
                     preResetTryCount = preResetCount,
                     fromTryCounter = true,
@@ -604,9 +597,9 @@ local function ProcessChatLootEncounterForNpc(self, itemID, npcID, killDifficult
         end
     end
 
-    if #missed > 0 and not Fns.ShouldUseStatisticsOnlyMiss(missed, drops.statisticIds) then
+    if #missed > 0 and not isRepeatKill then
         Fns.TryCounterLootDebugDropLines(self, clearRecentKillGuid and "Chat-Encounter" or "Chat-NPC", missed)
-        Fns.ProcessMissedDrops(missed, drops.statisticIds)
+        Fns.ProcessMissedDrops(missed)
     end
 
     if clearRecentKillGuid then
@@ -643,6 +636,8 @@ function WarbandNexus:OnTryCounterChatMsgLoot(message, author)
     if not itemID then return end
 
     local now = GetTime()
+    -- Before every debounce below: the line that counted the open is what set them.
+    if Fns.ProcessLateContainerFind(self, itemID, now) then return end
 
     -- Fast bail: junk loot (e.g. zone mats) must not walk RT.recentKills / drop tables (100ms+ spikes).
     if not RT.repeatableItemDrops[itemID] then
@@ -687,11 +682,17 @@ function WarbandNexus:OnTryCounterChatMsgLoot(message, author)
                 Fns.TryMarkSessionObtainFromChatItem(itemID)
                 return
             end
+            -- One known owner that just died: the NPC path also gives its other drops their miss.
+            local owner = RT.chatLootItemToNpc[itemID]
+            if type(owner) == "number" and Fns.ChatLootHasKillEvidenceForNpc(owner)
+                and ProcessChatLootEncounterForNpc(self, itemID, owner, nil, now, nil) then
+                return
+            end
             Fns.MarkDropObtainedThisKill(tcType, tryKey, repDrop)
             local preResetCount = self:GetTryCount(tcType, tryKey)
             local didReset = Fns.ShouldResetOnObtain(tcType, tryKey, repDrop)
             if didReset then
-                self:ResetTryCount(tcType, tryKey)
+                Fns.ResetTryCountOnObtain(tcType, tryKey)
             end
             V.lastTryCountSourceKey = "item_" .. tostring(itemID)
             V.lastTryCountSourceTime = now
@@ -721,70 +722,7 @@ function WarbandNexus:OnTryCounterChatMsgLoot(message, author)
         activeContainerID = V.lastObservedContainerItemID
     end
     if activeContainerID and RT.containerDropDB[activeContainerID] then
-        local cItemID = activeContainerID
-        local cData = RT.containerDropDB[cItemID]
-        local cDrops = cData and (cData.drops or cData)
-        if cDrops and type(cDrops) == "table" and #cDrops > 0 then
-            local trackable = {}
-            local foundDrop = nil
-            for i = 1, #cDrops do
-                local d = cDrops[i]
-                if d.itemID == itemID then
-                    foundDrop = d
-                end
-                if d.repeatable or not Fns.IsCollectibleCollected(d) then
-                    trackable[#trackable + 1] = d
-                end
-            end
-
-            if foundDrop then
-                V.lastContainerItemID = nil
-                V.lastContainerItemTime = 0
-                V.lastObservedContainerItemID = nil
-                if not foundDrop.repeatable and foundDrop.type == "item" then Fns.MarkItemObtained(foundDrop.itemID) end
-                local tcType, tryKey = Fns.GetTryCountTypeAndKey(foundDrop)
-                if tryKey and not Fns.IsObtainOutcomeApplied(tcType, tryKey, foundDrop) then
-                    Fns.MarkDropObtainedThisKill(tcType, tryKey, foundDrop)
-                    local preResetCount = self:GetTryCount(tcType, tryKey) or 0
-                    local didReset = Fns.ShouldResetOnObtain(tcType, tryKey, foundDrop)
-                    if didReset then
-                        self:ResetTryCount(tcType, tryKey)
-                    end
-                    V.lastTryCountSourceKey = "container_" .. tostring(cItemID)
-                    V.lastTryCountSourceTime = now
-                    local itemLink = Fns.GetDropItemLink(foundDrop)
-                    local chatKey = didReset and "TRYCOUNTER_CONTAINER_RESET" or "TRYCOUNTER_CONTAINER"
-                    local chatFallback = didReset and "Obtained %s from container! Try counter reset." or "Obtained %s from container!"
-                    Fns.TryChat(Fns.BuildObtainedChat(chatKey, chatFallback, itemLink, preResetCount))
-                    local GetItemInfoFn = C_Item and C_Item.GetItemInfo or _G.GetItemInfo
-                    -- `a and f()` keeps only f's first return; itemIcon (10th) was always nil.
-                    local itemName, _, _, _, _, _, _, _, _, itemIcon
-                    if GetItemInfoFn then itemName, _, _, _, _, _, _, _, _, itemIcon = GetItemInfoFn(foundDrop.itemID) end
-                    SendTryCounterCollectibleObtained(self, {
-                        type = tcType,
-                        id = (foundDrop.type == "item") and foundDrop.itemID or tryKey,
-                        name = itemName or foundDrop.name or "Unknown", icon = itemIcon,
-                        preResetTryCount = preResetCount, fromTryCounter = true,
-                    }, foundDrop.itemID)
-                    Fns.MarkObtainOutcomeApplied(tcType, tryKey, foundDrop)
-                end
-                return
-            end
-
-            local containerSourceKey = "container_" .. tostring(cItemID)
-            if V.lastTryCountSourceKey ~= containerSourceKey or (now - (V.lastTryCountSourceTime or 0)) >= RT.CHAT_LOOT_DEBOUNCE then
-                V.lastContainerItemID = nil
-                V.lastContainerItemTime = 0
-                V.lastObservedContainerItemID = nil
-                V.lastTryCountSourceKey = containerSourceKey
-                V.lastTryCountSourceTime = now
-                if #trackable > 0 then
-                    Fns.TryCounterLootDebugDropLines(self, "Chat-Container", trackable)
-                    Fns.ProcessMissedDrops(trackable, nil, { sync = true })
-                end
-                return
-            end
-        end
+        if Fns.ProcessContainerChatLine(self, activeContainerID, itemID, now) then return end
     end
 
     -- Paths 2-4: suppress full chat fallback when loot window is active; still mark session obtains.
@@ -860,19 +798,20 @@ function WarbandNexus:OnTryCounterChatMsgLoot(message, author)
                     if trackable[i].itemID == itemID then caughtDrop = trackable[i]; break end
                 end
                 if caughtDrop then
-                    if not caughtDrop.repeatable and caughtDrop.type == "item" then Fns.MarkItemObtained(caughtDrop.itemID) end
+                    local isRepeatable = Fns.IsDropRepeatable(caughtDrop)
+                    Fns.LatchDropObtained(caughtDrop)
                     local tcType, tryKey = Fns.GetTryCountTypeAndKey(caughtDrop)
                     -- Pairs with ApplyFishingLootOutcomes: whichever route sees the catch first
                     -- claims it, so the loot window and this chat line cannot both announce one
                     -- catch. One-time drops only — the mark is a flat 45s TTL with no cast
                     -- identity, and a repeatable can legitimately be caught again inside it.
-                    if tryKey and (caughtDrop.repeatable
+                    if tryKey and (isRepeatable
                             or not Fns.IsObtainOutcomeApplied(tcType, tryKey, caughtDrop)) then
                         Fns.MarkDropObtainedThisKill(tcType, tryKey, caughtDrop)
                         local preResetCount = self:GetTryCount(tcType, tryKey)
                         local didReset = Fns.ShouldResetOnObtain(tcType, tryKey, caughtDrop)
                         if didReset then
-                            self:ResetTryCount(tcType, tryKey)
+                            Fns.ResetTryCountOnObtain(tcType, tryKey)
                         end
                         V.lastTryCountSourceKey = "item_" .. tostring(itemID)
                         V.lastTryCountSourceTime = now
@@ -893,7 +832,7 @@ function WarbandNexus:OnTryCounterChatMsgLoot(message, author)
                                 fromTryCounter = true,
                             }, caughtDrop.itemID)
                         end
-                        if not caughtDrop.repeatable then
+                        if not isRepeatable then
                             Fns.MarkObtainOutcomeApplied(tcType, tryKey, caughtDrop)
                         end
                     end
@@ -902,7 +841,7 @@ function WarbandNexus:OnTryCounterChatMsgLoot(message, author)
                 V.lastTryCountSourceKey = "fishing_chat"
                 V.lastTryCountSourceTime = now
                 Fns.TryCounterLootDebugDropLines(self, "Chat-Fishing", trackable)
-                Fns.ProcessMissedDrops(trackable, nil)
+                Fns.ProcessMissedDrops(trackable)
                 return
             end
         end

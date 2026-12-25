@@ -379,11 +379,16 @@ function WarbandNexus:RunTryCounterSelfTest()
     requireFn("ShouldDeferLootOutcomeUntilClose")
     requireFn("GetTryCountBaseline")
     requireFn("IsLockoutDuplicate")
+    requireFn("CommitLockoutAttempt")
+    requireFn("IsDropAttemptDone")
+    requireFn("IsDropSettled")
     requireFn("ApplyNpcLootOutcomes")
     requireFn("EmitEarlyMissIncrementAnnounce")
     requireFn("ShouldSkipLateLootOpenedRoute")
     requireFn("NotifyLootTryOutcomeCommitted")
-    requireFn("CancelEncounterLootlessMissFallback")
+    requireFn("IsBossKillCounted")
+    requireFn("MarkBossKillCounted")
+    requireFn("ForgetBossKill")
     requireFn("ConsumePendingStatReseed")
 
     local evList = TC.TRYCOUNTER_EVENTS or {}
@@ -512,14 +517,14 @@ function WarbandNexus:RunTryCounterSelfTest()
             error("expected Timewalking dungeon (24) -> Heroic label")
         end
     end)
-    probe("ShouldUseStatisticsOnlyMiss false without statisticIds", function()
-        if Fns.ShouldUseStatisticsOnlyMiss({ fakeDrop() }, nil) then
+    probe("IsMissOwnedByStatistics false without statisticIds", function()
+        if Fns.IsMissOwnedByStatistics(fakeDrop()) then
             error("expected false without statisticIds")
         end
     end)
-    probe("ShouldUseStatisticsOnlyMiss false outside instance (with stat ids)", function()
+    probe("IsMissOwnedByStatistics false outside instance (with stat ids)", function()
         if Fns.IsRaidOrDungeonInstance() then return end
-        if Fns.ShouldUseStatisticsOnlyMiss({ { type = "mount", itemID = 1 } }, { 15176 }) then
+        if Fns.IsMissOwnedByStatistics({ type = "mount", itemID = 1, statisticIds = { 15176 } }) then
             error("expected false outside raid/dungeon")
         end
     end)
@@ -553,9 +558,9 @@ function WarbandNexus:RunTryCounterSelfTest()
                     instance = { instanceType = "raid", difficulty = 16 },
                 })
             end
-            local drop = { type = "mount", itemID = 1, name = "TC Stat Gate" }
+            local drop = { type = "mount", itemID = 1, name = "TC Stat Gate", statisticIds = { 15176 } }
             local old = WN:GetTryCount("mount", 1) or 0
-            Fns.ProcessMissedDrops({ drop }, { 15176 }, { sync = true })
+            Fns.ProcessMissedDrops({ drop }, { sync = true })
             if WN:GetTryCount("mount", 1) ~= old then
                 error("loot miss must not increment stat-only raid drops")
             end
@@ -588,7 +593,7 @@ function WarbandNexus:RunTryCounterSelfTest()
             -- miss must consume the fresh mark and add NO second +1 (the reported double-count).
             local drop = { type = "mount", itemID = 2, name = "TC Reseed Reconcile" }
             local old = WN:GetTryCount("mount", 2) or 0
-            Fns.ProcessMissedDrops({ drop }, nil, { sync = true })
+            Fns.ProcessMissedDrops({ drop }, { sync = true })
             if (WN:GetTryCount("mount", 2) or 0) ~= old then
                 error("fresh stat reseed must suppress the duplicate loot +1")
             end
@@ -604,12 +609,12 @@ function WarbandNexus:RunTryCounterSelfTest()
                     instance = { instanceType = "raid", difficulty = 16 },
                 })
             end
-            local drop = { type = "mount", itemID = 1, name = "TC Stat Gate" }
+            local drop = { type = "mount", itemID = 1, name = "TC Stat Gate", statisticIds = { 15176 } }
             local old = WN:GetTryCount("mount", 1) or 0
             Fns.StageDeferredLootSession({
                 kind = "npc",
                 trackable = { drop },
-                drops = { statisticIds = { 15176 } },
+                drops = { drop },
             })
             if RT.pendingLootSessionFinalize and RT.pendingLootSessionFinalize.earlyMissApplied then
                 error("stat raid must not early-increment")
@@ -620,11 +625,12 @@ function WarbandNexus:RunTryCounterSelfTest()
             Fns.ClearDeferredLootSession()
         end)
     end)
-    probe("RunStatisticsOnlyMissReseed no manual +1 when stat unchanged", function()
+    probe("ReseedStatisticsForDrops no manual +1 when stat unchanged", function()
         withRestoredState(function()
-            local drop = { type = "item", itemID = FAKE_ITEM_ID, repeatable = true, name = "TC Self Test Token" }
+            local drop = { type = "item", itemID = FAKE_ITEM_ID, repeatable = true, name = "TC Self Test Token",
+                statisticIds = { 99999999 } }
             local old = WN:GetTryCount("item", FAKE_ITEM_ID)
-            Fns.RunStatisticsOnlyMissReseed({ drop }, { 99999999 }, { sync = true })
+            Fns.ReseedStatisticsForDrops({ drop })
             if WN:GetTryCount("item", FAKE_ITEM_ID) ~= old then
                 error("expected no manual fallback increment")
             end
@@ -878,50 +884,31 @@ function WarbandNexus:RunTryCounterSelfTest()
             WN:SetTryCount("item", FAKE_ITEM_ID, old)
         end)
     end)
-    probe("Lockout latch is consumed once per kill, not twice", function()
+    probe("Lockout: asking does not use up the period, committing does", function()
         withRestoredState(function()
-            -- IsLockoutDuplicate latches: the first sighting of a flagged quest marks the period used
-            -- and returns false, every later call returns true. ApplyEarlyLootAttemptIncrement spends
-            -- that sighting at LOOT_OPENED, so a second ask at LOOT_CLOSED reported a duplicate for the
-            -- kill just counted -- ApplyNpcLootOutcomes then printed "Skipped: daily/weekly lockout"
-            -- and returned before EmitEarlyMissIncrementAnnounce. Every Undermine daily/weekly rare
-            -- incremented in silence. Counting the asks tests the fix without needing quest state.
-            local asked = 0
-            local origLockout = Fns.IsLockoutDuplicate
-            Fns.IsLockoutDuplicate = function(...)
-                asked = asked + 1
-                return origLockout(...)
-            end
+            local npcID, questID = 987655, 987655
+            RT.lockoutQuestsDB[npcID] = questID
+            RT.lockoutAttempted[questID] = nil
             local ok, err = pcall(function()
-                local drop = fakeDrop()
-                Fns.StageDeferredLootSession({
-                    kind = "npc",
-                    matchedNpcID = samples.rareNpcID or 230995,
-                    trackable = { drop },
-                })
-                local pending = RT.pendingLootSessionFinalize
-                if not pending then error("expected pending session") end
-                if not pending.earlyMissApplied then
-                    -- Nothing was counted at open, so finalize is entitled to ask. Keep the probe
-                    -- honest by saying so rather than passing vacuously.
-                    error("expected the stage to apply the early increment for this drop")
-                end
-                local askedAfterStage = asked
-                RT.lootSession.numLoot = 0
-                wipe(RT.lootSession.slotData)
-                Fns.FinalizeDeferredLootSessionOutcome(WN)
-                if asked > askedAfterStage then
-                    error(format("finalize re-asked the lockout latch (%d -> %d) for a kill the stage already counted",
-                        askedAfterStage, asked))
+                if Fns.IsLockoutDuplicate(npcID) then error("fresh period reads as a repeat kill") end
+                RT.lockoutAttempted[questID] = true
+                if Fns.IsLockoutDuplicate(npcID) then error("an unflagged quest cannot lock") end
+                RT.lockoutAttempted[questID] = nil
+                Fns.CommitLockoutAttempt(npcID)
+                if not RT.lockoutCountedUnflagged[questID] then
+                    error("an attempt before the flag was not remembered")
                 end
             end)
-            Fns.IsLockoutDuplicate = origLockout
+            RT.lockoutQuestsDB[npcID] = nil
+            RT.lockoutAttempted[questID] = nil
+            RT.lockoutCountedUnflagged[questID] = nil
+            RT.lockoutLootTouched[questID] = nil
             if not ok then error(err) end
         end)
     end)
     probe("Early-counted kill still announces its attempt line", function()
         withRestoredState(function()
-            -- Companion to the latch probe: once finalize stops reporting a false lockout skip, the
+            -- Once finalize stops reporting a false lockout skip for the kill the stage counted, the
             -- attempt line must actually reach chat. The baseline is captured BEFORE the increment,
             -- exactly as StageDeferredLootSession orders it, so the delta is real.
             local drop = fakeDrop()
@@ -1274,7 +1261,7 @@ function WarbandNexus:RunTryCounterSelfTest()
             if type(cdrops) == "table" then
                 for i = 1, #cdrops do
                     local d = cdrops[i]
-                    if d and (d.repeatable or not Fns.IsCollectibleCollected(d)) then
+                    if d and not Fns.IsDropSettled(d) then
                         trackableCount = trackableCount + 1
                     end
                 end
@@ -1355,6 +1342,7 @@ function WarbandNexus:RunTryCounterSelfTest()
             local function restoreCustom()
                 RT.recentKills[killGuid] = nil
                 RT.recentKillByNpcID[npcID] = nil
+                RT.bossKillByNpc[npcID] = nil
                 RT.npcDropDB[npcID] = oldDrops
                 RT.chatLootItemToNpc[chatItemID] = oldNpcMap
                 RT.chatLootTrackedItems[chatItemID] = oldTracked
@@ -1387,14 +1375,14 @@ function WarbandNexus:RunTryCounterSelfTest()
                 Fns.UpdateRecentKillByNpcIDCache(killGuid, killData)
 
                 Fns.ScheduleEncounterLootlessMissFallback(npcID, 16, "fallback_target_" .. tostring(npcID))
-                local scheduledSerial = RT.statState.encounterLootlessMissSerial or 0
+                if Fns.IsBossKillCounted(npcID) then error("a new boss kill must start uncounted") end
                 local playerName = UnitName and UnitName("player") or "Player"
                 WN:OnTryCounterChatMsgLoot(
                     "You receive loot: " .. fakeItemLinkFor(chatItemID, "TC Boss Loot"),
                     playerName
                 )
-                if (RT.statState.encounterLootlessMissSerial or 0) <= scheduledSerial then
-                    error("expected chat fallback to cancel pending encounter lootless timer")
+                if not Fns.IsBossKillCounted(npcID) then
+                    error("expected chat fallback to settle the pending boss kill")
                 end
                 if V.lastTryCountSourceKey ~= ("npc_" .. tostring(npcID)) then
                     error("expected npc source key after chat fallback")
@@ -1514,12 +1502,12 @@ function WarbandNexus:RunTryCounterSelfTest()
     -- probes build their fixtures FROM those same constants, so a wrong id passed anyway. These
     -- cross-check the three files against each other and against the live client instead.
     section("Data integrity (constants vs runtime DB)")
-    probe("array-level difficultyIDs survives CopyDropArray into npcDropDB", function()
+    probe("difficultyIDs reach every runtime copy of a gated drop", function()
         local src = ns.CollectibleSourceDB
         if not src then error("CollectibleSourceDB missing") end
         -- Two distinct invariants. Only the second is this probe's contract:
         --   (a) is the row present in npcDropDB at all   -> reported, not asserted
-        --   (b) if present, did difficultyIDs survive     -> hard failure (the CopyDropArray bug)
+        --   (b) if present, is the drop still gated       -> hard failure
         -- MergeTrackDB deletes a whole npcDropDB row when the user untracks its last drop
         -- (trackDB.disabled, key "npc:<sourceID>:<itemID>"). That absence is intended, not a copy
         -- failure, so those npcIDs are excluded before anything is reported.
@@ -1538,20 +1526,29 @@ function WarbandNexus:RunTryCounterSelfTest()
         end
         local checked, absent = 0, {}
         local seen = {}
+        local function gatedDrop(row)
+            for i = 1, #row do
+                if type(row[i].difficultyIDs) == "table" and #row[i].difficultyIDs > 0 then return row[i] end
+            end
+        end
         local function scan(bucket)
             if type(bucket) ~= "table" then return end
             for npcID, row in pairs(bucket) do
-                if not seen[npcID] and type(row) == "table"
-                    and type(row.difficultyIDs) == "table" and #row.difficultyIDs > 0 then
+                local gated = not seen[npcID] and type(row) == "table" and gatedDrop(row)
+                if gated then
                     seen[npcID] = true
                     local runtime = RT.npcDropDB and RT.npcDropDB[npcID]
                     if not runtime then
                         if not userDisabled[npcID] then
                             absent[#absent + 1] = npcID
                         end
-                    elseif type(runtime.difficultyIDs) ~= "table" or #runtime.difficultyIDs == 0 then
-                        error("npc " .. tostring(npcID) .. " lost difficultyIDs between DB and runtime copy")
                     else
+                        for i = 1, #runtime do
+                            local d = runtime[i]
+                            if d.itemID == gated.itemID and not (d.difficultyIDs and #d.difficultyIDs > 0) then
+                                error("npc " .. tostring(npcID) .. " lost difficultyIDs between DB and runtime copy")
+                            end
+                        end
                         checked = checked + 1
                     end
                 end
@@ -1734,7 +1731,7 @@ function WarbandNexus:RunTryCounterSylvanasSelfTest()
         section("Chest before ENCOUNTER_END (pending replay)")
         -- The shipped Sylvanas row carries statisticIds = { 15176 }, so in a raid the miss is owned
         -- by the ENCOUNTER_END statistics sync and the loot path must NOT add its own +1
-        -- (ShouldUseStatisticsOnlyMiss). This probe asserted the opposite and reported a FAIL on a
+        -- (IsMissOwnedByStatistics). This probe asserted the opposite and reported a FAIL on a
         -- correctly behaving client; the two probes in "Statistics-only miss (raid/dungeon gate)"
         -- assert the same contract the right way round.
         probe("TryReplayPendingEncounterLoot after ENCOUNTER_END (stat-backed boss: no loot +1)", function()
@@ -1917,7 +1914,7 @@ function WarbandNexus:PrintFishingTryCounterDiagnostics()
         local t, key = Fns.GetTryCountTypeAndKey(d)
         local count = (t and key) and (WN:GetTryCount(t, key) or 0) or 0
         local collected = Fns.IsCollectibleCollected(d) and "collected" or "not collected"
-        local repeatTag = d.repeatable and ", repeatable" or ""
+        local repeatTag = Fns.IsDropRepeatable(d) and ", repeatable" or ""
         info(format("   %s [%s %s] — %s%s, %d attempts",
             tostring(d.name or "?"), tostring(t or d.type), tostring(key or d.itemID),
             collected, repeatTag, count))

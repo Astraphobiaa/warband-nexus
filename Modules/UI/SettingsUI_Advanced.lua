@@ -296,7 +296,8 @@ function M.AppendAdvancedPanel(ctx)
         
         -- Repeatable checkbox (check override first, then DB default)
         local override = WarbandNexus:GetRepeatableOverride(info.type, info.itemID)
-        local isRepeatable = (override ~= nil) and override or info.repeatable
+        local isRepeatable = info.repeatable
+        if override ~= nil then isRepeatable = override end -- `a and b or c` would drop an override of false
         repeatableCheckbox:SetChecked(isRepeatable)
         if repeatableCheckbox.checkTexture then repeatableCheckbox.checkTexture:SetShown(isRepeatable) end
         repeatableCheckbox:Show()

@@ -43,6 +43,7 @@ ignore:
   - Modules/UI/PlansUI_WeeklyPlanner.lua
   - Modules/UI/PlansUI_WeeklyProgress.lua
   - Modules/UI/ProfessionInfoWindow.lua
+  - Modules/Data/ProfessionFirstCraftData.lua
   - Modules/UI/PvEUI_CharList.lua
   - Modules/UI/PvEUI_BodyPaint.lua
   - Modules/UI/PvEUI_ColumnPicker.lua

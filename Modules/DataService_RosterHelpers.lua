@@ -370,7 +370,87 @@ local function tableToItemArrayForStorage(tbl)
     return #arr > 0 and arr or nil
 end
 
+local function ReadableText(value)
+    if issecretvalue and issecretvalue(value) then return nil end
+    return type(value) == "string" and value ~= "" and value or nil
+end
+
+---The base line of an entry; a slot rebuilt from the expansion list may hold a child line.
+local function BaseSkillLine(entry)
+    if issecretvalue and issecretvalue(entry.skillLine) then return nil end
+    local line = tonumber(entry.skillLine)
+    local PS = ns.ProfessionServiceShared
+    return line and PS and PS.MIDNIGHT_SKILLLINE_TO_PARENT and PS.MIDNIGHT_SKILLLINE_TO_PARENT[line] or line
+end
+
+---The line only has to match different names: they are localized, and the client language can change.
+---Both names must be readable.
+local function IsSameProfession(a, b)
+    if a.name == b.name then return true end
+    local line = BaseSkillLine(a)
+    return line ~= nil and line > 0 and line == BaseSkillLine(b)
+end
+
+--- Complete the primary slots of a live reading with the stored ones it misses.
+--- GetProfessions() can return 1 of 2 primaries while the profession system loads, so one read missing
+--- a profession proves nothing. It only counts as unlearned when two reads at least 60 s apart, both
+--- taken 30 s+ into the session, miss it. A slot number is no identity: with one primary left the live
+--- list may move it into slot 1, so a missing one keeps its own slot when that is free and else takes the
+--- other one. Which of two missing ones was replaced is a guess then, so a read that lists fewer than two
+--- marks the row (professionReadPartial) and OnProfessionChanged purges nothing by comparing names.
+---@param row table character row; row.professions is the stored list
+---@param newData table live list, completed in place
+---@return table confirmedDrop [name] = true
+local function MergePrimaryProfessions(row, newData, now, sessionStartedAt)
+    local confirmedDrop = {}
+    row.professionReadPartial = not (newData[1] and newData[2]) or nil
+    local stored = type(row.professions) == "table" and row.professions or {}
+    local canJudge = (newData[1] ~= nil or newData[2] ~= nil) and now - (sessionStartedAt or now) >= 30
+    for i = 1, 2 do
+        if newData[i] and not ReadableText(newData[i].name) then canJudge = false end
+    end
+    local pending = type(row.professionDropPending) == "table" and row.professionDropPending or {}
+    local stillPending = {}
+    local missing = {}
+    for slot = 1, 2 do
+        local old = stored[slot]
+        local name = type(old) == "table" and ReadableText(old.name)
+        if name then
+            local listed = false
+            for i = 1, 2 do
+                if newData[i] and ReadableText(newData[i].name) and IsSameProfession(newData[i], old) then listed = true end
+            end
+            if not listed then
+                local firstSeen = tonumber(pending[name])
+                if canJudge and firstSeen and now - firstSeen >= 60 then
+                    confirmedDrop[name] = true
+                else
+                    stillPending[name] = firstSeen or canJudge and now or nil
+                    missing[#missing + 1] = slot
+                end
+            end
+        end
+    end
+    local homeless = {}
+    for i = 1, #missing do
+        local slot = missing[i]
+        if newData[slot] then homeless[#homeless + 1] = stored[slot] else newData[slot] = stored[slot] end
+    end
+    for i = 1, #homeless do
+        local slot = not newData[1] and 1 or not newData[2] and 2
+        if slot then
+            newData[slot] = homeless[i]
+        else
+            -- Both slots taken: another profession replaced it, nothing is left to wait for.
+            stillPending[homeless[i].name] = nil
+        end
+    end
+    row.professionDropPending = next(stillPending) and stillPending or nil
+    return confirmedDrop
+end
+
 ns.DataServiceRoster = {
+    MergePrimaryProfessions = MergePrimaryProfessions,
     cache = _allCharsRosterCache,
     ComputeCharactersRosterSig = ComputeCharactersRosterSig,
     InvalidateGetAllCharactersCache = InvalidateGetAllCharactersCache,

@@ -292,12 +292,10 @@ function Fns.FilterDropsByDifficulty(drops, encounterDiffID)
     local trackable = {}
     local diffSkipped = nil
     if not drops then return trackable, diffSkipped end
-    local npcDropDifficulty = drops.dropDifficulty
-    local npcDifficultyIDs = drops.difficultyIDs
     for i = 1, #drops do
         local drop = drops[i]
-        local reqDiff = drop.dropDifficulty or npcDropDifficulty
-        local reqDiffIDs = drop.difficultyIDs or npcDifficultyIDs
+        local reqDiff = drop.dropDifficulty
+        local reqDiffIDs = drop.difficultyIDs
         local diffOk = true
         if reqDiff then
             if encounterDiffID then
@@ -337,7 +335,7 @@ function Fns.FilterDropsByDifficulty(drops, encounterDiffID)
             end
         end
         if diffOk then
-            if drop.repeatable or not Fns.IsCollectibleCollected(drop) then
+            if Fns.IsDropLootableByPlayer(drop) and not Fns.IsDropSettled(drop) then
                 trackable[#trackable + 1] = drop
             end
         elseif not diffSkipped and reqDiff ~= "Timewalking" then
@@ -457,18 +455,6 @@ local function ResolveInstanceDifficultyWithoutEncounterCache()
     return Fns.ResolveLiveInstanceDifficultyID(typ, liveDiff)
 end
 
--- Bags + bank + reagent bank + warband bank (warcraft.wiki.gg/wiki/API_C_Item.GetItemCount):
--- a looted-but-unlearned mount still reads uncollected in the journal, so without this every later
--- boss kept counting on the frozen total and NEW_MOUNT_ADDED announced the find a second time.
-local function IsAnyBossDropHeld(rule)
-    local GetCount = C_Item and C_Item.GetItemCount
-    if not GetCount then return false end
-    local ok, count = pcall(GetCount, rule.itemID, true, false, true, true)
-    if not ok or (issecretvalue and issecretvalue(count)) then return false end
-    count = tonumber(count)
-    return count ~= nil and count > 0
-end
-
 ---True when `drop` is an any-boss item and the lane handled a kill at its difficulty within the
 ---owner window. That kill's attempt is already taken (or deliberately skipped: held / found), so every
 ---other lane (corpse loot, chat loot, lootless fallback) must not add a second one. Outside that
@@ -541,7 +527,7 @@ function Fns.ProcessAnyBossDifficultyMiss(encounterID, difficultyID)
         if type(rule) == "table" and type(rule.itemID) == "number"
             and AnyBossRuleMatchesDifficulty(rule, diff) then
             matched = true
-            if (rule.repeatable or (not Fns.IsCollectibleCollected(rule) and not IsAnyBossDropHeld(rule)))
+            if not Fns.IsDropAttemptDone(rule)
                 and not Fns.ShouldSkipMissIncrementForDrop(rule, true) then
                 missed[#missed + 1] = rule
             end
@@ -559,7 +545,7 @@ function Fns.ProcessAnyBossDifficultyMiss(encounterID, difficultyID)
     end
     -- anyBossLane: skips the ownership filter (this IS the owner) and the pending-reseed consume, which
     -- would otherwise eat the previous boss's mark and drop this kill's attempt.
-    Fns.ProcessMissedDrops(missed, nil, { attemptTimes = 1, anyBossLane = true })
+    Fns.ProcessMissedDrops(missed, { attemptTimes = 1, anyBossLane = true })
     for i = 1, #missed do
         local tcType, tryKey = Fns.GetTryCountTypeAndKey(missed[i])
         if tryKey then Fns.MarkDropReseeded(tcType, tryKey) end
@@ -570,9 +556,9 @@ function Fns.DebugLogDifficultyFilterEmpty(WN, context, drops, encounterDiffID, 
     if not WN or not Fns.IsTryCounterLootDebugEnabled(WN) then return end
     if trackable and #trackable > 0 then return end
     local label = Fns.ResolveDifficultyLabel(encounterDiffID)
-    local req = diffSkipped and diffSkipped.required or (drops and drops.dropDifficulty) or "?"
+    local req = diffSkipped and diffSkipped.required or "?"
     local drop = diffSkipped and diffSkipped.drop
-    local collected = (drop and Fns.IsCollectibleCollected(drop)) and "yes" or "no"
+    local collected = Fns.IsDropSettled(drop) and "yes" or "no"
     local encStr = (encounterDiffID ~= nil) and tostring(encounterDiffID) or "nil"
     local labelStr = label or "nil"
     local tmpl = (ns.L and ns.L["TRYCOUNTER_DIFF_FILTER_DEBUG"])
@@ -598,17 +584,17 @@ function Fns.TryCounterProbeRequirementText(reqDiff)
     return tostring(reqDiff)
 end
 
-function Fns.TryCounterDebugEmitMountProbeLine(WN, encName, ann, drop, npcDropDifficulty, effDiff)
+function Fns.TryCounterDebugEmitMountProbeLine(WN, encName, ann, drop, effDiff)
     if not WN or not ann or not drop then return end
     local L = ns.L
-    local reqDiff = drop.dropDifficulty or npcDropDifficulty
+    local reqDiff = drop.dropDifficulty
     local reqText = Fns.TryCounterProbeRequirementText(reqDiff)
     local diffUnknown = not effDiff or (issecretvalue and issecretvalue(effDiff))
     local diffMatches = not diffUnknown
         and (not reqDiff or reqDiff == "All Difficulties" or Fns.DoesDifficultyMatch(effDiff, reqDiff))
-    local collectedNonRepeat = (not drop.repeatable) and Fns.IsCollectibleCollected(drop)
+    local done = Fns.IsDropSettled(drop)
     local statusText
-    if collectedNonRepeat then
+    if done then
         statusText = (L and L["TRYCOUNTER_PROBE_STATUS_COLLECTED"]) or "Already collected"
     elseif diffUnknown then
         statusText = (L and L["TRYCOUNTER_PROBE_STATUS_DIFF_UNKNOWN"]) or "Difficulty unknown"

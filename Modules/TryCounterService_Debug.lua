@@ -73,7 +73,7 @@ function Fns.TryCounterLootDebugDropLines(addon, source, drops, mult)
     for i = 1, #drops do
         local d = drops[i]
         if type(d) == "table" then
-            local rep = d.repeatable and "True" or "False"
+            local rep = Fns.IsDropRepeatable(d) and "True" or "False"
             local whatIs = format("%s #%s %s", d.type or "?", tostring(d.itemID or "?"), tostring(d.name or "?"))
             Fns.TryCounterLootDebug(addon, "count",
                 "+%d | Source: %s | InDB: True | Repeatable: %s | WhatIs: %s",
@@ -256,14 +256,13 @@ function WarbandNexus:TryCounterDebugInstanceProbe()
                         local npcID = npcIDs[ni]
                         local npcDrops = RT.npcDropDB[npcID]
                         if npcDrops then
-                            local npcDiff = npcDrops.dropDifficulty
                             for di = 1, #npcDrops do
                                 local drop = npcDrops[di]
                                 if type(drop) == "table" and drop.type then
                                     local ann = Fns.ResolveTryCounterMountAnnounceDrop(drop)
                                     if ann and ann.itemID then
                                         printedMountLine = true
-                                        Fns.TryCounterDebugEmitMountProbeLine(WN, encName, ann, drop, npcDiff, effDiff)
+                                        Fns.TryCounterDebugEmitMountProbeLine(WN, encName, ann, drop, effDiff)
                                     end
                                 end
                             end
@@ -315,7 +314,6 @@ Fns.TryCounterShowInstanceDrops = function(journalInstanceID, opts)
                         local npcID = npcIDs[i]
                         local npcDrops = RT.npcDropDB[npcID]
                         if npcDrops then
-                            local npcDiff = npcDrops.dropDifficulty
                             for j = 1, #npcDrops do
                                 local drop = npcDrops[j]
                                 local ann = Fns.ResolveTryCounterMountAnnounceDrop(drop)
@@ -324,7 +322,7 @@ Fns.TryCounterShowInstanceDrops = function(journalInstanceID, opts)
                                     if not seenItems[iid] then
                                         seenItems[iid] = true
                                         encounterDrops[#encounterDrops + 1] = ann
-                                        local reqDiff = drop.dropDifficulty or npcDiff
+                                        local reqDiff = drop.dropDifficulty
                                         if reqDiff and reqDiff ~= "All Difficulties" then
                                             dropDiffMap[iid] = reqDiff
                                         end
@@ -596,13 +594,13 @@ function WarbandNexus:TryCounterDebugReport()
 
     -- 7. Statistics (sample)
     local sampleStatIds = {}
-    for npcID, data in pairs(RT.npcDropDB) do
-        if data.statisticIds and #data.statisticIds > 0 then
-            for i = 1, math.min(2, #data.statisticIds) do
-                sampleStatIds[#sampleStatIds + 1] = data.statisticIds[i]
+    for _, data in pairs(RT.npcDropDB) do
+        for d = 1, #data do
+            if #sampleStatIds < 2 and Fns.DropHasStatisticIds(data[d]) then
+                sampleStatIds[#sampleStatIds + 1] = data[d].statisticIds[1]
             end
-            if #sampleStatIds >= 2 then break end
         end
+        if #sampleStatIds >= 2 then break end
     end
     for i = 1, #sampleStatIds do
         local sid = sampleStatIds[i]
@@ -718,14 +716,21 @@ function WarbandNexus:CheckTargetDrops()
                     
                     local flags = {}
                     if drop.guaranteed then flags[#flags + 1] = "|cff00ff00Guaranteed|r" end
-                    if drop.repeatable then flags[#flags + 1] = "|cffff8800Repeatable|r" end
-                    if drop.dropDifficulty then flags[#flags + 1] = "|cffff6600" .. drop.dropDifficulty .. " only|r" end
+                    if Fns.IsDropRepeatable(drop) then flags[#flags + 1] = "|cffff8800Repeatable|r" end
+                    if drop.dropDifficulty then
+                        local req = drop.dropDifficulty
+                        if type(req) == "table" then req = table.concat(req, "/") end
+                        flags[#flags + 1] = "|cffff6600" .. req .. " only|r"
+                    end
                     
                     local flagStr = #flags > 0 and " (" .. table.concat(flags, ", ") .. ")" or ""
                     
                     msg(string.format("%d. %s |cff00ccff[%s]|r %s%s", 
                         dropCount, typeIcon, drop.type, drop.name, flagStr))
                     msg("   ItemID: |cffffff00" .. drop.itemID .. "|r")
+                    if Fns.DropHasStatisticIds(drop) then
+                        msg("   |cff888888Statistics IDs:|r " .. table.concat(drop.statisticIds, ", "))
+                    end
                     
                     -- Check if collected
                     local isCollected = false
@@ -781,11 +786,6 @@ function WarbandNexus:CheckTargetDrops()
             if dropCount == 0 then
                 msg("|cffff6600No valid drops found in database.|r")
             end
-            
-            -- Show statistics IDs if any
-            if drops.statisticIds and #drops.statisticIds > 0 then
-                msg("|cff888888Statistics IDs:|r " .. table.concat(drops.statisticIds, ", "))
-            end
         else
             msg("|cffff6600✗ No tracked drops from this NPC.|r")
             msg("")
@@ -820,13 +820,16 @@ function WarbandNexus:CheckTargetDrops()
                     
                     local flags = {}
                     if drop.guaranteed then flags[#flags + 1] = "|cff00ff00Guaranteed|r" end
-                    if drop.repeatable then flags[#flags + 1] = "|cffff8800Repeatable|r" end
+                    if Fns.IsDropRepeatable(drop) then flags[#flags + 1] = "|cffff8800Repeatable|r" end
                     
                     local flagStr = #flags > 0 and " (" .. table.concat(flags, ", ") .. ")" or ""
                     
                     msg(string.format("%d. %s |cff00ccff[%s]|r %s%s", 
                         dropCount, typeIcon, drop.type, drop.name, flagStr))
                     msg("   ItemID: |cffffff00" .. drop.itemID .. "|r")
+                    if Fns.DropHasStatisticIds(drop) then
+                        msg("   |cff888888Statistics IDs:|r " .. table.concat(drop.statisticIds, ", "))
+                    end
                     msg("")
                 end
             end

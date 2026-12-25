@@ -22,8 +22,6 @@ local NotifyCollectorUpdate = PS.NotifyCollectorUpdate
 local CollectKnowledgeForSkillLine = PS.CollectKnowledgeForSkillLine
 local CollectAllExpansionProfessions = PS.CollectAllExpansionProfessions
 local SanitizeAllStoredScrappedRecipes = PS.SanitizeAllStoredScrappedRecipes
-local HasWeeklyResetOccurredForTimestamp = PS.HasWeeklyResetOccurredForTimestamp
-local RECURRING_WEEKLY_PROGRESS_KEYS = PS.RECURRING_WEEKLY_PROGRESS_KEYS
 local RefreshAllMidnightKnowledgeProgressForCharacter = PS.RefreshAllMidnightKnowledgeProgressForCharacter
 
 -- LOGIN-TIME CONCENTRATION COLLECTION
@@ -107,7 +105,8 @@ function WarbandNexus:CollectConcentrationOnLogin()
 end
 
 --[[
-    Collect midnight knowledge & sweep weekly reset expiration on login/reload.
+    Collect midnight knowledge & bring every character's stored progress up to date on login/reload
+    (weekly reset, grown source lists): the companion export reads the stored rows directly.
     Called from Core.lua on PLAYER_ENTERING_WORLD with a delay.
 ]]
 function WarbandNexus:CollectMidnightKnowledgeOnLogin()
@@ -119,37 +118,15 @@ function WarbandNexus:CollectMidnightKnowledgeOnLogin()
     for cKey, cData in pairs(chars) do
         if cData and cData.professionData and cData.professionData.bySkillLine then
             for slID, bucket in pairs(cData.professionData.bySkillLine) do
-                if bucket and bucket.weeklyKnowledge then
-                    local wk = bucket.weeklyKnowledge
-                    local lastUpdate = wk.lastUpdate or 0
-                    if HasWeeklyResetOccurredForTimestamp(lastUpdate) then
-                        for i = 1, #RECURRING_WEEKLY_PROGRESS_KEYS do
-                            local rk = RECURRING_WEEKLY_PROGRESS_KEYS[i]
-                            local entry = wk[rk]
-                            if entry and type(entry) == "table" and (entry.current or 0) > 0 then
-                                entry.current = 0
-                                anyAltSanitized = true
-                            end
-                        end
-                    end
+                if bucket and type(bucket.weeklyKnowledge) == "table"
+                    and PS.RefreshStoredProgress(bucket.weeklyKnowledge, slID) then
+                    anyAltSanitized = true
                 end
             end
         end
         if cData and cData.professionWeeklyKnowledge then
             for slID, wk in pairs(cData.professionWeeklyKnowledge) do
-                if wk then
-                    local lastUpdate = wk.lastUpdate or 0
-                    if HasWeeklyResetOccurredForTimestamp(lastUpdate) then
-                        for i = 1, #RECURRING_WEEKLY_PROGRESS_KEYS do
-                            local rk = RECURRING_WEEKLY_PROGRESS_KEYS[i]
-                            local entry = wk[rk]
-                            if entry and type(entry) == "table" and (entry.current or 0) > 0 then
-                                entry.current = 0
-                                anyAltSanitized = true
-                            end
-                        end
-                    end
-                end
+                if type(wk) == "table" and PS.RefreshStoredProgress(wk, slID) then anyAltSanitized = true end
             end
         end
     end

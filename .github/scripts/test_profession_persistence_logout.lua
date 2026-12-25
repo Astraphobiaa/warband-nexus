@@ -121,71 +121,7 @@ do
     assertTrue(charData.concentration[2918].current == 244, "concentration preserved when currentProfs is empty")
 end
 
-io.write("Phase 3: UI Concentration Resolution Across Key Formats\n")
-do
-    local PUI = {}
-    function PUI.GetCharacterConcentration(char, profName, slID, prof)
-        if not char or not char.concentration then return nil end
-
-        if slID then
-            local byId = char.concentration[slID]
-            if byId then return byId end
-            local numId = tonumber(slID)
-            if numId and char.concentration[numId] then return char.concentration[numId] end
-            local strId = tostring(slID)
-            if strId and char.concentration[strId] then return char.concentration[strId] end
-        end
-
-        if prof and prof.skillLine then
-            local byProfSl = char.concentration[prof.skillLine]
-            if byProfSl then return byProfSl end
-            local numProfSl = tonumber(prof.skillLine)
-            if numProfSl and char.concentration[numProfSl] then return char.concentration[numProfSl] end
-            local strProfSl = tostring(prof.skillLine)
-            if strProfSl and char.concentration[strProfSl] then return char.concentration[strProfSl] end
-        end
-
-        if profName and char.concentration[profName] then
-            return char.concentration[profName]
-        end
-
-        for key, entry in pairs(char.concentration) do
-            if type(entry) == "table" and (entry.current or entry.max) then
-                if slID and (key == slID or tostring(key) == tostring(slID) or entry.skillLineID == slID or entry.skillLineID == tonumber(slID)) then
-                    return entry
-                end
-                if profName and (entry.name == profName or entry.profession == profName) then
-                    return entry
-                end
-            end
-        end
-
-        return nil
-    end
-
-    local testChar = {
-        name = "Puryshiva",
-        concentration = {
-            [2918] = { current = 244, max = 1000, lastUpdated = 12345 },
-            ["Jewelcrafting"] = { current = 219, max = 1000, lastUpdated = 12345 },
-            ["3000"] = { current = 500, max = 1000, lastUpdated = 12345 },
-        }
-    }
-
-    local conc1 = PUI.GetCharacterConcentration(testChar, "Tailoring", 2918, nil)
-    assertTrue(conc1 and conc1.current == 244, "resolves concentration by numeric skillLineID")
-
-    local conc2 = PUI.GetCharacterConcentration(testChar, "Jewelcrafting", 755, { skillLine = 755 })
-    assertTrue(conc2 and conc2.current == 219, "resolves concentration by profName fallback")
-
-    local conc3 = PUI.GetCharacterConcentration(testChar, "Engineering", "3000", nil)
-    assertTrue(conc3 and conc3.current == 500, "resolves concentration by string slID")
-
-    local conc4 = PUI.GetCharacterConcentration(testChar, "Blacksmithing", 9999, nil)
-    assertTrue(conc4 == nil, "returns nil safely when no concentration exists")
-end
-
-io.write("Phase 4: Slot-Level Merge When Scan Returns Only One Primary Slot\n")
+io.write("Phase 3: Slot-Level Merge When Scan Returns Only One Primary Slot\n")
 do
     local existingData = {
         [1] = { name = "Alchemy", rank = 60, maxRank = 100 },
@@ -202,7 +138,7 @@ do
     assertTrue(newData[2] ~= nil and newData[2].name == "Herbalism", "slot 2 Herbalism preserved when newData only had slot 1")
 end
 
-io.write("Phase 5: Self-Healing Character Professions from Preserved Stores\n")
+io.write("Phase 4: Self-Healing Character Professions from Preserved Stores\n")
 do
     local charData = {
         name = "Aanala",
@@ -257,7 +193,7 @@ do
     assertTrue(charData.professions[2] ~= nil and charData.professions[2].name == "Mining", "recovered slot 2 Mining")
 end
 
-io.write("Phase 6: Migration Row Merge Preserves Loser's Second Profession and Expansions\n")
+io.write("Phase 5: Migration Row Merge Preserves Loser's Second Profession and Expansions\n")
 do
     local winner = {
         name = "Tellia",

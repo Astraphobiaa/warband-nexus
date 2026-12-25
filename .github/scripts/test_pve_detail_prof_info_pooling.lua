@@ -249,6 +249,12 @@ end
 LoadFile("Modules/UI/PvEUI_VaultGrid.lua")
 LoadFile("Modules/UI/PvEUI.lua")
 LoadFile("Modules/UI/ProfessionInfoWindow.lua")
+-- The window reads its values through the Professions tab readers.
+ns.ProfessionsUI = {
+    IsMidnightSkillLineID = function(id) return id == 2906 end,
+    GetSkillLineIDForFilter = function() return 2906 end,
+}
+LoadFile("Modules/UI/ProfessionsUI_Readers.lua")
 
 -- ---------- PvE data ----------
 _G.Enum = { WeeklyRewardChestThresholdType = { Raid = 3, Activities = 1, RankedPvP = 2, World = 6 } }

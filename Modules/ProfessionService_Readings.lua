@@ -261,6 +261,107 @@ local function OnTraitCurrencyEvent(_, treeID)
     end
 end
 
+-- DROPPED PROFESSIONS
+
+local function LineOf(entry)
+    return type(entry) == "table" and (entry.id or entry.skillLineID) or entry
+end
+
+---Names are localized: after a change of the client language a profession the character still has is
+---stored under two names. Skill lines tell it apart from a dropped one.
+---@param lines table [skillLineID] = true, stored under the name in question
+---@return string|nil name the profession has now, nil when none of the character's professions owns a line
+local function CurrentNameOfLines(charData, lines)
+    local nameByLine = {}
+    for _, prof in pairs(charData.professions or {}) do
+        if type(prof) == "table" and prof.name then
+            if type(prof.skillLine) == "number" then nameByLine[prof.skillLine] = prof.name end
+            local listed = charData.discoveredSkillLines and charData.discoveredSkillLines[prof.name] or {}
+            for i = 1, #listed do nameByLine[LineOf(listed[i])] = prof.name end
+        end
+    end
+    for line in pairs(lines) do
+        local name = nameByLine[line] or nameByLine[PS.MIDNIGHT_SKILLLINE_TO_PARENT[line]]
+        if not name and C_TradeSkillUI and C_TradeSkillUI.GetProfessionInfoBySkillLineID then
+            -- Older expansions and secondary professions are not in the table.
+            local ok, info = pcall(C_TradeSkillUI.GetProfessionInfoBySkillLineID, line)
+            local parent = ok and type(info) == "table" and SafeNumber(info.parentProfessionID)
+            name = parent and nameByLine[parent]
+        end
+        if name then return name end
+    end
+end
+
+---Move the rows of `oldName` to `newName`; readers find them by name.
+local function RenameProfession(charData, oldName, newName, lines)
+    for _, field in ipairs({ "concentration", "knowledgeData", "recipes" }) do
+        for line in pairs(lines) do
+            local row = charData[field] and charData[field][line]
+            if type(row) == "table" then row.professionName = newName end
+        end
+    end
+    for _, field in ipairs({ "professionExpansions", "discoveredSkillLines" }) do
+        local store = charData[field]
+        local old = store and store[oldName]
+        if old then
+            local new = store[newName] or {}
+            local has = {}
+            for i = 1, #new do has[LineOf(new[i])] = true end
+            for i = 1, #old do
+                if not has[LineOf(old[i])] then new[#new + 1] = old[i] end
+            end
+            store[newName], store[oldName] = new, nil
+        end
+    end
+end
+
+---Remove what a profession the character no longer has left behind. Rows are keyed by skill line, so the
+---name alone does not find them. professionData[line].weeklyKnowledge stays: its one-time quests belong
+---to the character and still count after relearning. charData.professions must be the current list. May
+---add keys to professionExpansions, so never call it while iterating over that table.
+---@param profName string as stored in the rows
+function PS.PurgeDroppedProfession(charData, profName)
+    local lines = {}
+    local function CollectRows(store)
+        for key, row in pairs(store or {}) do
+            if type(key) == "number" and type(row) == "table" and row.professionName == profName then lines[key] = true end
+        end
+    end
+    CollectRows(charData.concentration)
+    CollectRows(charData.knowledgeData)
+    CollectRows(charData.recipes)
+    local pd = charData.professionData or {}
+    for line in pairs(pd.byProfession and pd.byProfession[profName] or {}) do lines[line] = true end
+    for _, sl in pairs(charData.discoveredSkillLines and charData.discoveredSkillLines[profName] or {}) do
+        local id = LineOf(sl)
+        if type(id) == "number" then lines[id] = true end
+    end
+
+    local currentName = CurrentNameOfLines(charData, lines)
+    if currentName then
+        RenameProfession(charData, profName, currentName, lines)
+        return
+    end
+
+    local function Drop(store, key)
+        if type(store) == "table" then store[key] = nil end
+    end
+    Drop(charData.professionExpansions, profName)
+    Drop(charData.discoveredSkillLines, profName)
+    Drop(charData.concentration, profName)
+    Drop(charData.knowledgeData, profName)
+    for line in pairs(lines) do
+        Drop(charData.concentration, line)
+        Drop(charData.knowledgeData, line)
+        Drop(charData.recipes, line)
+        Drop(charData.professionCooldowns, line)
+        Drop(charData.cooldownRecipeIDs, line)
+        PS.ForgetCooldownScan(line)
+        local bucket = pd.bySkillLine and pd.bySkillLine[line]
+        if bucket then bucket.knowledge, bucket.cooldowns, bucket.cooldownsReadAt = nil, nil, nil end
+    end
+end
+
 -- LOGOUT
 
 ---FlushProfessionOnLogout, before the companion export: what is still true gets the logout's time.

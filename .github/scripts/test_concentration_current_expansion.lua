@@ -111,7 +111,7 @@ do
 
     local src = assert(io.open(ROOT .. "/Modules/UI/CharactersUI_Row.lua", "rb")):read("*a")
     assert_eq(src:find("concentration%[profName%]") == nil, true, "CharactersUI_Row no longer reads concentration[profName]")
-    assert_eq(src:find("GetProfessionConcentrationEntry", 1, true) ~= nil, true, "CharactersUI_Row uses the resolver")
+    assert_eq(src:find("ProfUI.GetConcentration(", 1, true) ~= nil, true, "CharactersUI_Row uses the Professions tab reader")
 
     local legacyOnly = { concentration = { Tailoring = entry(OLD_TAILORING, OLD_CONC_CURRENCY, 100, 1000) } }
     got = WarbandNexus.GetProfessionConcentrationEntry and WarbandNexus:GetProfessionConcentrationEntry(legacyOnly, "Tailoring")

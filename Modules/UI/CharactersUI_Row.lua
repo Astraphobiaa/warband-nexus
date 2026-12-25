@@ -528,23 +528,9 @@ function CharRowCb.SetupProfIcon(row, char, prof, idx, profX, iconSize)
     
     -- Unspent knowledge badge (yellow dot)
     local profName = prof.name
-    local kd = nil
-    if profName and char.knowledgeData then
-        -- Prefer highest skillLineID (newest expansion) for current data
-        local bestKey = -1
-        for key, entry in pairs(char.knowledgeData) do
-            if type(key) == "number" and type(entry) == "table" and entry.professionName == profName then
-                if key > bestKey then
-                    bestKey = key
-                    kd = entry
-                end
-            end
-        end
-        -- Fallback: legacy profName-keyed data
-        if not kd then
-            kd = char.knowledgeData[profName]
-        end
-    end
+    -- Same readers as the Professions tab: the Midnight line only, never another expansion's points.
+    local ProfUI = ns.ProfessionsUI
+    local kd = profName and ProfUI.GetKnowledge(char, profName, ProfUI.GetSkillLineIDForFilter(char, profName))
     if kd and kd.unspentPoints and kd.unspentPoints > 0 then
         if not pFrame.knowledgeBadge then
             local badge = pFrame:CreateTexture(nil, "OVERLAY")
@@ -675,23 +661,9 @@ function CharRowCb.ProfOnEnter(self)
         end
     end
 
-    local kd = nil
-    if char.knowledgeData then
-        -- Prefer highest skillLineID (newest expansion) for current data
-        local bestKey = -1
-        for kKey, kEntry in pairs(char.knowledgeData) do
-            if type(kKey) == "number" and type(kEntry) == "table" and kEntry.professionName == profName then
-                if kKey > bestKey then
-                    bestKey = kKey
-                    kd = kEntry
-                end
-            end
-        end
-        -- Fallback: legacy profName-keyed data
-        if not kd then
-            kd = char.knowledgeData[profName]
-        end
-    end
+    local ProfUI = ns.ProfessionsUI
+    local skillLineID = ProfUI.GetSkillLineIDForFilter(char, profName)
+    local kd = ProfUI.GetKnowledge(char, profName, skillLineID)
     if kd then
         local unspent = kd.unspentPoints or 0
         local spent = kd.spentPoints or 0
@@ -718,11 +690,8 @@ function CharRowCb.ProfOnEnter(self)
         end
     end
 
-    -- Current (Midnight) skillLineID entry, not the legacy profName key pinned to the first
-    -- expansion ever recorded.
-    local concData = WarbandNexus.GetProfessionConcentrationEntry
-        and WarbandNexus:GetProfessionConcentrationEntry(char, profName)
-    if concData and concData.max and concData.max > 0 then
+    local concData = ProfUI.GetConcentration(char, profName, skillLineID)
+    if concData then
         -- Spacer
         lines[#lines + 1] = { left = " ", leftColor = {1, 1, 1} }
 

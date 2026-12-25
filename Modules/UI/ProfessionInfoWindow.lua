@@ -170,7 +170,8 @@ local function ColorText(text, color)
 end
 
 local function ValueMax(current, maximum, color)
-    if not current or not maximum or maximum <= 0 then return ColorText("--", RoleColor("Muted")) end
+    if not current then return ColorText("--", RoleColor("Muted")) end
+    if not maximum or maximum <= 0 then maximum = "--" end
     color = color or RoleColor("Bright")
     return ColorText(current, color) .. " / " .. ColorText(maximum, color)
 end
@@ -364,7 +365,7 @@ local function AddProgressBar(scrollChild, yOffset, current, maximum, barColor, 
     -- Text overlay
     local txt = AcquireRegion(scrollChild, "barText", "text", "small")
     txt:SetPoint("CENTER", bg, "CENTER", 0, 0)
-    txt:SetText(ColorText(tostring(current or 0) .. " / " .. tostring(maximum or 0), RoleColor("Bright")))
+    txt:SetText(ColorText(tostring(current or "--") .. " / " .. tostring(maximum or "--"), RoleColor("Bright")))
 
     return yOffset + PROGRESS_BAR_HEIGHT + 4
 end
@@ -401,9 +402,9 @@ local function AddTabHeader(scrollChild, yOffset, tabName, isUnlocked, spentRank
     if isUnlocked then
         local alloc = RoleColor("Bright")
         local dim = RoleColor("Dim")
-        local summaryStr = ColorText(allocatedNodes .. "/" .. totalNodes, alloc)
+        local summaryStr = ColorText((allocatedNodes or "--") .. "/" .. (totalNodes or "--"), alloc)
             .. ColorText(" nodes  ", dim)
-            .. ColorText(spentRanks .. "/" .. totalRanks, alloc)
+            .. ColorText((spentRanks or "--") .. "/" .. (totalRanks or "--"), alloc)
             .. ColorText(" pts", dim)
         badge:SetText(summaryStr)
     else
@@ -703,6 +704,13 @@ local function PopulateContent(scrollChild, charData, charKey, profName, profSlo
         end
     end
 
+    -- The same values as the Professions tab: line, counters and cooldowns come from its readers.
+    local ProfUI = ns.ProfessionsUI
+    if #relevantSkillLines == 0 then
+        local slID = ProfUI.GetSkillLineIDForFilter(charData, profName)
+        if slID and MIDNIGHT_SKILLLINE_IDS[slID] then relevantSkillLines[1] = slID end
+    end
+
     -- Check data availability (Midnight only)
     local hasExpansions = #midnightExpansions > 0
     local hasConcentration = false
@@ -711,37 +719,17 @@ local function PopulateContent(scrollChild, charData, charKey, profName, profSlo
     local hasEquipment = false
     local hasCooldowns = false
 
-    -- Check data availability
-    if charData.concentration then
-        for sli = 1, #relevantSkillLines do
-            local slID = relevantSkillLines[sli]
-            if charData.concentration[slID] then hasConcentration = true; break end
-        end
-    end
-    if charData.knowledgeData then
-        for sli = 1, #relevantSkillLines do
-            local slID = relevantSkillLines[sli]
-            if charData.knowledgeData[slID] then hasKnowledge = true; break end
-        end
-    end
-    if charData.recipes then
-        for sli = 1, #relevantSkillLines do
-            local slID = relevantSkillLines[sli]
-            if charData.recipes[slID] then hasRecipes = true; break end
-        end
+    for sli = 1, #relevantSkillLines do
+        local slID = relevantSkillLines[sli]
+        hasConcentration = hasConcentration or ProfUI.GetConcentration(charData, profName, slID) ~= nil
+        hasKnowledge = hasKnowledge or ProfUI.GetKnowledge(charData, profName, slID) ~= nil
+        hasRecipes = hasRecipes or ProfUI.GetRecipes(charData, slID) ~= nil
+        local _, cooldownCount = ProfUI.GetCooldownCounts(charData, slID)
+        hasCooldowns = hasCooldowns or cooldownCount > 0
     end
 
     local eqData = ResolveProfessionEquipment(charData, profName)
     hasEquipment = eqData and (eqData.tool or eqData.accessory1 or eqData.accessory2) or false
-
-    if charData.professionCooldowns then
-        for sli = 1, #relevantSkillLines do
-            local slID = relevantSkillLines[sli]
-            if charData.professionCooldowns[slID] and next(charData.professionCooldowns[slID]) then
-                hasCooldowns = true; break
-            end
-        end
-    end
 
     local hasAnyData = hasExpansions or hasConcentration or hasKnowledge or hasRecipes or hasEquipment or hasCooldowns
 
@@ -759,7 +747,7 @@ local function PopulateContent(scrollChild, charData, charKey, profName, profSlo
             local cur = exp.skillLevel or 0
             local mx = exp.maxSkillLevel or 0
             local color = ProgressColor(cur, mx)
-            yOffset = AddLine(scrollChild, yOffset, exp.name or "?", ValueMax(cur, mx, color))
+            yOffset = AddLine(scrollChild, yOffset, exp.name or "?", ValueMax(mx > 0 and cur or nil, mx, color))
         end
     end
 
@@ -767,8 +755,8 @@ local function PopulateContent(scrollChild, charData, charKey, profName, profSlo
         yOffset = AddSectionHeader(scrollChild, yOffset, (ns.L and ns.L["CONCENTRATION"]) or "Concentration")
         for sli = 1, #relevantSkillLines do
             local slID = relevantSkillLines[sli]
-            local concData = charData.concentration[slID]
-            if concData and concData.max and concData.max > 0 then
+            local concData = ProfUI.GetConcentration(charData, profName, slID)
+            if concData then
                 local current = concData.current or 0
                 if WarbandNexus.GetEstimatedConcentration then
                     local estOk, estVal = pcall(WarbandNexus.GetEstimatedConcentration, WarbandNexus, concData)
@@ -794,12 +782,10 @@ local function PopulateContent(scrollChild, charData, charKey, profName, profSlo
         yOffset = AddSectionHeader(scrollChild, yOffset, (ns.L and ns.L["KNOWLEDGE"]) or "Knowledge")
         for sli = 1, #relevantSkillLines do
             local slID = relevantSkillLines[sli]
-            local kd = charData.knowledgeData[slID]
+            local kd = ProfUI.GetKnowledge(charData, profName, slID)
             if kd then
-                local spent = kd.spentPoints or 0
                 local unspent = kd.unspentPoints or 0
-                local maxPts = kd.maxPoints or 0
-                local current = spent + unspent
+                local current, maxPts = ProfUI.GetKnowledgePoints(kd)
                 local label = kd.expansionName or kd.professionName or ("SkillLine " .. slID)
 
                 -- Knowledge progress bar
@@ -836,10 +822,6 @@ local function PopulateContent(scrollChild, charData, charKey, profName, profSlo
                                 end
                             end
                         end
-                        allocatedCount = allocatedCount or 0
-                        totalRanks = totalRanks or 0
-                        spentRanks = spentRanks or 0
-                        totalNodes = totalNodes or 0
 
                         -- Tab header bar with summary (e.g. Alchemical Mastery: 15/30 pts)
                         yOffset = AddTabHeader(scrollChild, yOffset, tab.name or "?",
@@ -874,19 +856,13 @@ local function PopulateContent(scrollChild, charData, charKey, profName, profSlo
         yOffset = AddSectionHeader(scrollChild, yOffset, (ns.L and ns.L["RECIPES"]) or "Recipes")
         for sli = 1, #relevantSkillLines do
             local slID = relevantSkillLines[sli]
-            local rd = charData.recipes[slID]
+            local rd = ProfUI.GetRecipes(charData, slID)
             if rd then
                 -- Summary line
                 local label = rd.expansionName or rd.professionName or ("SkillLine " .. slID)
-                local knownColor = ProgressColor(rd.knownCount or 0, rd.totalCount or 0)
+                local known, total = ProfUI.GetCounter(charData, slID, "recipes")
                 yOffset = AddLine(scrollChild, yOffset, label .. " " .. ((ns.L and ns.L["PROF_INFO_KNOWN"]) or "Known"),
-                    ValueMax(rd.knownCount or 0, rd.totalCount or 0, knownColor))
-
-                if rd.firstCraftTotalCount and rd.firstCraftTotalCount > 0 then
-                    local fcColor = ProgressColor(rd.firstCraftDoneCount or 0, rd.firstCraftTotalCount)
-                    yOffset = AddLine(scrollChild, yOffset, (ns.L and ns.L["FIRST_CRAFT"]) or "First Craft",
-                        ValueMax(rd.firstCraftDoneCount or 0, rd.firstCraftTotalCount, fcColor), 10)
-                end
+                    ValueMax(known, total, ProgressColor(known, total)))
 
                 -- Recipe list (detailed)
                 if rd.recipeList and #rd.recipeList > 0 then
@@ -918,49 +894,34 @@ local function PopulateContent(scrollChild, charData, charKey, profName, profSlo
         end
     end
 
-    local hasWeeklyProgress = false
-    local weeklyData = {}
+    local progressLine
     for sli = 1, #relevantSkillLines do
         local slID = relevantSkillLines[sli]
-        local progress = ns.GetCharacterWeeklyKnowledge and ns.GetCharacterWeeklyKnowledge(charData, slID)
-        if not progress then
-            local bucket = charData.professionData and charData.professionData.bySkillLine and charData.professionData.bySkillLine[slID]
-            progress = bucket and bucket.weeklyKnowledge
-            if not progress and charData.professionWeeklyKnowledge then
-                progress = charData.professionWeeklyKnowledge[slID]
-            end
-            if progress and ns.ProfessionService and ns.ProfessionService.SanitizeWeeklyKnowledgeProgress then
-                progress = ns.ProfessionService:SanitizeWeeklyKnowledgeProgress(progress)
-            end
-        end
-        if progress then
-            weeklyData[slID] = progress
-            hasWeeklyProgress = true
+        if ns.GetCharacterWeeklyKnowledge and ns.GetCharacterWeeklyKnowledge(charData, slID)
+            or ProfUI.GetCounter(charData, slID, "firstCraft") then
+            progressLine = slID
+            break
         end
     end
 
-    if hasWeeklyProgress then
+    if progressLine then
         yOffset = AddSectionHeader(scrollChild, yOffset, (ns.L and ns.L["PROF_INFO_WEEKLY"]) or "Weekly Knowledge Progress")
-        local sourceKeys = { "uniques", "treatise", "weeklyQuest", "treasure", "gathering", "catchUp" }
-        local sourceLabels = {
-            uniques = (ns.L and ns.L["UNIQUES"]) or "Uniques",
-            treatise = (ns.L and ns.L["TREATISE"]) or "Treatise",
-            weeklyQuest = (ns.L and ns.L["WEEKLY_QUEST_CAT"]) or "Weekly Quest",
-            treasure = (ns.L and ns.L["SOURCE_TYPE_TREASURE"]) or "Treasure",
-            gathering = (ns.L and ns.L["GATHERING"]) or "Gathering",
-            catchUp = (ns.L and ns.L["CATCH_UP"]) or "Catch Up",
+        local sources = {
+            { "firstCraft", (ns.L and ns.L["FIRST_CRAFT"]) or "First Craft" },
+            { "uniques", (ns.L and ns.L["UNIQUES"]) or "Uniques" },
+            { "treatise", (ns.L and ns.L["TREATISE"]) or "Treatise" },
+            { "weeklyQuest", (ns.L and ns.L["WEEKLY_QUEST_CAT"]) or "Weekly Quest" },
+            { "treasure", (ns.L and ns.L["SOURCE_TYPE_TREASURE"]) or "Treasure" },
+            { "gathering", (ns.L and ns.L["GATHERING"]) or "Gathering" },
+            { "catchUp", (ns.L and ns.L["CATCH_UP"]) or "Catch Up" },
         }
-        for _, progress in pairs(weeklyData) do
-            for ski = 1, #sourceKeys do
-                local key = sourceKeys[ski]
-                local entry = progress[key]
-                if entry and entry.total and entry.total > 0 then
-                    local color = ProgressColor(entry.current or 0, entry.total)
-                    yOffset = AddLine(scrollChild, yOffset, sourceLabels[key] or key,
-                        ValueMax(entry.current or 0, entry.total, color))
-                end
+        for si = 1, #sources do
+            local current, total, stale = ProfUI.GetCounter(charData, progressLine, sources[si][1])
+            if total ~= 0 then -- 0: the profession does not have this source
+                -- An outdated reading is dimmed, never shown as complete.
+                local color = stale and RoleColor("Dim") or ProgressColor(current, total)
+                yOffset = AddLine(scrollChild, yOffset, sources[si][2], ValueMax(current, total, color))
             end
-            break -- Only show first matching skillLine's weekly data
         end
     end
 
@@ -969,23 +930,12 @@ local function PopulateContent(scrollChild, charData, charKey, profName, profSlo
         local now = time()
         for sli = 1, #relevantSkillLines do
             local slID = relevantSkillLines[sli]
-            local cdTable = charData.professionCooldowns[slID]
+            local cdTable = ProfUI.GetLineRow(charData.professionCooldowns, slID)
             if cdTable then
-                for recipeID, cd in pairs(cdTable) do
+                for _, cd in pairs(cdTable) do
                     local iconStr = cd.recipeIcon and format("|T%s:0|t ", tostring(cd.recipeIcon)) or ""
-                    local statusText
-                    if cd.cooldownEnd and cd.cooldownEnd > now then
-                        local remaining = cd.cooldownEnd - now
-                        local hours = math.floor(remaining / 3600)
-                        local minutes = math.floor((remaining % 3600) / 60)
-                        if hours > 0 then
-                            statusText = ColorText(format("%dh %dm", hours, minutes), SemanticYellow())
-                        else
-                            statusText = ColorText(format("%dm", math.max(1, minutes)), SemanticYellow())
-                        end
-                    else
-                        statusText = ColorText((ns.L and ns.L["PROF_INFO_READY"]) or "Ready", SemanticGreen())
-                    end
+                    local text, ready = ProfUI.FormatCooldown(cd, now)
+                    local statusText = ColorText(text, ready and SemanticGreen() or SemanticYellow())
                     yOffset = AddLine(scrollChild, yOffset, iconStr .. (cd.recipeName or "Unknown"), statusText)
                 end
             end
@@ -998,13 +948,7 @@ local function PopulateContent(scrollChild, charData, charKey, profName, profSlo
         lastUpdate = charData.professionData.lastUpdate
     end
     if lastUpdate > 0 then
-        local elapsed = time() - lastUpdate
-        local timeStr
-        if elapsed < 60 then timeStr = "< 1m ago"
-        elseif elapsed < 3600 then timeStr = format("%dm ago", math.floor(elapsed / 60))
-        elseif elapsed < 86400 then timeStr = format("%dh ago", math.floor(elapsed / 3600))
-        else timeStr = format("%dd ago", math.floor(elapsed / 86400))
-        end
+        local timeStr = ProfUI.FormatAge(lastUpdate)
         yOffset = AddLine(scrollChild, yOffset, (ns.L and ns.L["PROF_INFO_LAST_UPDATE"]) or "Last Updated", ColorText(timeStr, RoleColor("Muted")))
     end
 

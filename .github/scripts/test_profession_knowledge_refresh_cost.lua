@@ -100,7 +100,7 @@ _G.GetProfessionInfo = function(idx)
     return "Prof" .. idx, 1, 1, 1, 0, 0, idx
 end
 
-local ALCH_UNIQUES = { 89115, 89117, 89114, 89116, 89113, 89112, 89111, 89118, 93794 }
+local ALCH_UNIQUES = { 89115, 89117, 89114, 89116, 89113, 89112, 89111, 89118, 93794, 96459 }
 local ALCH_TREATISE = { 95127 }
 local TAILOR_ALL = { 89078, 89079, 89080, 89081, 89082, 89083, 89084, 89085, 93201, 95137, 93696, 93542, 93543 }
 
@@ -126,7 +126,7 @@ do
     assert_eq(ReadsOf(ALCH_UNIQUES) > 0, true, "owned profession (stored list): quests read")
     assert_eq(getProfessionsCalls <= 1, true, "GetProfessions() at most once per refresh (was once per unowned line)")
     local alch = WarbandNexus:GetCharacterWeeklyKnowledge(charData, 2906)
-    assert_eq(alch and alch.uniques and alch.uniques.total, 9, "Alchemy progress collected")
+    assert_eq(alch and alch.uniques and alch.uniques.total, 10, "Alchemy progress collected")
     assert_eq(charData.professionData.bySkillLine[2918].weeklyKnowledge.uniques.current, 1, "dropped line's stored data untouched")
 
     livePrimaries[1] = 197                       -- Tailoring learned again (live primaries)
@@ -142,14 +142,15 @@ do
     stub.SetQuestCompleted(ALCH_TREATISE[1], true)
     Refresh()
     local alch = WarbandNexus:GetCharacterWeeklyKnowledge(charData, 2906)
-    assert_eq(alch.uniques.current, 9, "uniques 9 / 9")
+    assert_eq(alch.uniques.current, 10, "uniques 10 / 10")
     assert_eq(alch.treatise.current, 1, "treatise 1 / 1")
     reads = {}
     Refresh()
     assert_eq(ReadsOf(ALCH_UNIQUES), 0, "uniques at cap: not re-read")
-    assert_eq(ReadsOf(ALCH_TREATISE), 0, "treatise at cap (same week): not re-read")
+    -- A weekly "done" can be last week's flag, so only a new reading may confirm it.
+    assert_eq(ReadsOf(ALCH_TREATISE) > 0, true, "treatise at cap (same week): read again")
     alch = WarbandNexus:GetCharacterWeeklyKnowledge(charData, 2906)
-    assert_eq(alch.uniques.current, 9, "uniques still 9 / 9")
+    assert_eq(alch.uniques.current, 10, "uniques still 10 / 10")
     assert_eq(alch.treatise.current, 1, "treatise still 1 / 1")
 end
 
@@ -164,13 +165,13 @@ do
     local alch = WarbandNexus:GetCharacterWeeklyKnowledge(charData, 2906)
     assert_eq(ReadsOf(ALCH_TREATISE) > 0, true, "after the weekly reset the treatise is read again")
     assert_eq(alch.treatise.current, 0, "treatise drops to 0 / 1 in the new week")
-    assert_eq(alch.uniques.current, 9, "uniques keep 9 / 9 across the reset")
+    assert_eq(alch.uniques.current, 10, "uniques keep 10 / 10 across the reset")
     -- A changed quest list (different total) is a new baseline: read again.
     alch.uniques = { current = 8, total = 8, source = "hardcoded_quest" }
     reads = {}
     Refresh()
     assert_eq(ReadsOf(ALCH_UNIQUES) > 0, true, "stored total differs from the quest list: uniques read again")
-    assert_eq(WarbandNexus:GetCharacterWeeklyKnowledge(charData, 2906).uniques.total, 9, "uniques total follows the list")
+    assert_eq(WarbandNexus:GetCharacterWeeklyKnowledge(charData, 2906).uniques.total, 10, "uniques total follows the list")
 end
 
 assert_eq(#stub.errors, 0, "no errors raised inside stubbed timers/handlers")

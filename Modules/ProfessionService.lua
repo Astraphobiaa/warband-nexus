@@ -521,8 +521,11 @@ local function CollectKnowledgeForSkillLine(skillLineID, profName)
                 if type(maxRanks) == "number" and maxRanks > 0 then
                     local currentRank = nodeInfo.currentRank or nodeInfo.activeRank or 0
                     tabNodeCount = tabNodeCount + 1
+                    -- The first rank only unlocks the node and costs no point (Blizzard's
+                    -- ProfessionsSpecPathMixin:GetRanks leaves it out too); perks have no other rank.
+                    maxRanks = maxRanks - 1
                     tabTotalRanks = tabTotalRanks + maxRanks
-                    tabSpentRanks = tabSpentRanks + currentRank
+                    tabSpentRanks = tabSpentRanks + math.max(0, currentRank - 1)
                     if currentRank > 0 then
                         tabAllocated = tabAllocated + 1
                     end
@@ -1437,11 +1440,6 @@ local function IsScrappedOrUnobtainableRecipe(recipeID, recipeInfo, nameOverride
     if recipeInfo and recipeInfo.learned == true then
         return false
     end
-    -- Check Blizzard internal flags if present on recipeInfo
-    if recipeInfo and (recipeInfo.isInternal or recipeInfo.isTest or recipeInfo.isDummy) then
-        return true
-    end
-
     local name = nameOverride or (recipeInfo and recipeInfo.name)
     if not name or (issecretvalue and issecretvalue(name)) then
         return false
@@ -1470,6 +1468,22 @@ local function IsScrappedOrUnobtainableRecipe(recipeID, recipeInfo, nameOverride
     return false
 end
 ns.IsScrappedOrUnobtainableRecipe = IsScrappedOrUnobtainableRecipe
+
+--- Journal terms, recrafting and salvage: listed with the recipes, but nothing one can learn to make.
+--- Gathering entries stay; they are the whole recipe book of Herbalism and Mining.
+local function IsNonRecipeEntry(recipeID, recipeInfo)
+    local data = ns.ProfessionMidnightData
+    return (data and data.nonRecipe[recipeID]) or recipeInfo.isDummyRecipe == true
+        or recipeInfo.isRecraft == true or recipeInfo.isSalvageRecipe == true
+end
+
+---@return boolean|nil isIn nil when the game does not say
+local function IsRecipeInSkillLine(recipeID, skillLineID)
+    if not C_TradeSkillUI or not C_TradeSkillUI.IsRecipeInSkillLine then return nil end
+    local ok, isIn = pcall(C_TradeSkillUI.IsRecipeInSkillLine, recipeID, skillLineID)
+    if not ok or (issecretvalue and issecretvalue(isIn)) or type(isIn) ~= "boolean" then return nil end
+    return isIn
+end
 
 local function SanitizeScrappedRecipesForCharacter(charData)
     if not charData or type(charData) ~= "table" then return false end
@@ -1561,11 +1575,15 @@ local function CollectRecipeSummaryData()
         charData.recipes = {}
     end
 
+    local lineEntryCount = 0 -- everything listed for this skill line, recipe or not
     local totalCount = 0
     local knownCount = 0
-    local firstCraftDoneCount = 0
-    local firstCraftTotalCount = 0
-    local firstCraftAvailableCount = 0
+    -- Which recipes have a bonus comes from the shipped set; nil = unknown.
+    local craftData = ns.ProfessionMidnightData
+    local bonusRecipes = craftData and craftData.firstCraft[skillLineID] or nil
+    local firstCraftTotalCount = craftData and craftData.firstCraftTotal[skillLineID] or nil
+    local firstCraftDoneCount, firstCraftAvailableCount = 0, 0
+    local firstCraftRead = bonusRecipes ~= nil and not PS.loggingOut
     local skillUpCount = 0
     local recipeList = {}
     local rawRecipeCount = #recipeIDs
@@ -1574,24 +1592,22 @@ local function CollectRecipeSummaryData()
     for i = 1, #recipeIDs do
         local recipeID = recipeIDs[i]
         local riOk, recipeInfo = pcall(C_TradeSkillUI.GetRecipeInfo, recipeID)
-        if riOk and recipeInfo then
+        if not (riOk and recipeInfo) then
+            if bonusRecipes and bonusRecipes[recipeID] then firstCraftRead = false end
+        else
             -- Filter to Midnight categories only (strict content isolation).
             local categoryID = recipeInfo.categoryID
             -- Locale-independent first: IsRecipeInSkillLine (12.1.5 API doc) asks by ID whether the
             -- recipe belongs to this Midnight child skill line. The category-name test below matches
             -- the English word "Midnight" and fails where the client translates the expansion name.
-            local inSkillLine
-            if C_TradeSkillUI.IsRecipeInSkillLine then
-                local okSl, isIn = pcall(C_TradeSkillUI.IsRecipeInSkillLine, recipeID, skillLineID)
-                if okSl and not (issecretvalue and issecretvalue(isIn)) and type(isIn) == "boolean" then
-                    inSkillLine = isIn
-                end
-            end
+            local inSkillLine = IsRecipeInSkillLine(recipeID, skillLineID)
             if inSkillLine == nil then
                 inSkillLine = IsMidnightRecipeCategory(categoryID, categoryCache)
             end
             if inSkillLine then
-                if not IsScrappedOrUnobtainableRecipe(recipeID, recipeInfo) then
+                lineEntryCount = lineEntryCount + 1
+                if not IsNonRecipeEntry(recipeID, recipeInfo)
+                    and not IsScrappedOrUnobtainableRecipe(recipeID, recipeInfo) then
                     totalCount = totalCount + 1
 
                     if recipeInfo.learned == true then
@@ -1607,19 +1623,23 @@ local function CollectRecipeSummaryData()
                         learned = (recipeInfo.learned == true) or nil,
                     }
 
-                    -- First Craft (Current / Total): total = only recipes that actually have a first-craft bonus (matches other addons e.g. 72 not 88).
-                    -- firstCraft == false on unlearned often means "no bonus", so only count: firstCraft==true (available) or learned+firstCraft==false (consumed).
-                    if type(recipeInfo.firstCraft) == "boolean" then
-                        local hasBonus = (recipeInfo.firstCraft == true) or (recipeInfo.learned == true and recipeInfo.firstCraft == false)
-                        if hasBonus then
-                            firstCraftTotalCount = firstCraftTotalCount + 1
-                            if recipeInfo.learned == true then
-                                if recipeInfo.firstCraft == false then
-                                    firstCraftDoneCount = firstCraftDoneCount + 1
-                                else
-                                    firstCraftAvailableCount = firstCraftAvailableCount + 1
-                                end
-                            end
+                    local bonusQuestID = bonusRecipes and bonusRecipes[recipeID]
+                    if bonusQuestID and firstCraftRead then
+                        local used
+                        if bonusQuestID > 0 then
+                            used = PS.QuestDone(bonusQuestID)
+                        elseif not (issecretvalue and issecretvalue(recipeInfo.firstCraft))
+                            and type(recipeInfo.firstCraft) == "boolean" then
+                            -- Also for unlearned recipes: after dropping and relearning the profession
+                            -- the bonus of a recipe crafted before stays used.
+                            used = not recipeInfo.firstCraft
+                        end
+                        if used then
+                            firstCraftDoneCount = firstCraftDoneCount + 1
+                        elseif used == nil then
+                            firstCraftRead = false
+                        elseif recipeInfo.learned == true then
+                            firstCraftAvailableCount = firstCraftAvailableCount + 1
                         end
                     end
                     if IsRecipeFlagTrue(recipeInfo, "canSkillUp", "hasSkillUp", "isSkillUpRecipe", "isRecipePotentiallyDiscoverable") then
@@ -1631,15 +1651,26 @@ local function CollectRecipeSummaryData()
     end
 
     local prevRecipe = charData.recipes and charData.recipes[skillLineID]
-    -- 0 Midnight recipes while a populated summary exists = category data not ready (or teardown);
+    -- No entry of this line while a populated summary exists = category data not ready (or teardown);
     -- persisting it zeroed known/first-craft counts and the weekly firstCraft progress.
-    if totalCount == 0 and prevRecipe and (tonumber(prevRecipe.totalCount) or 0) > 0 then
+    -- Rows of old versions may hold only knownRecipes, without counts.
+    if lineEntryCount == 0 and prevRecipe and ((tonumber(prevRecipe.totalCount) or 0) > 0
+        or next(prevRecipe.knownRecipes or {}) ~= nil or #(prevRecipe.recipeList or {}) > 0) then
         return
+    end
+    if not firstCraftRead then
+        -- An unread bonus is not an open one: keep the last complete count of the same set, if any.
+        local keep = prevRecipe and prevRecipe.firstCraftTotalCount == firstCraftTotalCount and prevRecipe or nil
+        firstCraftDoneCount = keep and keep.firstCraftDoneCount
+        firstCraftAvailableCount = keep and keep.firstCraftAvailableCount
+        if not firstCraftDoneCount then firstCraftTotalCount = nil end -- a total alone would read as 0 done
     end
     local recipeDirty = not prevRecipe
         or prevRecipe.totalCount ~= totalCount
         or prevRecipe.knownCount ~= knownCount
         or prevRecipe.firstCraftDoneCount ~= firstCraftDoneCount
+        or prevRecipe.firstCraftTotalCount ~= firstCraftTotalCount
+        or prevRecipe.firstCraftAvailableCount ~= firstCraftAvailableCount
         or prevRecipe.skillUpCount ~= skillUpCount
 
     charData.recipes[skillLineID] = {
@@ -2068,7 +2099,8 @@ function WarbandNexus:OnProfessionChanged()
     -- ONLY clear stale data if currentPrimaryCount >= 2, or if previously known primary
     -- professions count was <= 1 and currentPrimaryCount >= 1.
     -- If GetProfessions() returns only 1 profession while the character previously had 2,
-    -- it is a partial/lagged scan: NEVER purge the other primary profession!
+    -- it is a partial/lagged scan: NEVER purge the other primary profession! The list is completed with
+    -- stored slots then, so only a read that listed two itself makes "two" count.
     local existingPrimaryCount = 0
     if charData.professionExpansions then
         for profName in pairs(charData.professionExpansions) do
@@ -2077,20 +2109,17 @@ function WarbandNexus:OnProfessionChanged()
             end
         end
     end
-    local canClearStale = (currentPrimaryCount >= 2) or (existingPrimaryCount <= 1 and currentPrimaryCount >= 1)
+    local canClearStale = (currentPrimaryCount >= 2 and not charData.professionReadPartial) or (existingPrimaryCount <= 1 and currentPrimaryCount >= 1)
     if canClearStale then
-        if charData.professionExpansions then
-            for profName in pairs(charData.professionExpansions) do
-                if not currentProfs[profName] then
-                    charData.professionExpansions[profName] = nil
-                    if charData.discoveredSkillLines then
-                        charData.discoveredSkillLines[profName] = nil
-                    end
-                end
-            end
+        local staleNames = {}
+        for profName in pairs(charData.professionExpansions or {}) do
+            if not currentProfs[profName] then staleNames[#staleNames + 1] = profName end
+        end
+        for i = 1, #staleNames do
+            PS.PurgeDroppedProfession(charData, staleNames[i])
         end
 
-        -- Also clear related data stores for unlearned professions
+        -- Name-keyed rows whose expansion list is already gone
         if charData.concentration then
             for key, concEntry in pairs(charData.concentration) do
                 if type(key) == "string" and not currentProfs[key] then
@@ -2171,6 +2200,9 @@ end
 function WarbandNexus:FlushProfessionOnLogout()
     if not ns.Utilities:IsModuleEnabled("professions") then return end
     if not IsCurrentCharacterTracked() then return end
+    -- From here on the client answers "not completed" for every quest, whichever collector asks. Never
+    -- cleared: nothing after PLAYER_LOGOUT is a reading either.
+    PS.loggingOut = true
 
     if professionQuestProgressDebounceTimer then
         professionQuestProgressDebounceTimer:Cancel()
@@ -2184,7 +2216,7 @@ function WarbandNexus:FlushProfessionOnLogout()
     local charKey = ResolveTrackedCharactersTableKey()
     local charData = charKey and self.db and self.db.global and self.db.global.characters and self.db.global.characters[charKey]
     if charData then
-        PS.RefreshAllMidnightKnowledgeProgressForCharacter(charData, true)
+        PS.RefreshAllMidnightKnowledgeProgressForCharacter(charData)
         PS.ConfirmReadingsAtLogout(charData)
     end
 
@@ -2253,6 +2285,7 @@ PS.NotifyCollectorUpdate = NotifyCollectorUpdate
 PS.CollectKnowledgeForSkillLine = CollectKnowledgeForSkillLine
 PS.CollectAllExpansionProfessions = CollectAllExpansionProfessions
 PS.MIDNIGHT_SKILLLINE_TO_PARENT = MIDNIGHT_SKILLLINE_TO_PARENT
+PS.IsRecipeInSkillLine = IsRecipeInSkillLine
 PS.SanitizeAllStoredScrappedRecipes = SanitizeAllStoredScrappedRecipes
 
 -- EXPORT

@@ -300,7 +300,7 @@ end
 -- New users are unaffected (they start with empty DB + defaults).
 local CURRENT_SCHEMA_VERSION = 13
 --- Bump when adding a new one-shot Migrate* call to RunMigrations (invalidates fast path).
-local MIGRATION_FAST_PATH_REVISION = 13
+local MIGRATION_FAST_PATH_REVISION = 14
 
 --- Every step RunMigrations runs on the full path, in order. Each step is a MigrationService method
 --- taking (db) and guards itself (flag, stamp or version compare), so re-running one is a no-op.
@@ -350,6 +350,8 @@ local MIGRATION_STEPS = {
     "MigrateDropFalseRecipeLearnedV1",
     "MigrateRestoreZeroGoldFromCharSnapshotV1",
     "MigrateDropRetailSpellbookV1",
+    "MigrateTryCounterDataV2",
+    "MigrateProfessionProgressV2",
 }
 
 --- Cheap steps that also run on the fast path (2026-10-22). The first two compare a stored stamp with a

@@ -41,11 +41,12 @@ end
 local ns = {}
 ns.WarbandNexus = { db = { global = {}, profile = {}, char = {} } }
 ns.DebugPrint = function() end
-local fh = assert(io.open(ROOT .. "/Modules/CollectibleSourceDB.lua", "rb"))
-local src = fh:read("*a"):gsub("^\239\187\191", "")
-fh:close()
-local chunk = assert(loadstring(src, "@Modules/CollectibleSourceDB.lua"))
-chunk("WarbandNexus", ns)
+for _, path in ipairs({ "Modules/CollectibleSourceDB_Merge.lua", "Modules/CollectibleSourceDB.lua" }) do
+    local fh = assert(io.open(ROOT .. "/" .. path, "rb"))
+    local src = fh:read("*a"):gsub("^\239\187\191", "")
+    fh:close()
+    assert(loadstring(src, "@" .. path))("WarbandNexus", ns)
+end
 local db = assert(ns.CollectibleSourceDB, "CollectibleSourceDB not exported")
 
 db.containers = db.containers or {}

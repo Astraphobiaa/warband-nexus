@@ -57,61 +57,6 @@ function Fns.BuildItemIdSetFromDropList(dlist)
     return s
 end
 
-function Fns.BuildNpcIdsEligibleForDropItemSet(itemIdSet)
-    local out = {}
-    if not itemIdSet then return out end
-    local any = false
-    for _ in pairs(itemIdSet) do any = true; break end
-    if not any then return out end
-    for npcId, dt in pairs(RT.npcDropDB) do
-        if RT.tryCounterNpcEligible[npcId] and type(dt) == "table" and Fns.NpcDropEntryContainsAnyItemSet(dt, itemIdSet) then
-            out[#out + 1] = npcId
-        end
-    end
-    return out
-end
-
-function Fns.CountCorpsesForMissedDropItems(allSourceGUIDs, itemIdSet, candidateNpcIds)
-    if not allSourceGUIDs or #allSourceGUIDs == 0 then return 0 end
-    local anyItem = false
-    for _ in pairs(itemIdSet or {}) do anyItem = true; break end
-    if not anyItem then return 0 end
-    local seen = {}
-    local n = 0
-    for i = 1, #allSourceGUIDs do
-        local g = allSourceGUIDs[i]
-        -- Skip corpses a previous session already charged an attempt for (see
-        -- CountCorpsesSharingDropTable): a merged window must only pay for its NEW sources.
-        if type(g) == "string" and not (issecretvalue and issecretvalue(g)) and not seen[g]
-            and not RT.processedGUIDs[g] then
-            seen[g] = true
-            if not g:match("^GameObject") then
-                local ok = false
-                local nid = Fns.GetNPCIDFromGUID(g)
-                if nid and RT.tryCounterNpcEligible[nid] and RT.npcDropDB[nid] then
-                    if Fns.NpcDropEntryContainsAnyItemSet(RT.npcDropDB[nid], itemIdSet) then
-                        ok = true
-                    end
-                end
-                -- Substring fallback only for GUIDs the parser could not read: on a parsed GUID
-                -- "-<npcID>-" can also match the server / instance / zone fields of another creature.
-                if not ok and not nid and candidateNpcIds and #candidateNpcIds > 0 and (g:match("^Creature") or g:match("^Vehicle")) then
-                    for c = 1, #candidateNpcIds do
-                        local npcId = candidateNpcIds[c]
-                        local needle = "-" .. tostring(npcId) .. "-"
-                        if g:find(needle, 1, true) and RT.npcDropDB[npcId] and Fns.NpcDropEntryContainsAnyItemSet(RT.npcDropDB[npcId], itemIdSet) then
-                            ok = true
-                            break
-                        end
-                    end
-                end
-                if ok then n = n + 1 end
-            end
-        end
-    end
-    return n
-end
-
 --- Mark corpse/source GUIDs after a try is consumed (deferred open must not mark — LOOT_CLOSED/finalize marks).
 function Fns.MarkLootSourceGuidsProcessed(dedupGUID, allSourceGUIDs, targetGUID)
     local now = GetTime()
@@ -129,16 +74,6 @@ function Fns.MarkLootSourceGuidsProcessed(dedupGUID, allSourceGUIDs, targetGUID)
     if targetGUID and not RT.processedGUIDs[targetGUID] then
         RT.processedGUIDs[targetGUID] = now
     end
-end
-
-function Fns.BuildSortedSourceFingerprint(guids)
-    if not guids or #guids == 0 then return "" end
-    local t = {}
-    for i = 1, #guids do
-        t[i] = guids[i]
-    end
-    table.sort(t)
-    return table.concat(t, "\0")
 end
 
 function Fns.ResolveFromGUIDs(ctx, sourceGUIDs, addon)
@@ -260,6 +195,7 @@ function Fns.ResolveFromZone(ctx, inInstance, addon)
         if type(zData) == "table" then
             if zData.hostileOnly == true and zData.raresOnly ~= true then
                 ctx.drops = zData.drops or zData
+                ctx.isZone = true
                 return
             end
         end
@@ -378,6 +314,9 @@ function Fns.ResolveFromEncounterCache(ctx, inInstance)
     -- Disallow if loot session contains known non-encounter creatures (trash mobs)
     local allSources = RT.lootSession and RT.lootSession.sourceGUIDs
     if allSources and #allSources > 0 then
+        -- A readable source while the boss still fights is something else in the room. The chest of a boss
+        -- that opens before ENCOUNTER_END is replayed from its snapshot (_pendingEncounterLoot).
+        if not encCache.ended then return end
         local npcSet = {}
         for i = 1, #npcIDs do npcSet[npcIDs[i]] = true end
         for i = 1, #allSources do
@@ -615,6 +554,21 @@ function Fns.LootSlotsHaveItemsPresent(slotData, numLoot)
     return false
 end
 
+-- A chest that opens before its kill is reported does so within the boss's death scene. An older window
+-- was another object of the fight; replaying it would use up the kill before its own loot arrives.
+local PENDING_ENCOUNTER_LOOT_TTL = 30
+
+function Fns.HasReplayableEncounterLoot()
+    local snap = RT.pendingEncounterLootSnapshot
+    return snap ~= nil and (snap.numLoot or 0) > 0 and (GetTime() - (snap.time or 0)) <= PENDING_ENCOUNTER_LOOT_TTL
+end
+
+---A window seen before this pull, before a wipe or before leaving belongs to no later kill.
+function Fns.DropPendingEncounterLoot(self)
+    self._pendingEncounterLoot = nil
+    RT.pendingEncounterLootSnapshot = nil
+end
+
 function Fns.TryReplayPendingEncounterLoot(self)
     if not self or not Fns.IsAutoTryCounterEnabled() then return false end
     local snap = RT.pendingEncounterLootSnapshot
@@ -658,14 +612,14 @@ function Fns.ApplyBossSlotOutcomeFoundHandlers(trackable, found, drops, baseline
 
     for i = 1, #trackable do
         local drop = trackable[i]
-        if drop and drop.repeatable and found[drop.itemID] then
+        if drop and found[drop.itemID] and Fns.IsDropRepeatable(drop) then
             local tcType, tryKey = Fns.GetTryCountTypeAndKey(drop)
             if tryKey and not Fns.IsObtainOutcomeApplied(tcType, tryKey, drop) then
                 Fns.MarkDropObtainedThisKill(tcType, tryKey, drop)
                 local preResetCount = preResetForDrop(drop)
                 local didReset = Fns.ShouldResetOnObtain(tcType, tryKey, drop)
                 if didReset then
-                    WarbandNexus:ResetTryCount(tcType, tryKey)
+                    Fns.ResetTryCountOnObtain(tcType, tryKey)
                 end
                 if drop.type == "item" then
                     V.lastTryCountSourceKey = "item_" .. tostring(drop.itemID)
@@ -699,8 +653,8 @@ function Fns.ApplyBossSlotOutcomeFoundHandlers(trackable, found, drops, baseline
     end
     for i = 1, #trackable do
         local drop = trackable[i]
-        if drop and not drop.repeatable and found[drop.itemID] then
-            if drop.type == "item" then Fns.MarkItemObtained(drop.itemID) end
+        if drop and found[drop.itemID] and not Fns.IsDropRepeatable(drop) then
+            Fns.LatchDropObtained(drop)
             local tcType, tryKey = Fns.GetTryCountTypeAndKey(drop)
             if tryKey and not Fns.IsObtainOutcomeApplied(tcType, tryKey, drop) then
                 Fns.MarkDropObtainedThisKill(tcType, tryKey, drop)
@@ -726,7 +680,7 @@ function Fns.ApplyBossSlotOutcomeFoundHandlers(trackable, found, drops, baseline
     end
     for i = 1, #trackable do
         local drop = trackable[i]
-        if drop and not drop.repeatable and drop.type ~= "item" and not found[drop.itemID] then
+        if drop and drop.type ~= "item" and not found[drop.itemID] and not Fns.IsDropRepeatable(drop) then
             local tryKey = Fns.GetTryCountKey(drop)
             if tryKey then
                 local currentCount = WarbandNexus:GetTryCount(drop.type, tryKey)
@@ -839,8 +793,6 @@ function Fns.TryInstanceBossSlotOutcomeFirst(self, lootRouteSource)
     return true
 end
 
--- ProcessNPCLoot — orchestrator: P1→P2→P3→P4, first match wins, exact IDs only.
-
 function Fns.GetEncounterIDForNpcID(npcID)
     if not npcID then return nil end
     return RT.npcIDToEncounterID[npcID]
@@ -868,79 +820,17 @@ function Fns.BuildTryCountSourceKey(matchedEncounterID, matchedNpcID, lastMatche
     return nil
 end
 
-function WarbandNexus:ProcessNPCLoot(lootRouteSource)
-    lootRouteSource = lootRouteSource or "opened"
-    local ctx = {
-        drops = nil,
-        matchedNpcID = nil,
-        dedupGUID = nil,
-        targetGUID = nil,
-        sourceIsGameObject = false,
-        lastMatchedObjectID = nil,
-    }
-    local allSourceGUIDs = RT.lootSession.sourceGUIDs
-    local numLoot = RT.lootSession.numLoot
-
-    -- P1: Per-slot source GUIDs (most reliable — exact GUID→ID)
-    local earlyExit = Fns.ResolveFromGUIDs(ctx, allSourceGUIDs, self)
-    if earlyExit then return end
-
-    -- P2: Unit GUIDs — only when P1 found nothing (no fallback after a P1 match)
-    if not ctx.drops then
-        Fns.ResolveFromUnits(ctx, numLoot, self)
-    end
-
-    -- P3: Zone-wide hostileOnly pools only (see ResolveFromZone — no raresOnly anonymous pools)
-    local inInstance = IsInInstance()
-    if issecretvalue and issecretvalue(inInstance) then inInstance = nil end
-    if not ctx.drops then
-        Fns.ResolveFromZone(ctx, inInstance, self)
-    end
-
-    -- P4: Encounter RT.recentKills (instance boss bookkeeping)
-    if not ctx.drops then
-        Fns.ResolveFromRecentKills(ctx, inInstance)
-    end
-
-    -- P5: ENCOUNTER_START cache (Midnight 12.0 rescue when all GUIDs are secret).
-    -- Only triggers inside an instance; start-time snapshot supplies non-secret IDs
-    -- that RT.encounterDB / encounterNameToNpcs can resolve to a drop table.
-    if not ctx.drops then
-        Fns.ResolveFromEncounterCache(ctx, inInstance)
-    end
-
-    if not ctx.drops then
-        Fns.ResolveSylvanasMythicChestFromRaidGameObject(ctx, inInstance, allSourceGUIDs)
-    end
-
-    if not ctx.drops then
-        if inInstance and not self._pendingEncounterLootRetried then
-            self._pendingEncounterLoot = true
-            if (RT.lootSession.numLoot or 0) > 0 then
-                RT.pendingEncounterLootSnapshot = Fns.SnapshotLootSessionState()
-            end
-        end
-        return
-    end
-    self._pendingEncounterLoot = nil
-    RT.pendingEncounterLootSnapshot = nil
-
-    -- Unpack ctx into locals for readability in post-match processing
+---Everything after the source is known: difficulty, lockout, attempt and outcome of one source.
+---@param allSourceGUIDs table the corpses of this source only
+---@param announced table|nil shared by the sources of one window (see GroupTrackedLootSources)
+function Fns.ProcessMatchedLootSource(self, ctx, allSourceGUIDs, lootRouteSource, inInstance, announced)
     local drops = ctx.drops
     local matchedNpcID = ctx.matchedNpcID
     local dedupGUID = ctx.dedupGUID
     local lastMatchedObjectID = ctx.lastMatchedObjectID
 
     -- Loot attributed to this NPC — cancel deferred quest fallback (phase-rare parachute path).
-    if matchedNpcID and RT.lockoutQuestsDB[matchedNpcID] then
-        Fns.MarkLockoutLootTouched(matchedNpcID)
-        Fns.CancelLockoutQuestFallbackForNpc(matchedNpcID)
-    end
-
-    -- Auto-discovery: if this NPC has drops but no lockout quest, schedule discovery
-    if matchedNpcID and not RT.lockoutQuestsDB[matchedNpcID] and (RT.npcDropDB[matchedNpcID] or (ns.CollectibleSourceDB and ns.CollectibleSourceDB.rares and ns.CollectibleSourceDB.rares[matchedNpcID])) then
-        Fns.ScheduleLockoutDiscovery(matchedNpcID)
-    end
+    Fns.MarkLockoutLootTouched(matchedNpcID)
 
     -- Encounter RT.recentKills cleanup runs before filtering (even when #trackable == 0) so multi-boss
     -- raids do not leak encounter entries into unrelated loot events.
@@ -992,6 +882,7 @@ function WarbandNexus:ProcessNPCLoot(lootRouteSource)
         matchedEncounterID = RT.npcIDToEncounterID[matchedNpcID]
         if matchedEncounterID then
             matchedEncounterNpcs = RT.encounterDB[matchedEncounterID]
+            drops = Fns.GetEncounterDrops(matchedNpcID) or drops
         end
     end
 
@@ -1042,6 +933,8 @@ function WarbandNexus:ProcessNPCLoot(lootRouteSource)
         -- Do NOT set V.lastTryCountSourceKey here: no try was consumed. Setting it blocked the ENCOUNTER_END
         -- 5s delayed fallback (debounce saw a "phantom" encounter touch within 10s) and left mythic chest
         -- paths with nil difficulty permanently uncounted until a reload.
+        -- The lockout period is used all the same, also for an NPC that shares the quest.
+        Fns.CommitLockoutAttempt(matchedNpcID)
         return
     end
 
@@ -1057,6 +950,9 @@ function WarbandNexus:ProcessNPCLoot(lootRouteSource)
             trackable = trackable,
             encounterDiffID = encounterDiffID,
             allSourceGUIDs = allSourceGUIDs,
+            isZone = ctx.isZone,
+            sharesWindow = announced ~= nil,
+            announced = announced,
         })
         return
     end
@@ -1075,6 +971,7 @@ function WarbandNexus:ProcessNPCLoot(lootRouteSource)
             drops = drops,
             trackable = trackable,
             allSourceGUIDs = allSourceGUIDs,
+            isZone = ctx.isZone,
         })
     end
     local found = Fns.BuildNpcLootFoundMap(trackable, RT.lootSession.numLoot, RT.lootSession.slotData)
@@ -1091,7 +988,85 @@ function WarbandNexus:ProcessNPCLoot(lootRouteSource)
         isLockoutSkip = isLockoutSkip,
         baselineTryCounts = baselineTryCounts,
         earlyMissApplied = earlyMissApplied,
+        isZone = ctx.isZone,
+        announced = announced,
     })
+end
+
+-- ProcessNPCLoot — orchestrator: P1→P2→P3→P4, first match wins, exact IDs only.
+
+function WarbandNexus:ProcessNPCLoot(lootRouteSource)
+    lootRouteSource = lootRouteSource or "opened"
+    local ctx = {
+        drops = nil,
+        matchedNpcID = nil,
+        dedupGUID = nil,
+        targetGUID = nil,
+        sourceIsGameObject = false,
+        lastMatchedObjectID = nil,
+    }
+    local allSourceGUIDs = RT.lootSession.sourceGUIDs
+    local numLoot = RT.lootSession.numLoot
+
+    local inInstance = IsInInstance()
+    if issecretvalue and issecretvalue(inInstance) then inInstance = nil end
+
+    -- Area loot over several tracked NPCs: each one is processed as if it had its own window.
+    local groups = Fns.GroupTrackedLootSources(allSourceGUIDs, inInstance)
+    if groups then
+        self._pendingEncounterLoot = nil
+        RT.pendingEncounterLootSnapshot = nil
+        local announced = {}
+        for i = 1, #groups do
+            Fns.ProcessMatchedLootSource(self, groups[i], groups[i].guids, lootRouteSource, inInstance, announced)
+        end
+        return
+    end
+
+    -- P1: Per-slot source GUIDs (most reliable — exact GUID→ID)
+    local earlyExit = Fns.ResolveFromGUIDs(ctx, allSourceGUIDs, self)
+    if earlyExit then return end
+
+    -- P2: Unit GUIDs — only when P1 found nothing (no fallback after a P1 match)
+    if not ctx.drops then
+        Fns.ResolveFromUnits(ctx, numLoot, self)
+    end
+
+    -- P3: Zone-wide hostileOnly pools only (see ResolveFromZone — no raresOnly anonymous pools)
+    if not ctx.drops then
+        Fns.ResolveFromZone(ctx, inInstance, self)
+    end
+
+    -- P4: Encounter RT.recentKills (instance boss bookkeeping)
+    if not ctx.drops then
+        Fns.ResolveFromRecentKills(ctx, inInstance)
+    end
+
+    -- P5: ENCOUNTER_START cache (Midnight 12.0 rescue when all GUIDs are secret).
+    -- Only triggers inside an instance; start-time snapshot supplies non-secret IDs
+    -- that RT.encounterDB / encounterNameToNpcs can resolve to a drop table.
+    if not ctx.drops then
+        Fns.ResolveFromEncounterCache(ctx, inInstance)
+    end
+
+    if not ctx.drops then
+        Fns.ResolveSylvanasMythicChestFromRaidGameObject(ctx, inInstance, allSourceGUIDs)
+    end
+
+    if not ctx.drops then
+        if inInstance and not self._pendingEncounterLootRetried then
+            self._pendingEncounterLoot = true
+            if (RT.lootSession.numLoot or 0) > 0 then
+                RT.pendingEncounterLootSnapshot = Fns.SnapshotLootSessionState()
+                RT.pendingEncounterLootSnapshot.time = GetTime()
+            end
+        end
+        return
+    end
+    self._pendingEncounterLoot = nil
+    RT.pendingEncounterLootSnapshot = nil
+
+    Fns.ProcessMatchedLootSource(self, ctx, allSourceGUIDs, lootRouteSource, inInstance)
 end
 
 ---Drop zone fishing entries whose excludeFishingPoolObjectIDs matches a GameObject loot source of
@@ -1149,7 +1124,7 @@ function WarbandNexus:ProcessFishingLoot(lootRouteSource)
     local trackable = {}
     for i = 1, #drops do
         local d = drops[i]
-        if d.repeatable or not Fns.IsCollectibleCollected(d) then trackable[#trackable + 1] = d end
+        if not Fns.IsDropSettled(d) then trackable[#trackable + 1] = d end
     end
     trackable = Fns.FilterFishingDropsForPoolSource(trackable, RT.lootSession)
     if #trackable == 0 then return end
@@ -1179,13 +1154,21 @@ function WarbandNexus:ProcessContainerLoot(lootRouteSource)
     if not containerItemID and V.lastObservedContainerItemID and (now - (V.lastObservedContainerItemTime or 0)) < 15 then
         containerItemID = V.lastObservedContainerItemID
     end
+    -- No recent id here means the window itself said it comes from an item (see ClassifyLootSession).
+    local alreadyCounted
+    containerItemID, alreadyCounted = Fns.TakeLastUsedContainer(containerItemID)
     V.lastContainerItemID = nil  -- Consume immediately to prevent stale data
     -- The observed fallback is single-use: once a container route runs, later loot (e.g. a mob kill
     -- inside the 15s window) must not be attributed to the same container again.
     V.lastObservedContainerItemID = nil
+    if containerItemID and alreadyCounted then
+        Fns.ProcessCountedContainerWindow(self, containerItemID, now)
+        return
+    end
 
     -- If we know which container was opened, do targeted detection
     if containerItemID and RT.containerDropDB[containerItemID] then
+        Fns.NoteContainerOpenCounted(containerItemID)
         local containerData = RT.containerDropDB[containerItemID]
         local drops = containerData.drops or containerData
         if not drops or type(drops) ~= "table" or #drops == 0 then return end
@@ -1193,7 +1176,7 @@ function WarbandNexus:ProcessContainerLoot(lootRouteSource)
         local trackable = {}
         for i = 1, #drops do
             local drop = drops[i]
-            if drop.repeatable or not Fns.IsCollectibleCollected(drop) then
+            if not Fns.IsDropSettled(drop) then
                 trackable[#trackable + 1] = drop
             end
         end
@@ -1234,7 +1217,7 @@ function WarbandNexus:ProcessContainerLoot(lootRouteSource)
     -- Filter to uncollected
     local uncollected = {}
     for i = 1, #allContainerDrops do
-        if not Fns.IsCollectibleCollected(allContainerDrops[i]) then
+        if not Fns.IsDropSettled(allContainerDrops[i]) then
             uncollected[#uncollected + 1] = allContainerDrops[i]
         end
     end

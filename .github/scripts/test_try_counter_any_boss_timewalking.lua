@@ -211,6 +211,8 @@ Kill(LISTED_ENC, "Edwin VanCleef", 24)
 LootCorpse(LISTED_NPC)
 checkEq(Count(), cHeld, "a listed boss's corpse loot does not count either")
 stub.world.bagCounts[TIMEREAVER] = nil
+-- The find is latched while it was in the bags; the player un-marks it, so the lane counts again.
+H.WN:ClearItemObtained(TIMEREAVER)
 
 -- ── [9] world boss after a Timewalking kill, outside any instance ───────────
 print("\n[9] world boss after a Timewalking kill")

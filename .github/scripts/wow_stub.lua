@@ -130,6 +130,10 @@ M.world = {
     ownedMounts = {},
     ownedPets = {},
     ownedToys = {},
+    collectedMounts = {},  -- [mountID] = true, backs GetMountInfoByID's 11th return
+    accountQuests = {},    -- [questID] = true, backs IsQuestFlaggedCompletedOnAccount
+    accountBankLocked = nil, -- a BankLockedReason number: the warband bank cannot be read
+    secondsUntilDailyReset = nil, secondsUntilWeeklyReset = nil,
     bagCounts = {},        -- [itemID] = count, backs C_Item.GetItemCount
     itemClass = {},        -- [itemID] = { classID, subClassID }, backs GetItemInfoInstant
     -- Encounter Journal, backing the EJ_* block below:
@@ -221,14 +225,24 @@ env.C_Map = {
 env.C_QuestLog = {
     IsQuestFlaggedCompleted = function(qid)
         return M.world.completedQuests and M.world.completedQuests[qid] == true or false
-    end
+    end,
+    IsQuestFlaggedCompletedOnAccount = function(qid) return M.world.accountQuests[qid] == true end,
 }
+env.C_DateAndTime = {
+    GetSecondsUntilDailyReset = function() return M.world.secondsUntilDailyReset end,
+    GetSecondsUntilWeeklyReset = function() return M.world.secondsUntilWeeklyReset end,
+}
+-- BankDocumentation.lua: FetchBankLockedReason(bankType) -> BankLockedReason, nilable.
+env.C_Bank = { FetchBankLockedReason = function() return M.world.accountBankLocked end }
 function M.SetQuestCompleted(qid, completed)
     if not M.world.completedQuests then M.world.completedQuests = {} end
     M.world.completedQuests[qid] = (completed ~= false)
 end
 env.C_MountJournal = {
-    GetMountInfoByID = function(id) return "Mount" .. tostring(id) end,
+    GetMountInfoByID = function(id)
+        return "Mount" .. tostring(id), nil, nil, false, true, 0, false, false, nil, false,
+            M.world.collectedMounts[id] == true, id
+    end,
     GetMountFromItem = function() return nil end,
     GetMountIDs = function() return {} end,
     GetMountInfoExtraByID = function() return nil end,
@@ -366,7 +380,8 @@ env.C_DelvesUI = { GetCurrentDelvesSeasonNumber = function() return 2 end }
 env.C_CurrencyInfo = { GetCurrencyInfo = function() return nil end }
 env.C_AddOns = { IsAddOnLoaded = function() return false end, GetAddOnMetadata = function() return nil end }
 env.IsAddOnLoaded = function() return false end
-env.Enum = { ItemClass = {}, PlayerInteractionType = {} }
+env.Enum = { ItemClass = {}, PlayerInteractionType = {}, BankType = { Character = 0, Guild = 1, Account = 2 },
+    BankLockedReason = { None = 0, NoAccountInventoryLock = 1, BankDisabled = 2, BankConversionFailed = 3 } }
 env.Constants = {}
 env.LE_ITEM_QUALITY_EPIC = 4
 env.Item = {

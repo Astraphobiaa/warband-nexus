@@ -71,7 +71,9 @@ local function PaintProfessionHeaderStrip(strip)
         col.tooltip = (text ~= "") and text or nil
         col.align = (hdef and hdef.align) or "CENTER"
         col.sortable = (hdef and hdef.sortable and text ~= "") and true or false
-        col.iconDef = (hdef and PROF_HEADER_ICON_BY_COL[key]) or nil
+        local iconDef = (hdef and PROF_HEADER_ICON_BY_COL[key]) or nil
+        col.iconDef = iconDef
+        col.tooltipIcon = iconDef and (iconDef.iconKey or (iconDef.iconPaths and iconDef.iconPaths[1]) or iconDef.iconFallback)
     end
     local sortState = GetColumnSortState()
     if sortState and sortState.col then
@@ -80,6 +82,13 @@ local function PaintProfessionHeaderStrip(strip)
         strip:SetSort(nil)
     end
     strip:SetColumns(cols, layout.widths, layout.offsets, #cols)
+    -- One sentence under the title; the kit shows the payload the cell already has.
+    for ci = 1, #cols do
+        local cell, tip = strip._cells[cols[ci].key], ProfUI.GetHeaderTip(cols[ci].key)
+        if tip and not cell._tkTipData then
+            cell._tkTipData = { type = "custom", title = cols[ci].label, description = tip, lines = {} }
+        end
+    end
     -- Data-grid-only dividers (after Profession, none before info), not the kit's every-gap dividers.
     ApplyProfessionColumnDividers(strip, COLUMN_HEADER_HEIGHT)
 end
@@ -401,7 +410,7 @@ function WarbandNexus:DrawProfessionsTab(parent)
     local function attachProfSortKeys(list)
         if not list or not colForKeys or colForKeys == "name" then return end
         for i = 1, #list do
-            list[i]._wnProfSortKey = GetCharSortValue(list[i], colForKeys)
+            list[i]._wnProfSortKey = GetCharSortValue(list[i], colForKeys) or false -- false: nothing known
         end
     end
     local function clearProfSortKeys(list)

@@ -41,6 +41,16 @@ function Fns.ResolveMountTryKeyFromItemId(itemId)
     return itemId
 end
 
+---Rarity never lowers `attempts`; a find only moves `lastAttempts` up to it. The open hunt is the
+---difference, and for a repeatable mount that is what our own counter holds after its reset.
+function Fns.GetRarityOpenAttempts(entry, itemId)
+    local attempts = tonumber(entry.attempts) or 0
+    if WarbandNexus:IsRepeatableCollectible("mount", itemId) then
+        attempts = math.max(0, attempts - (tonumber(entry.lastAttempts) or 0))
+    end
+    return attempts
+end
+
 function Fns.ApplyRarityMountAttemptsMaxToWN(self, itemId, extAttempts)
     if not itemId or itemId < 1 or not extAttempts or extAttempts < 1 then
         return false
@@ -48,10 +58,11 @@ function Fns.ApplyRarityMountAttemptsMaxToWN(self, itemId, extAttempts)
     local mountKey = Fns.ResolveMountTryKeyFromItemId(itemId)
     -- Non-repeatable mounts: after collection, WN count is the frozen "tries to obtain" value.
     -- Do not raise it from Rarity/backup merge (avoids post-drop inflation when Rarity kept counting).
+    -- The same goes for one that dropped and waits in the bags.
     local probeDrop = { type = "mount", itemID = itemId }
     if not self:IsRepeatableCollectible("mount", mountKey)
         and not self:IsRepeatableCollectible("mount", itemId)
-        and Fns.IsCollectibleCollected(probeDrop) then
+        and Fns.IsDropAttemptDone(probeDrop) then
         return false
     end
     local wnA = self:GetTryCount("mount", mountKey) or 0
@@ -86,8 +97,10 @@ function Fns.MergeRarityProfileMountsIntoWnBackup(mounts)
     for key, entry in pairs(mounts) do
         if type(entry) == "table" and type(key) == "string" and key ~= "name" and entry.enabled ~= false then
             local itemId = tonumber(entry.itemId) or tonumber(entry.itemID)
-            local attempts = tonumber(entry.attempts) or 0
-            if itemId and itemId > 0 and attempts > 0 then
+            local attempts = itemId and Fns.GetRarityOpenAttempts(entry, itemId) or 0
+            if itemId and itemId > 0 and WarbandNexus:IsRepeatableCollectible("mount", itemId) then
+                b[itemId] = attempts > 0 and attempts or nil -- the open hunt can shrink
+            elseif itemId and itemId > 0 and attempts > 0 then
                 b[itemId] = math.max(b[itemId] or 0, attempts)
             end
         end
@@ -203,7 +216,7 @@ function WarbandNexus:SyncRarityMountAttemptsMax()
         if type(entry) == "table" and type(key) == "string" and key ~= "name" then
             if entry.enabled ~= false then
                 local itemId = tonumber(entry.itemId) or tonumber(entry.itemID)
-                local attempts = tonumber(entry.attempts) or 0
+                local attempts = itemId and Fns.GetRarityOpenAttempts(entry, itemId) or 0
                 if itemId and itemId > 0 and attempts > 0 then
                     scanned = scanned + 1
                     if Fns.ApplyRarityMountAttemptsMaxToWN(self, itemId, attempts) then
@@ -214,8 +227,8 @@ function WarbandNexus:SyncRarityMountAttemptsMax()
         end
     end
 
+    Fns.MergeRarityProfileMountsIntoWnBackup(mounts) -- also without open hunts: a reset one leaves the backup
     if scanned > 0 then
-        Fns.MergeRarityProfileMountsIntoWnBackup(mounts)
         local tc = WarbandNexus.db.global.tryCounts
         tc.legacyMountTrackerSeedComplete = true
     end

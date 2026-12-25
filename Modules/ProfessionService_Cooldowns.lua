@@ -33,6 +33,12 @@ local cooldownWatch
 local craft = nil          -- the last craft begun: { line = skillLineID|nil, recipe = recipeID|nil }
 local crafting = false     -- begun and not ended yet
 local uncovered = {}       -- [skillLineID] = { [recipeID] = true }: crafted, not read since
+local siblingsDue = {}     -- [skillLineID] = true: a craft put a recipe on cooldown for the first time
+
+---The rows of the line were removed: what this session read of them no longer stands for a full scan.
+function PS.ForgetCooldownScan(skillLineID)
+    lastFullCooldownScan[skillLineID] = nil
+end
 
 local function CooldownStateFingerprint(entries)
     local parts = {}
@@ -48,6 +54,47 @@ local function CooldownStateFingerprint(entries)
     end
     table.sort(parts)
     return table.concat(parts, ";")
+end
+
+---Seconds one charge takes; nil when the game does not say. The recipe cooldown itself only tells the
+---remaining time. C_Spell.GetSpellCharges (generated docs 12.1.7): cooldownDuration = "Cooldown duration
+---in seconds required to generate a charge"; whether it answers for a recipe is up to the client.
+local function ReadChargeSeconds(recipeID, maxCharges)
+    if not maxCharges or maxCharges < 1 or not (C_Spell and C_Spell.GetSpellCharges) then return nil end
+    local ok, info = pcall(C_Spell.GetSpellCharges, recipeID)
+    if not ok or type(info) ~= "table" or SafeNumber(info.maxCharges) ~= maxCharges then return nil end
+    local seconds = SafeNumber(info.cooldownDuration)
+    return seconds and seconds > 0 and seconds or nil
+end
+
+---The one rule for "can this be crafted now", from a stored cooldown entry of any character.
+---Blizzard_Professions.lua: a recipe with charges left is not on cooldown.
+---@param info table entry of charData.professionCooldowns[skillLineID]
+---@param now number|nil time()
+---@return boolean ready
+---@return number|nil charges available now; nil for a recipe without charges
+---@return number|nil maxCharges
+---@return number|nil secondsLeft to the next charge / the end; 0 = nothing recharges, nil = unknown
+function PS.GetCooldownState(info, now)
+    now = now or time()
+    local ends = tonumber(info.cooldownEnd) or 0
+    local left = math.max(0, ends - now)
+    local charges, maxCharges = tonumber(info.charges), tonumber(info.maxCharges)
+    if not charges or not maxCharges or maxCharges < 1 then
+        return left == 0, nil, nil, left
+    end
+    if ends > 0 and left == 0 and charges < maxCharges then
+        -- The charge that was recharging is back. Further ones only count with the real recharge time.
+        local perCharge = tonumber(info.duration)
+        charges = charges + 1
+        if perCharge and perCharge > 0 then
+            charges = math.min(maxCharges, charges + math.floor((now - ends) / perCharge))
+            left = charges < maxCharges and perCharge - (now - ends) % perCharge or 0
+        elseif charges < maxCharges then
+            left = nil
+        end
+    end
+    return charges > 0 or left == 0, charges, maxCharges, left
 end
 
 ---@return table|nil { seconds, isDay, charges, maxCharges }; nil when unreadable, seconds 0 without a cooldown
@@ -78,7 +125,7 @@ end
             recipeName   = string,
             recipeIcon   = number,
             cooldownEnd  = number,       -- time() + remaining cooldown (0 = ready)
-            duration     = number,       -- Full cooldown duration in seconds
+            duration     = number|nil,   -- Seconds a full cooldown / one charge takes; nil = unknown
             charges      = number|nil,   -- Current charges
             maxCharges   = number|nil,   -- Max charges
             lastUpdate   = number,
@@ -103,13 +150,21 @@ function PS.CollectCooldownData()
 
     -- Decide: full scan vs targeted scan of known cooldown recipes
     local now = time()
-    local knownIDs = charData.cooldownRecipeIDs[skillLineID]
-    local needFullScan = not knownIDs or not lastFullCooldownScan[skillLineID]
+    -- No list after a full scan means this line has no recipe on cooldown.
+    local knownIDs = charData.cooldownRecipeIDs[skillLineID] or {}
+    local needFullScan = siblingsDue[skillLineID] or not lastFullCooldownScan[skillLineID]
         or (now - lastFullCooldownScan[skillLineID]) >= FULL_COOLDOWN_RESCAN_INTERVAL
 
+    local entries = charData.professionCooldowns[skillLineID]
+    local prevFingerprint = CooldownStateFingerprint(entries)
     local recipeIDsToCheck, inCheck = {}, {}
     local function Check(recipeID)
         if inCheck[recipeID] then return end
+        -- GetAllRecipeIDs lists the recipes of every expansion.
+        if PS.IsRecipeInSkillLine(recipeID, skillLineID) == false then
+            entries[recipeID] = nil
+            return
+        end
         inCheck[recipeID] = true
         recipeIDsToCheck[#recipeIDsToCheck + 1] = recipeID
     end
@@ -123,10 +178,10 @@ function PS.CollectCooldownData()
     -- A recipe crafted since the last reading may never have been seen on cooldown.
     for recipeID in pairs(uncovered[skillLineID] or {}) do Check(recipeID) end
 
-    local entries = charData.professionCooldowns[skillLineID]
-    local prevFingerprint = CooldownStateFingerprint(entries)
     local onCooldownIDs = {}
     local readAll = true
+    local wasKnown = {}
+    for i = 1, #knownIDs do wasKnown[knownIDs[i]] = true end
 
     for i = 1, #recipeIDsToCheck do
         local recipeID = recipeIDsToCheck[i]
@@ -141,17 +196,20 @@ function PS.CollectCooldownData()
                 recipeName  = recipeName or (prev and prev.recipeName) or ((ns.L and ns.L["UNKNOWN"]) or "Unknown"),
                 recipeIcon  = recipeIcon or (prev and prev.recipeIcon) or 134400,
                 cooldownEnd = cd.seconds > 0 and (now + cd.seconds) or 0,
-                duration    = cd.seconds > 0 and (cd.isDay and 86400 or cd.seconds) or 0,
+                duration    = cd.isDay and 86400 or ReadChargeSeconds(recipeID, cd.maxCharges)
+                    or (prev and prev.maxCharges == cd.maxCharges and prev.duration) or nil,
                 charges     = cd.charges,
                 maxCharges  = cd.maxCharges,
                 lastUpdate  = now,
             }
             onCooldownIDs[#onCooldownIDs + 1] = recipeID
+            -- Recipes can share a cooldown, and nothing but a scan of the line names the others.
+            if not needFullScan and not wasKnown[recipeID] then siblingsDue[skillLineID] = true end
         end
     end
 
     -- Known cooldown recipe IDs for targeted future scans
-    if #onCooldownIDs > 0 then charData.cooldownRecipeIDs[skillLineID] = onCooldownIDs end
+    charData.cooldownRecipeIDs[skillLineID] = #onCooldownIDs > 0 and onCooldownIDs or nil
 
     if needFullScan then
         if readAll then lastFullCooldownScan[skillLineID] = now end
@@ -161,11 +219,14 @@ function PS.CollectCooldownData()
         end
     end
 
+    -- During a craft, or right after it, the client may still hold the state before it.
+    local isCurrent = readAll and not crafting and cooldownWatch.IsSettled()
+    local scanSiblings = isCurrent and siblingsDue[skillLineID] and not needFullScan
+    if isCurrent and needFullScan then siblingsDue[skillLineID] = nil end
     local bucket = PS.EnsureSkillLineBucket(charData, skillLineID, PS.GetOpenBaseProfessionName(), nil)
     if bucket then
         bucket.cooldowns = entries
-        -- During a craft, or right after it, the client may still hold the state before it.
-        if readAll and not crafting and cooldownWatch.IsSettled() then
+        if isCurrent and not scanSiblings then
             bucket.cooldownsReadAt = now
             uncovered[skillLineID] = nil
         end
@@ -174,6 +235,7 @@ function PS.CollectCooldownData()
     if CooldownStateFingerprint(entries) ~= prevFingerprint then
         PS.NotifyCollectorUpdate("cooldowns", E.PROFESSION_COOLDOWNS_UPDATED, charKey)
     end
+    if scanSiblings then PS.CollectCooldownData() end
 end
 
 cooldownWatch = PS.NewReadingWatch(function()

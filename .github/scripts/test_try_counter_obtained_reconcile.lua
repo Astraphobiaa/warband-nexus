@@ -7,12 +7,12 @@
 
     Why the latch is the only thing that can stop it: the egg incubates for 7 days, so
     C_MountJournal keeps reporting the Nether-Warped Drake as uncollected the whole time.
-    IsCollectibleCollected therefore has nothing to go on except tryCounts.obtained.
+    IsDropAttemptDone therefore has nothing to go on except the bags and tryCounts.obtained.
 
     Why the latch went missing: it is written only from the live loot routes. Fast auto-loot
     closes the window before the slot scan, the egg can be looted on another character, or
     looted before the addon was ever installed - and there was no way back. This test pins
-    the way back: reconciling the latch against what the player actually holds.
+    the way back: an item the player holds stops the count and sets the latch.
 
     Runs on its own harness on purpose. The shared fishing test catches the egg in phase 4,
     which freezes the counter by design (v3.5.2), and a frozen counter makes "the count did
@@ -57,9 +57,7 @@ local function Cast(catch)
     stub.Advance(5)      -- miss-increment job + increment-announce flush debounce
 end
 
-print("phase 1: the egg is registered as a delayed-yield candidate")
-check(Fns.delayedYieldItemIDs[EGG_ITEM_ID] == true,
-      "IndexDrop collected the egg (it declares yields and is not repeatable)")
+print("phase 1: clean start")
 check(not Fns.IsItemMarkedObtained(EGG_ITEM_ID),
       "nothing is latched before the player holds anything")
 
@@ -73,53 +71,46 @@ check(not Fns.IsItemMarkedObtained(EGG_ITEM_ID),
 
 print("phase 3: the egg is in the bags but no loot route ever latched it")
 stub.world.bagCounts[EGG_ITEM_ID] = 1
-RT.lastObtainedReconcile = 0   -- the sweep is throttled; this is the next allowed window
 local before = Count()
 Cast(JUNK)
 check(Count() == before,
       "the cast no longer counts a miss (was " .. before .. ", got " .. Count() .. ")")
 check(Fns.IsItemMarkedObtained(EGG_ITEM_ID),
-      "the sweep latched `obtained`")
-check(Fns.delayedYieldItemIDs[EGG_ITEM_ID] == nil,
-      "a latched item leaves the candidate set, so later checks cost nothing")
+      "holding it latched `obtained`")
 
 print("phase 4: the latch survives the item leaving the bags")
 -- Hatched, sold, or moved somewhere GetItemCount cannot see: the latch is what the UI's
 -- frozen "tries to obtain" total hangs on, so it must not un-latch.
 stub.world.bagCounts[EGG_ITEM_ID] = nil
-RT.lastObtainedReconcile = 0
 before = Count()
 Cast(JUNK)
 check(Count() == before, "still no miss after the egg leaves the bags (got " .. Count() .. ")")
 check(Fns.IsItemMarkedObtained(EGG_ITEM_ID), "`obtained` is not revoked")
 
-print("phase 5: a manual ClearItemObtained is not undone by the next sweep")
--- RebuildTrackDB refills the candidate set from scratch (custom tracking edits do this), so
--- an opt-out that lived only in the candidate set would be silently reverted on the next sweep.
+print("phase 5: a manual ClearItemObtained is not undone off the bags")
 WN:ClearItemObtained(EGG_ITEM_ID)
 check(not Fns.IsItemMarkedObtained(EGG_ITEM_ID), "the manual clear takes effect")
-Fns.delayedYieldItemIDs[EGG_ITEM_ID] = true      -- what a RebuildTrackDB would put back
-stub.world.bagCounts[EGG_ITEM_ID] = 1            -- and the egg is still sitting in the bags
-RT.lastObtainedReconcile = 0
-Fns.ReconcileObtainedFromInventory()
-check(not Fns.IsItemMarkedObtained(EGG_ITEM_ID),
-      "the sweep respects the opt-out instead of re-latching from the bags")
+stub.world.bagCounts[EGG_ITEM_ID] = 1            -- the egg is still sitting in the bags
 before = Count()
 Cast(JUNK)
+check(not Fns.IsItemMarkedObtained(EGG_ITEM_ID),
+      "the opt-out is respected instead of re-latching from the bags")
 check(Count() == before + 1, "after the manual clear the cast counts again (got " .. Count() .. ")")
 stub.world.bagCounts[EGG_ITEM_ID] = nil
 
-print("phase 6: the sweep is throttled, not run per drop check")
-RT.lastObtainedReconcile = 0
-Fns.delayedYieldItemIDs[999001] = true          -- a candidate that is never held
+print("phase 6: the bags are asked once per drop and frame, and again in the next frame")
+local asked, realCount = 0, C_Item.GetItemCount
+C_Item.GetItemCount = function(...) asked = asked + 1 return realCount(...) end
+local spare = { type = "item", itemID = 999001, name = "Spare" }
+stub.Advance(1)
+Fns.IsDropAttemptDone(spare)
+Fns.IsDropAttemptDone(spare)
+check(asked == 1, "two questions in one frame read the bags once (got " .. asked .. ")")
+stub.world.bagCounts[999001] = 1
+stub.Advance(0.1)
+check(Fns.IsDropAttemptDone(spare), "the next frame does not answer from the old reading")
+C_Item.GetItemCount = realCount
 stub.world.bagCounts[999001] = nil
-Fns.MaybeReconcileObtainedFromInventory()
-local stamp = RT.lastObtainedReconcile
-check(stamp > 0, "a sweep stamps its run time")
-Fns.MaybeReconcileObtainedFromInventory()
-check(RT.lastObtainedReconcile == stamp,
-      "a second sweep inside the interval is skipped, not repeated")
-Fns.delayedYieldItemIDs[999001] = nil
 
 print("phase 7: a toy encoded as a plain item drop stops counting once learned")
 -- Talisman of Sargha is a Toy Box toy but sits in the backfill DB as type = "item", which

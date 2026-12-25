@@ -148,7 +148,6 @@ local wipe = table.wipe
 -- (column sort, Columns toggle, expand/collapse) do not re-hit C_TradeSkillUI or rebuild recipe maps.
 -- Invalidated on profession/recipe/equipment data messages (see bottom-of-file RegisterMessage hooks).
 local profSessionIconBySkillLine = {}
-local profSessionRecipeMapByCharKey = {}
 -- Per-draw: equipment name fallback scan (pairs(eqByProf)) â€” at most once per char+prof per redraw.
 local profEquipResolveCache = nil
 local EQUIP_CACHE_MISS = {}
@@ -1303,7 +1302,6 @@ end
 
 function PUI.InvalidateProfessionsTradeSessionCaches()
     wipe(profSessionIconBySkillLine)
-    wipe(profSessionRecipeMapByCharKey)
 end
 
 ProfUI.InvalidateTradeSessionCaches = PUI.InvalidateProfessionsTradeSessionCaches
@@ -1507,35 +1505,14 @@ end
 ProfUI.GetSkillLineIDForFilter = PUI.GetSkillLineIDForFilter
 ProfUI.IsMidnightSkillLineID = PUI.IsMidnightSkillLineID
 
----Robust concentration lookup for a character profession row across all key formats and expansion modes.
----@param char table character row
----@param profName string|nil localized profession name
----@param slID number|nil expansion-specific child skill line ID
----@param prof table|nil character.professions[i] entry
----@return table|nil concentration data table { current, max, currencyID, lastUpdate, ... }
-function PUI.GetCharacterConcentration(char, profName, slID, prof)
-    if not char or not char.concentration then return nil end
-    local conc = char.concentration
-    if slID then
-        local data = conc[slID] or conc[tonumber(slID)] or conc[tostring(slID)]
-        if data then return data end
-    end
-    if prof and prof.skillLine then
-        local data = conc[prof.skillLine] or conc[tonumber(prof.skillLine)] or conc[tostring(prof.skillLine)]
-        if data then return data end
-    end
-    if profName then
-        local data = conc[profName]
-        if data then return data end
-        for _, entry in pairs(conc) do
-            if type(entry) == "table" and entry.professionName == profName then
-                return entry
-            end
-        end
-    end
-    return nil
+---Artisan Moxie of a character; nil = never read, a quantity of 0 is a real 0.
+---@return table|nil WarbandNexus:GetCurrencyData row
+function ProfUI.GetMoxie(charKey, slID)
+    local currencyID = slID and MIDNIGHT_MOXIE_CURRENCY[slID]
+    if not charKey or not currencyID then return nil end
+    local data = WarbandNexus:GetCurrencyData(currencyID, charKey)
+    return data and data.quantity and data or nil
 end
-PUI.GetCharacterConcentrationData = PUI.GetCharacterConcentration
 
 -- FORMAT HELPERS (all return white text, colored where meaningful)
 
@@ -1612,13 +1589,9 @@ end
 
 ---Format knowledge as "Current / Max". Current = spent + unspent; Max = maxPoints from spec tree.
 function PUI.FormatKnowledge(kd)
-    if not kd then return PUI.TextRoleMarkup("Bright") .. "--|r" end
-    local spent = kd.spentPoints or 0
-    local maxPts = kd.maxPoints or 0
+    local current, displayMax = ProfUI.GetKnowledgePoints(kd)
+    if not current then return PUI.TextRoleMarkup("Bright") .. "--|r" end
     local unspent = kd.unspentPoints or 0
-    local current = spent + unspent
-    if current <= 0 and (not maxPts or maxPts <= 0) then return PUI.TextRoleMarkup("Bright") .. "--|r" end
-    local displayMax = (maxPts and maxPts > 0) and maxPts or nil
     local r, g, b
     if unspent > 0 then
         r, g, b = PUI.ProgressRgb("partial")
@@ -1943,14 +1916,14 @@ function PUI.WireProfessionLineOpenButton(row, prof, lineIndex, centerY, isCurre
     btn:Show()
 end
 
-function PUI.FormatProgressPair(entry)
-    if not entry then return PUI.TextRoleMarkup("Bright") .. "--|r" end
-    local current = tonumber(entry.current or 0) or 0
-    local total = tonumber(entry.total or 0) or 0
-    if total <= 0 then return PUI.TextRoleMarkup("Bright") .. "--|r" end
+---Counter cell. A dim "--" is a source the profession does not have (total 0), a bright one was never read.
+---@param stale boolean|nil an outdated reading is dimmed and never coloured as complete
+function PUI.FormatProgress(current, total, stale)
+    if not current or not total then return PUI.TextRoleMarkup("Bright") .. "--|r" end
+    if total <= 0 then return PUI.TextRoleMarkup("Dim") .. "--|r" end
+    if stale then return format("%s%d / %d|r", PUI.TextRoleMarkup("Dim"), current, total) end
     if current > total then current = total end
-    local kind = (current >= total) and "complete" or "neutral"
-    local r, g, b = PUI.ProgressRgb(kind)
+    local r, g, b = PUI.ProgressRgb((current >= total) and "complete" or "neutral")
     return format("|cff%02x%02x%02x%d / %d|r", r * 255, g * 255, b * 255, current, total)
 end
 
@@ -1958,122 +1931,69 @@ end
 -- Placed after all helper functions to ensure PUI.GetExpansionFilter,
 -- PUI.GetSkillLineIDForFilter, PUI.GetCurrentExpansionSkill are in scope.
 
--- Extracts the best (max across both professions) sortable numeric value for a character.
+local COUNTER_COLUMNS = {
+    firstCraft = true, uniques = true, treatise = true, weeklyQuest = true, treasure = true, gathering = true,
+    catchUp = true, recipes = true,
+}
+
+local function Ratio(current, total)
+    return current and total and total > 0 and current / total or nil
+end
+
+--- Sort value of one profession; nil when the cell shows "--" or an outdated reading.
+function PUI.GetProfessionSortValue(char, prof, col)
+    local profName = prof.name
+    local slID = PUI.GetSkillLineIDForFilter(char, profName)
+    if col == "profName" then
+        if issecretvalue and issecretvalue(profName) then return nil end
+        return profName:lower():byte()
+    elseif col == "skill" then
+        local current, cap = PUI.GetCurrentExpansionSkill(char, profName)
+        if not current then current, cap = prof.skill, prof.maxSkill end -- as the cell does
+        return Ratio(current, cap)
+    elseif col == "conc" or col == "recharge" then
+        local row = ProfUI.GetConcentration(char, profName, slID)
+        if not row then return nil end
+        if col == "recharge" then return WarbandNexus:GetConcentrationSecondsToFull(row) end
+        return WarbandNexus:GetEstimatedConcentration(row) / row.max
+    elseif col == "knowledge" then
+        return Ratio(ProfUI.GetKnowledgePoints(ProfUI.GetKnowledge(char, profName, slID)))
+    elseif col == "moxie" then
+        local moxie = ProfUI.GetMoxie(GetCharKey(char), slID)
+        return moxie and moxie.quantity
+    elseif col == "cooldowns" then
+        return Ratio(ProfUI.GetCooldownCounts(char, slID))
+    elseif IS_FOREVER and col == "recipes" then
+        return Ratio(PUI.GetForeverRecipeCounts(GetCharKey(char), prof))
+    elseif COUNTER_COLUMNS[col] then
+        local current, total, stale = ProfUI.GetCounter(char, slID, col)
+        return not stale and Ratio(current, total) or nil
+    end
+end
+
+---Sort value of a character: the better of both professions; for Recharge the pool that caps first,
+---because that one needs the player next.
+---@return number|nil nil = nothing known, sorted last in both directions
 function PUI.GetCharSortValue(char, col)
     if col == "name" then return nil end
     if FOREVER_SECONDARY_KEY_SET[col] then
-        return (PUI.GetForeverSecondarySkill(char, col)) or -1
+        return (PUI.GetForeverSecondarySkill(char, col))
     end
-
-    local filter = PUI.GetExpansionFilter()
-    local bestVal = -999999999
-    local CONC_PER_SEC = 10 / 3600
-
-    local PROGRESS_KEY_MAP = {
-        firstCraft = "firstCraft", uniques = "uniques", treatise = "treatise",
-        weeklyQuest = "weeklyQuest", treasure = "treasure", gathering = "gathering",
-        catchUp = "catchUp",
-    }
-
-    for profIdx = 1, 2 do
-        local prof = PUI.GetCharacterProfessionForSlot and PUI.GetCharacterProfessionForSlot(char, profIdx, false) or (char.professions and char.professions[profIdx])
-        local profName = prof and prof.name
-        if profName then
-            local val = -1
-            local slID = PUI.GetSkillLineIDForFilter(char, profName)
-
-            if col == "profName" then
-                if issecretvalue and issecretvalue(profName) then
-                    val = 0
-                else
-                    val = profName:lower():byte() or 0
-                end
-            elseif col == "skill" then
-                local cs, ms = PUI.GetCurrentExpansionSkill(char, profName)
-                cs = cs or 0; ms = ms or 0
-                val = ms > 0 and (cs / ms) or -1
-            elseif col == "conc" or col == "recharge" then
-                local concData = PUI.GetCharacterConcentration(char, profName, slID)
-                if concData and concData.max and concData.max > 0 then
-                    local est = concData.current or 0
-                    if WarbandNexus.GetEstimatedConcentration then
-                        local ok, v = pcall(WarbandNexus.GetEstimatedConcentration, WarbandNexus, concData)
-                        if ok and type(v) == "number" then est = v end
-                    end
-                    if col == "conc" then
-                        val = est / concData.max
-                    elseif est >= concData.max then
-                        val = 0
-                    else
-                        val = (concData.max - est) / CONC_PER_SEC
-                    end
-                else
-                    val = col == "recharge" and 999999999 or -1
-                end
-            elseif col == "knowledge" then
-                local kd = slID and char.knowledgeData and char.knowledgeData[slID]
-                if not kd and filter == "All" then kd = char.knowledgeData and char.knowledgeData[profName] end
-                if kd then
-                    local cur = (kd.spentPoints or 0) + (kd.unspentPoints or 0)
-                    local mx = kd.maxPoints or 0
-                    val = mx > 0 and (cur / mx) or -1
-                end
-            elseif col == "moxie" then
-                local charKey = GetCharKey(char)
-                local moxieCurrencyID = slID and MIDNIGHT_MOXIE_CURRENCY[slID]
-                if charKey and moxieCurrencyID and WarbandNexus.GetCurrencyData then
-                    local moxieData = WarbandNexus:GetCurrencyData(moxieCurrencyID, charKey)
-                    val = (moxieData and (moxieData.quantity or moxieData.value)) or 0
-                end
-            elseif col == "cooldowns" then
-                local charKey = GetCharKey(char)
-                if charKey and slID then
-                    local charData = ns.db and ns.db.global and ns.db.global.characters and ns.db.global.characters[charKey]
-                    local cdTable = charData and charData.professionCooldowns and charData.professionCooldowns[slID]
-                    if cdTable then
-                        local ready, total = 0, 0
-                        local now = time()
-                        for _, info in pairs(cdTable) do
-                            total = total + 1
-                            if (info.cooldownEnd or 0) <= now then ready = ready + 1 end
-                        end
-                        val = total > 0 and (ready / total) or -1
-                    end
-                end
-            elseif col == "recipes" then
-                local recipeData = slID and char.recipes and char.recipes[slID]
-                local fk, ft
-                if IS_FOREVER then fk, ft = PUI.GetForeverRecipeCounts(GetCharKey(char), prof) end
-                if ft then
-                    val = (fk or 0) / ft
-                elseif recipeData and (recipeData.totalCount or 0) > 0 then
-                    val = (recipeData.knownCount or 0) / recipeData.totalCount
-                end
-            elseif PROGRESS_KEY_MAP[col] then
-                local progressData = ns.GetCharacterWeeklyKnowledge and ns.GetCharacterWeeklyKnowledge(char, slID)
-                if not progressData then
-                    if slID and char.professionData and char.professionData.bySkillLine and char.professionData.bySkillLine[slID] then
-                        progressData = char.professionData.bySkillLine[slID].weeklyKnowledge
-                    elseif slID and char.professionWeeklyKnowledge then
-                        progressData = char.professionWeeklyKnowledge[slID]
-                    end
-                    if progressData and ns.ProfessionService and ns.ProfessionService.SanitizeWeeklyKnowledgeProgress then
-                        progressData = ns.ProfessionService:SanitizeWeeklyKnowledgeProgress(progressData)
-                    end
-                end
-                local pd = progressData and progressData[PROGRESS_KEY_MAP[col]]
-                if pd then
-                    local cur = tonumber(pd.current or 0) or 0
-                    local tot = tonumber(pd.total or 0) or 0
-                    val = tot > 0 and (cur / tot) or -1
-                end
+    local best
+    for slot = 1, 2 do
+        local prof = PUI.GetCharacterProfessionForSlot(char, slot, false)
+        local value = prof and prof.name and PUI.GetProfessionSortValue(char, prof, col)
+        if value then
+            if not best then
+                best = value
+            elseif col == "recharge" then
+                best = min(best, value)
+            else
+                best = max(best, value)
             end
-
-            bestVal = max(bestVal, val)
         end
     end
-
-    return bestVal
+    return best
 end
 
 -- Returns a character comparator for sorting within sections by column header.
@@ -2095,10 +2015,13 @@ function PUI.GetColumnSortCharComparator()
             return false
         end
 
-        local valA = (a._wnProfSortKey ~= nil) and a._wnProfSortKey or PUI.GetCharSortValue(a, col) or -999999999
-        local valB = (b._wnProfSortKey ~= nil) and b._wnProfSortKey or PUI.GetCharSortValue(b, col) or -999999999
+        -- The key is precomputed by DrawTab; false = nothing known.
+        local valA, valB = a._wnProfSortKey, b._wnProfSortKey
+        if valA == nil then valA = PUI.GetCharSortValue(a, col) or false end
+        if valB == nil then valB = PUI.GetCharSortValue(b, col) or false end
 
         if valA ~= valB then
+            if not valA or not valB then return valA ~= false end
             if isAsc then return valA < valB else return valA > valB end
         end
         if (a.level or 0) ~= (b.level or 0) then return (a.level or 0) > (b.level or 0) end
@@ -2492,7 +2415,7 @@ end
 
 -- COLUMN TOOLTIP HIT-FRAME HELPER
 -- Creates an invisible button over a column area for mouse-over tooltips.
--- Reuses frames across redraws via row[key].
+-- Reuses frames across redraws via row[key]; the caller owns the scripts.
 
 function PUI.AcquireColumnHitFrame(row, key, colKey, centerY)
     local FactHit = ns.UI and ns.UI.Factory
@@ -2513,8 +2436,6 @@ function PUI.AcquireColumnHitFrame(row, key, colKey, centerY)
     frame:SetSize(PUI.ColWidth(colKey), PROF_BAND_HEIGHT)
     frame:ClearAllPoints()
     frame:SetPoint("LEFT", row, "LEFT", PUI.ColOffset(colKey), centerY)
-    frame:SetScript("OnEnter", nil)
-    frame:SetScript("OnLeave", nil)
     frame:Show()
     return frame
 end
@@ -2616,6 +2537,17 @@ function PUI.ResolveProfessionEquipmentData(charKey, profName)
     return NormalizeEquipmentPayload(eqData)
 end
 
+ProfUI.ResolveEquipment = PUI.ResolveProfessionEquipmentData
+
+if IS_FOREVER then
+    --- The icon, Skill and Recipes cells share one profession tooltip there (ProfessionsUI_Tooltips.lua).
+    function ProfUI.BuildForeverTip(ctx)
+        local current, cap = PUI.GetCurrentExpansionSkill(ctx.char, ctx.profName)
+        if not current then current, cap = ctx.prof.skill, ctx.prof.maxSkill end
+        return PUI.BuildForeverProfessionTooltip(ctx.charKey, ctx.prof, current, cap)
+    end
+end
+
 -- Profession icon column: resolve stored icon, skillLineID API, or fallback (missing DB icon / bad fileID).
 local PROF_EMPTY_SLOT_ICON_OPTS = { vertexColor = { 0.55, 0.56, 0.62, 1 } }
 
@@ -2660,24 +2592,6 @@ function PUI.ResolveProfessionIconForDisplay(prof)
     return nil
 end
 
---- "All" expansion mode: build professionName -> recipe entry once per character per tab draw (was pairs(char.recipes) per profession line).
-function PUI.GetRecipeDataForProfessionAllMode(char, profName)
-    if not char or not char.recipes or not profName then return nil end
-    local ck = GetCharKey(char)
-    if not ck then return nil end
-    local m = profSessionRecipeMapByCharKey[ck]
-    if not m then
-        m = {}
-        profSessionRecipeMapByCharKey[ck] = m
-        for _, entry in pairs(char.recipes) do
-            if type(entry) == "table" and entry.professionName then
-                m[entry.professionName] = entry
-            end
-        end
-    end
-    return m[profName]
-end
-
 function PUI.SetProfessionLineIconTexture(tex, prof, isEmptySlot)
     if not tex then return end
     if tex.SetDesaturated then tex:SetDesaturated(false) end
@@ -2715,7 +2629,7 @@ function PUI.SetProfessionLineIconTexture(tex, prof, isEmptySlot)
     tex:Show()
 end
 
---- Update concentration bar, recharge text and tooltip in-place on an existing row line (no frame allocations).
+--- Update concentration bar and recharge text in-place on an existing row line (no frame allocations).
 function PUI.UpdateProfessionLineConcentration(row, char, prof, lineIndex, centerY, passedSlID)
     if not row or not char or not prof then return end
     local p = "l" .. lineIndex
@@ -2723,10 +2637,10 @@ function PUI.UpdateProfessionLineConcentration(row, char, prof, lineIndex, cente
     if not profName then return end
 
     local slID = passedSlID or PUI.GetSkillLineIDForFilter(char, profName)
-    local concData = PUI.GetCharacterConcentration(char, profName, slID, prof)
+    local concData = ProfUI.GetConcentration(char, profName, slID)
     local concCurrent, concMax = 0, 0
-    local rechargeStr = ""
-    if concData and concData.max and concData.max > 0 then
+    local rechargeStr = PUI.TextRoleMarkup("Bright") .. "--|r"
+    if concData then
         concCurrent = concData.current or 0
         concMax = concData.max or 0
         if WarbandNexus.GetEstimatedConcentration then
@@ -2756,34 +2670,6 @@ function PUI.UpdateProfessionLineConcentration(row, char, prof, lineIndex, cente
     local rechargeVisible = PUI.IsColumnVisible("recharge")
     if rechargeVisible and row[p.."Recharge"] then
         row[p.."Recharge"]:SetText(rechargeStr)
-    end
-
-    local rechargeHit = row[p.."RechargeHit"]
-    if rechargeHit then
-        if rechargeVisible and concData and concData.max and concData.max > 0 then
-            local capturedConcData = concData
-            rechargeHit:SetScript("OnEnter", function(self)
-                local est = capturedConcData.current or 0
-                if WarbandNexus.GetEstimatedConcentration then
-                    local eOk, eVal = pcall(WarbandNexus.GetEstimatedConcentration, WarbandNexus, capturedConcData)
-                    if eOk and type(eVal) == "number" then est = eVal end
-                end
-                if est >= (capturedConcData.max or 0) then return end
-                if WarbandNexus.GetConcentrationTimeToFullDetailed then
-                    local dOk, detailed = pcall(WarbandNexus.GetConcentrationTimeToFullDetailed, WarbandNexus, capturedConcData)
-                    if dOk and detailed and detailed ~= "" and detailed ~= "Full" then
-                        local lines = {
-                            { left = (ns.L and ns.L["RECHARGE"]) or "Recharge", right = detailed, leftColor = {1,1,1}, rightColor = {1, 0.82, 0} },
-                        }
-                        if ShowTooltip then ShowTooltip(self, { type = "custom", title = (ns.L and ns.L["CONCENTRATION"]) or "Concentration", lines = lines }) end
-                    end
-                end
-            end)
-            rechargeHit:SetScript("OnLeave", function() if HideTooltip then HideTooltip() end end)
-        else
-            rechargeHit:SetScript("OnEnter", nil)
-            rechargeHit:SetScript("OnLeave", nil)
-        end
     end
 end
 
@@ -2861,7 +2747,6 @@ function WarbandNexus:DrawProfessionLine(row, char, prof, lineIndex, centerY, is
             warnFrame = CreateFrame("Frame", nil, row)
             warnFrame:SetSize(13, 13)
         end
-        warnFrame:EnableMouse(true)
         local tex = warnFrame:CreateTexture(nil, "OVERLAY")
         tex:SetAllPoints()
         ns.UI_SetIcon(tex, "attention")
@@ -2946,14 +2831,6 @@ function WarbandNexus:DrawProfessionLine(row, char, prof, lineIndex, centerY, is
     local acc1Cell = EnsureEquipIcon("Acc1", 2)
     local acc2Cell = EnsureEquipIcon("Acc2", 3)
 
-    -- COLUMN HIT-FRAMES (interactive tooltips for skill + cooldowns + recharge)
-    local skillHit = PUI.AcquireColumnHitFrame(row, p.."SkillHit", "skill", centerY)
-    if skillVisible then skillHit:Show() else skillHit:Hide() end
-    local cdHit = PUI.AcquireColumnHitFrame(row, p.."CdHit", "cooldowns", centerY)
-    if PUI.IsColumnVisible("cooldowns") then cdHit:Show() else cdHit:Hide() end
-    local rechargeHit = PUI.AcquireColumnHitFrame(row, p.."RechargeHit", "recharge", centerY)
-    if rechargeVisible then rechargeHit:Show() else rechargeHit:Hide() end
-
     -- INFO BUTTON (read-only detail window)
     if not row[p.."InfoBtn"] then
         local useBlizz = PUI.ProfUseBlizzardChrome()
@@ -2989,6 +2866,8 @@ function WarbandNexus:DrawProfessionLine(row, char, prof, lineIndex, centerY, is
         if row[p .. "EquipEmpty"] then row[p .. "EquipEmpty"]:Hide() end
         local profName = prof.name
         local slID = PUI.GetSkillLineIDForFilter(char, profName)
+        ProfUI.SetLineContext(row, lineIndex, char, charKey, prof, slID)
+        ProfUI.LayoutLineCells(PUI, row, lineIndex, centerY, true)
 
         -- Icon (resolve fileID/path; refresh from skillLineID when DB icon missing)
         PUI.SetProfessionLineIconTexture(row[p.."Icon"].icon, prof, false)
@@ -3010,15 +2889,10 @@ function WarbandNexus:DrawProfessionLine(row, char, prof, lineIndex, centerY, is
             row[p.."Skill"]:SetText(PUI.TextRoleMarkup("Bright") .. "--|r")
         end
 
-        -- Concentration: update bar, time-to-full text and hover tooltip
+        -- Concentration: update bar and time-to-full text
         PUI.UpdateProfessionLineConcentration(row, char, prof, lineIndex, centerY, slID)
 
-        -- Knowledge: keyed by skillLineID (expansion-specific). Always show Current / Max.
-        -- String-key legacy fallback only in "All" mode to prevent cross-expansion data bleed.
-        local kd = slID and char.knowledgeData and char.knowledgeData[slID]
-        if not kd and PUI.GetExpansionFilter() == "All" then
-            kd = char.knowledgeData and char.knowledgeData[profName]
-        end
+        local kd = ProfUI.GetKnowledge(char, profName, slID)
         if knowVisible then
             local knowText = PUI.FormatKnowledge(kd)
             row[p.."Know"]:SetText(knowText)
@@ -3043,124 +2917,38 @@ function WarbandNexus:DrawProfessionLine(row, char, prof, lineIndex, centerY, is
                 row[p.."KnowWarn"]:SetPoint("LEFT", row, "LEFT", textLeft + strW + gap, centerY)
                 row[p.."KnowWarn"]:SetSize(warnSize, warnSize)
                 row[p.."KnowWarn"]:Show()
-                row[p.."KnowWarn"]:SetScript("OnEnter", function(self)
-                    local msg
-                    local msgTemplate = (ns.L and ns.L["UNSPENT_KNOWLEDGE_COUNT"]) or "%d unspent knowledge points"
-                    local ok, formatted = pcall(format, msgTemplate, unspent)
-                    if ok and formatted and formatted ~= "" then
-                        msg = formatted
-                    else
-                        msg = ((ns.L and ns.L["UNSPENT_KNOWLEDGE_TOOLTIP"]) or "Unspent knowledge points") .. ": " .. tostring(unspent)
-                    end
-                    if ShowTooltip then ShowTooltip(self, { type = "custom", title = msg, lines = {} }) end
-                end)
-                row[p.."KnowWarn"]:SetScript("OnLeave", function() if HideTooltip then HideTooltip() end end)
             else
                 row[p.."Know"]:ClearAllPoints()
                 row[p.."Know"]:SetPoint("CENTER", row, "LEFT", colCenter, centerY)
                 row[p.."Know"]:SetWidth(knowW)
                 row[p.."Know"]:SetJustifyH("CENTER")
                 row[p.."KnowWarn"]:Hide()
-                row[p.."KnowWarn"]:SetScript("OnEnter", nil)
-                row[p.."KnowWarn"]:SetScript("OnLeave", nil)
             end
         else
             row[p.."Know"]:Hide()
             row[p.."KnowWarn"]:Hide()
         end
 
-        -- Recipes summary: keyed by skillLineID; in All mode fallback to matching profession name.
-        local recipeData = slID and char.recipes and char.recipes[slID]
-        if not recipeData and PUI.GetExpansionFilter() == "All" and char.recipes then
-            recipeData = PUI.GetRecipeDataForProfessionAllMode(char, profName)
-        end
-        local progressData = ns.GetCharacterWeeklyKnowledge and ns.GetCharacterWeeklyKnowledge(char, slID)
-        if not progressData then
-            if slID and char.professionData and char.professionData.bySkillLine and char.professionData.bySkillLine[slID] then
-                progressData = char.professionData.bySkillLine[slID].weeklyKnowledge
-            elseif slID and char.professionWeeklyKnowledge then
-                progressData = char.professionWeeklyKnowledge[slID]
-            end
-            if progressData and ns.ProfessionService and ns.ProfessionService.SanitizeWeeklyKnowledgeProgress then
-                progressData = ns.ProfessionService:SanitizeWeeklyKnowledgeProgress(progressData)
-            end
-        end
-
-        -- First Craft: only show when data is from Midnight (avoid TWW/DF recipe counts mixing in).
-        local recipeExpName = recipeData and recipeData.expansionName
-        local recipeExpMidnight = recipeExpName and type(recipeExpName) == "string"
-            and not (issecretvalue and issecretvalue(recipeExpName))
-            and recipeExpName:find("Midnight", 1, true)
-        local isMidnightRecipeData =
-            (slID and PUI.IsMidnightSkillLineID(slID))
-            or (recipeData and recipeData.skillLineID and PUI.IsMidnightSkillLineID(recipeData.skillLineID))
-            or recipeExpMidnight
-        local firstCraftProgress = progressData and progressData.firstCraft
-        if isMidnightRecipeData and recipeData then
-            local doneCount = recipeData.firstCraftDoneCount
-            local totalBonusCount = recipeData.firstCraftTotalCount
-            local recipeProgress = nil
-            if totalBonusCount and totalBonusCount > 0 then
-                recipeProgress = {
-                    current = doneCount or 0,
-                    total = totalBonusCount or 0,
-                }
-            end
-            -- Recipe summary is authoritative; override stale weekly snapshot when they differ.
-            if recipeProgress and (
-                not firstCraftProgress
-                or (firstCraftProgress.total or 0) <= 0
-                or (firstCraftProgress.current or 0) ~= (recipeProgress.current or 0)
-                or (firstCraftProgress.total or 0) ~= (recipeProgress.total or 0)
-            ) then
-                firstCraftProgress = recipeProgress
-            end
-        end
-
-        -- Recipes: known / total (Midnight only to avoid mixing expansions).
         local foreverKnown, foreverTotal
-        if IS_FOREVER then foreverKnown, foreverTotal = PUI.GetForeverRecipeCounts(GetCharKey(char), prof) end
+        if IS_FOREVER then foreverKnown, foreverTotal = PUI.GetForeverRecipeCounts(charKey, prof) end
         if foreverTotal then
-            recipesText:SetText(PUI.FormatProgressPair({ current = foreverKnown, total = foreverTotal }))
-        elseif isMidnightRecipeData and recipeData and recipeData.knownCount ~= nil and recipeData.totalCount and recipeData.totalCount > 0 then
-            recipesText:SetText(PUI.FormatProgressPair({ current = recipeData.knownCount, total = recipeData.totalCount }))
+            recipesText:SetText(PUI.FormatProgress(foreverKnown or 0, foreverTotal))
         else
-            recipesText:SetText(PUI.TextRoleMarkup("Bright") .. "--|r")
+            recipesText:SetText(PUI.FormatProgress(ProfUI.GetCounter(char, slID, "recipes")))
         end
+        firstCraftText:SetText(PUI.FormatProgress(ProfUI.GetCounter(char, slID, "firstCraft")))
+        uniquesText:SetText(PUI.FormatProgress(ProfUI.GetCounter(char, slID, "uniques")))
+        treatiseText:SetText(PUI.FormatProgress(ProfUI.GetCounter(char, slID, "treatise")))
+        weeklyQuestText:SetText(PUI.FormatProgress(ProfUI.GetCounter(char, slID, "weeklyQuest")))
+        treasureText:SetText(PUI.FormatProgress(ProfUI.GetCounter(char, slID, "treasure")))
+        gatheringText:SetText(PUI.FormatProgress(ProfUI.GetCounter(char, slID, "gathering")))
+        catchUpText:SetText(PUI.FormatProgress(ProfUI.GetCounter(char, slID, "catchUp")))
 
-        firstCraftText:SetText(PUI.FormatProgressPair(firstCraftProgress))
-        uniquesText:SetText(PUI.FormatProgressPair(progressData and progressData.uniques))
-        treatiseText:SetText(PUI.FormatProgressPair(progressData and progressData.treatise))
-        weeklyQuestText:SetText(PUI.FormatProgressPair(progressData and progressData.weeklyQuest))
-        treasureText:SetText(PUI.FormatProgressPair(progressData and progressData.treasure))
-        gatheringText:SetText(PUI.FormatProgressPair(progressData and progressData.gathering))
-        catchUpText:SetText(PUI.FormatProgressPair(progressData and progressData.catchUp))
+        local moxie = ProfUI.GetMoxie(charKey, slID)
+        moxieText:SetText(PUI.TextRoleMarkup("Bright") .. (moxie and tostring(moxie.quantity) or "--") .. "|r")
 
-        -- Moxie: Artisan Moxie currency for this profession (Midnight; from DB/currency cache).
-        local moxieCurrencyID = slID and MIDNIGHT_MOXIE_CURRENCY[slID]
-        if charKey and moxieCurrencyID and WarbandNexus.GetCurrencyData then
-            local moxieData = WarbandNexus:GetCurrencyData(moxieCurrencyID, charKey)
-            local qty = (moxieData and (moxieData.quantity or moxieData.value)) or 0
-            moxieText:SetText(qty > 0 and format("%s%d|r", PUI.TextRoleMarkup("Bright"), qty) or PUI.TextRoleMarkup("Bright") .. "--|r")
-        else
-            moxieText:SetText(PUI.TextRoleMarkup("Bright") .. "--|r")
-        end
-
-        -- COOLDOWNS: count of ready / total recipes with cooldowns for this profession's skillLineID.
-        local cdReady, cdTotal = 0, 0
-        if charKey and slID then
-            local charData = ns.db and ns.db.global and ns.db.global.characters and ns.db.global.characters[charKey]
-            local cdTable = charData and charData.professionCooldowns and charData.professionCooldowns[slID]
-            if cdTable then
-                local now = time()
-                for _, info in pairs(cdTable) do
-                    cdTotal = cdTotal + 1
-                    if (info.cooldownEnd or 0) <= now then
-                        cdReady = cdReady + 1
-                    end
-                end
-            end
-        end
+        -- Cooldowns: ready / total; a recipe with charges left is ready.
+        local cdReady, cdTotal = ProfUI.GetCooldownCounts(char, slID)
         if cdTotal > 0 then
             local cr, cg, cb
             if cdReady == cdTotal then
@@ -3168,51 +2956,11 @@ function WarbandNexus:DrawProfessionLine(row, char, prof, lineIndex, centerY, is
             elseif cdReady > 0 then
                 cr, cg, cb = PUI.ProgressRgb("partial")
             else
-                cr, cg, cb = 1, 0.27, 0.27
+                cr, cg, cb = ns.UI_GetSemanticRedColor()
             end
             cooldownsText:SetText(format("|cff%02x%02x%02x%d / %d|r", cr * 255, cg * 255, cb * 255, cdReady, cdTotal))
         else
             cooldownsText:SetText(PUI.TextRoleMarkup("Bright") .. "--|r")
-        end
-
-        -- Cooldown tooltip: show individual recipe cooldowns when hovering.
-        if cdTotal > 0 and charKey and slID then
-            local capturedCharKey, capturedSlID = charKey, slID
-            cdHit:SetScript("OnEnter", function(self)
-                local lines = {}
-                local cData = ns.db and ns.db.global and ns.db.global.characters and ns.db.global.characters[capturedCharKey]
-                local tbl = cData and cData.professionCooldowns and cData.professionCooldowns[capturedSlID]
-                if tbl then
-                    local now = time()
-                    local sorted = {}
-                    for _, info in pairs(tbl) do sorted[#sorted+1] = info end
-                    table.sort(sorted, function(a,b) return (a.cooldownEnd or 0) < (b.cooldownEnd or 0) end)
-                    for si = 1, #sorted do
-                        local info = sorted[si]
-                        local remaining = (info.cooldownEnd or 0) - now
-                        local iconStr = info.recipeIcon and format("|T%s:0|t ", tostring(info.recipeIcon)) or ""
-                        local rName = iconStr .. (info.recipeName or "?")
-                        local rStatus, rColor
-                        if remaining <= 0 then
-                            rStatus = "Ready"
-                            rColor = {0.3, 0.9, 0.3}
-                        else
-                            local h = math.floor(remaining / 3600)
-                            local m = math.floor((remaining % 3600) / 60)
-                            rStatus = h > 0 and format("%dh %dm", h, m) or format("%dm", m)
-                            rColor = {1, 0.82, 0}
-                        end
-                        lines[#lines+1] = { left = rName, right = rStatus, leftColor = {1,1,1}, rightColor = rColor }
-                    end
-                end
-                if #lines > 0 and ShowTooltip then
-                    ShowTooltip(self, { type = "custom", title = (ns.L and ns.L["COOLDOWNS"]) or "Cooldowns", lines = lines })
-                end
-            end)
-            cdHit:SetScript("OnLeave", function() if HideTooltip then HideTooltip() end end)
-        else
-            cdHit:SetScript("OnEnter", nil)
-            cdHit:SetScript("OnLeave", nil)
         end
 
         local eqData
@@ -3222,22 +2970,6 @@ function WarbandNexus:DrawProfessionLine(row, char, prof, lineIndex, centerY, is
         PUI.SetEquipCell(toolCell, eqData, "tool")
         PUI.SetEquipCell(acc1Cell, eqData, "accessory1")
         PUI.SetEquipCell(acc2Cell, eqData, "accessory2")
-
-        skillHit:SetScript("OnEnter", function(self)
-            local lines = {}
-            local expansions = char.professionExpansions and char.professionExpansions[profName]
-            if expansions and #expansions > 0 then
-                for exi = 1, #expansions do
-                    local exp = expansions[exi]
-                    local maxS = exp.maxSkillLevel or 0
-                    local curS = exp.skillLevel or 0
-                    local sc = (maxS > 0 and curS >= maxS) and {0.3,0.9,0.3} or (curS > 0 and {1,0.82,0} or {1,1,1})
-                    lines[#lines+1] = { left = exp.name or "?", right = maxS > 0 and format("%d / %d", curS, maxS) or "--", leftColor = {1,1,1}, rightColor = sc }
-                end
-            end
-            if ShowTooltip then ShowTooltip(self, { type = "custom", title = (ns.L and ns.L["SKILL"]) or "Skill", lines = lines }) end
-        end)
-        skillHit:SetScript("OnLeave", function() if HideTooltip then HideTooltip() end end)
 
         -- Unspent knowledge badge
         if kd and kd.unspentPoints and kd.unspentPoints > 0 then
@@ -3273,107 +3005,7 @@ function WarbandNexus:DrawProfessionLine(row, char, prof, lineIndex, centerY, is
         infoBtn:SetScript("OnLeave", function() if HideTooltip then HideTooltip() end end)
         if PUI.IsColumnVisible("info") then infoBtn:Show() else infoBtn:Hide() end
 
-        -- Icon tooltip: only when there is meaningful data (skill per expansion, knowledge, concentration, equipment).
-        -- Capture this row's profession name so equipment lookup is per-profession (no cross-show).
-        local rowProfName = profName
-        row[p.."Icon"]:SetScript("OnEnter", function(self)
-            local lines = {}
-            local expansions = char.professionExpansions and char.professionExpansions[rowProfName]
-            if expansions and #expansions > 0 then
-                for exi = 1, #expansions do
-                    local exp = expansions[exi]
-                    local maxS = exp.maxSkillLevel or 0
-                    local curS = exp.skillLevel or 0
-                    local sc = (maxS > 0 and curS >= maxS) and {0.3,0.9,0.3} or (curS > 0 and {1,0.82,0} or {1,1,1})
-                    lines[#lines+1] = { left = exp.name or "?", right = maxS > 0 and format("%d / %d", curS, maxS) or "--", leftColor = {1,1,1}, rightColor = sc }
-                end
-            end
-            local kdT = (slID and char.knowledgeData and char.knowledgeData[slID]) or (char.knowledgeData and char.knowledgeData[rowProfName])
-            if kdT then
-                local unspent = kdT.unspentPoints or 0
-                if unspent > 0 then lines[#lines+1] = { left = (ns.L and ns.L["UNSPENT_POINTS"]) or "Unspent", right = tostring(unspent), leftColor = {1, 0.82, 0}, rightColor = {1, 0.82, 0} } end
-            end
-            local concT = PUI.GetCharacterConcentration(char, rowProfName, slID)
-            if concT and concT.max and concT.max > 0 then
-                local est = concT.current or 0
-                if WarbandNexus.GetEstimatedConcentration then
-                    local estOk, estVal = pcall(WarbandNexus.GetEstimatedConcentration, WarbandNexus, concT)
-                    if estOk and type(estVal) == "number" then est = estVal end
-                end
-                local concMax = concT.max or 0
-                local cc = est >= concMax and {0.3,0.9,0.3} or (est > 0 and {1,0.82,0} or {1,1,1})
-                lines[#lines+1] = { left = (ns.L and ns.L["CONCENTRATION"]) or "Concentration", right = format("%d / %d", est, concMax), leftColor = {1,1,1}, rightColor = cc }
-                if est < concMax and WarbandNexus.GetConcentrationTimeToFullDetailed then
-                    local tsOk, ts = pcall(WarbandNexus.GetConcentrationTimeToFullDetailed, WarbandNexus, concT)
-                    if tsOk and ts and ts ~= "" and ts ~= "Full" then lines[#lines+1] = { left = (ns.L and ns.L["RECHARGE"]) or "Recharge", right = ts, leftColor = {1,1,1}, rightColor = {1,0.82,0} } end
-                end
-            end
-            -- Equipment: show per-profession gear; fallback lookup by base name if key differs (secret-safe string ops).
-            local eqByProf = char.professionEquipment
-            local eqData = nil
-            if eqByProf and rowProfName and type(rowProfName) == "string" and not (issecretvalue and issecretvalue(rowProfName)) then
-                local eqKey = rowProfName:gsub("^Midnight ", ""):gsub("^Khaz Algar ", ""):gsub("^Dragon Isles ", "")
-                eqData = eqByProf[rowProfName] or eqByProf[eqKey]
-                if not eqData then
-                    local rowNorm = rowProfName:gsub("^Midnight ", ""):gsub("^Khaz Algar ", ""):gsub("^Dragon Isles ", "")
-                    for k, v in pairs(eqByProf) do
-                        if k ~= "_legacy" and type(k) == "string" and not (issecretvalue and issecretvalue(k))
-                            and type(v) == "table" and (v.tool or v.accessory1 or v.accessory2) then
-                            local norm = k:gsub("^Midnight ", ""):gsub("^Khaz Algar ", ""):gsub("^Dragon Isles ", "")
-                            local eqSafe = eqKey and not (issecretvalue and issecretvalue(eqKey))
-                            if norm == eqKey or norm == rowNorm or (eqSafe and k:find(eqKey, 1, true)) then
-                                eqData = v
-                                break
-                            end
-                        end
-                    end
-                end
-            end
-            if eqData and (eqData.tool or eqData.accessory1 or eqData.accessory2) then
-                local slotKeys = { "tool", "accessory1", "accessory2" }
-                local tooltipSvc = ns.TooltipService
-                for ski = 1, #slotKeys do
-                    local slotKey = slotKeys[ski]
-                    local item = eqData[slotKey]
-                    if item then
-                        local iconStr = item.icon and format("|T%s:0|t ", tostring(item.icon)) or ""
-                        local statLines = tooltipSvc and tooltipSvc.GetItemTooltipSummaryLines and tooltipSvc:GetItemTooltipSummaryLines(item.itemLink, item.itemID, slotKey) or {}
-                        local slotLabel = (statLines[1] and statLines[1].left) or (slotKey == "tool" and "Tool" or "Accessory")
-                        lines[#lines+1] = {
-                            left = iconStr .. (item.name or ((ns.L and ns.L["UNKNOWN"]) or "Unknown")),
-                            right = slotLabel,
-                            leftColor = {1,1,1},
-                            rightColor = {0.5,0.5,0.5}
-                        }
-                    end
-                end
-            else
-                local eqHint = (ns.L and ns.L["PROF_EQUIPMENT_HINT"]) or "Open profession (K) on this character to scan equipment."
-                lines[#lines+1] = {
-                    left = (ns.L and ns.L["EQUIPMENT"]) or "Equipment",
-                    right = eqData and "--" or PUI.TextRoleMarkup("Dim") .. eqHint .. "|r",
-                    leftColor = { COLORS.textMuted[1], COLORS.textMuted[2], COLORS.textMuted[3] },
-                    rightColor = { COLORS.textDim[1], COLORS.textDim[2], COLORS.textDim[3] },
-                }
-            end
-            if #lines > 0 and ShowTooltip then ShowTooltip(self, { type = "custom", icon = prof.icon, title = rowProfName, lines = lines }) end
-        end)
-        row[p.."Icon"]:SetScript("OnLeave", function() if HideTooltip then HideTooltip() end end)
-
-        -- Forever: the icon, Skill and Recipes cells share one profession tooltip (2026-12-07).
-        if IS_FOREVER then
-            local function ShowForeverTip(self)
-                local cur, mx = PUI.GetCurrentExpansionSkill(char, rowProfName)
-                if not cur then cur, mx = prof.skill, prof.maxSkill end
-                if ShowTooltip then ShowTooltip(self, PUI.BuildForeverProfessionTooltip(charKey, prof, cur, mx)) end
-            end
-            row[p.."Icon"]:SetScript("OnEnter", ShowForeverTip)
-            skillHit:SetScript("OnEnter", ShowForeverTip)
-            local recipesHit = PUI.AcquireColumnHitFrame(row, p.."RecipesHit", "recipes", centerY)
-            recipesHit:SetScript("OnEnter", ShowForeverTip)
-            recipesHit:SetScript("OnLeave", function() if HideTooltip then HideTooltip() end end)
-            if not PUI.IsColumnVisible("recipes") then recipesHit:Hide() end
-        end
+        ProfUI.WireCell(row[p.."Icon"], "icon", lineIndex)
     else
         -- Empty slot: dim placeholders; consistent gray "No Profession" + question-mark icon (symmetry with filled rows).
         local emptyCell = PUI.TextRoleMarkup("Dim") .. "--|r"
@@ -3420,11 +3052,8 @@ function WarbandNexus:DrawProfessionLine(row, char, prof, lineIndex, centerY, is
         if row[p.."Icon"].knowledgeBadge then row[p.."Icon"].knowledgeBadge:Hide() end
         row[p.."Icon"]:SetScript("OnEnter", nil)
         row[p.."Icon"]:SetScript("OnLeave", nil)
-        -- Hide hit-frames for empty slots
-        skillHit:Hide()
-        if row[p.."RecipesHit"] then row[p.."RecipesHit"]:Hide() end
-        cdHit:Hide()
-        rechargeHit:Hide()
+        ProfUI.SetLineContext(row, lineIndex, char, charKey, nil, nil)
+        ProfUI.LayoutLineCells(PUI, row, lineIndex, centerY, false)
     end
 end
 

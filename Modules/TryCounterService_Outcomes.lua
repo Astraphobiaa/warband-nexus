@@ -52,7 +52,8 @@ local function SendTryCounterCollectibleObtained(self, payload, sourceItemID)
 end
 
 --- LOOT_OPENED early miss uses silentAnnounce; emit the delta at LOOT_CLOSED finalize.
-function Fns.EmitEarlyMissIncrementAnnounce(trackable, found, baselineTryCounts)
+---@param announced table|nil keys already printed for this window (two NPCs of it can share a drop)
+function Fns.EmitEarlyMissIncrementAnnounce(trackable, found, baselineTryCounts, announced)
     if not Fns.IsAutoTryCounterEnabled() then
         Fns.TryCounterAnnounceDebug("early-miss: skipped (auto try counter disabled)")
         return
@@ -66,8 +67,9 @@ function Fns.EmitEarlyMissIncrementAnnounce(trackable, found, baselineTryCounts)
     for i = 1, #trackable do
         local drop = trackable[i]
         if drop and (not found or not found[drop.itemID])
+            and not Fns.IsMissOwnedByStatistics(drop)
             and not Fns.ShouldSkipMissIncrementForDrop(drop)
-            and (drop.repeatable or not Fns.IsCollectibleCollected(drop)) then
+            and not Fns.IsDropAttemptDone(drop) then
             local tcType, tryKey = Fns.GetTryCountTypeAndKey(drop)
             if tryKey then
                 local ck = tcType .. "\0" .. tostring(tryKey)
@@ -85,7 +87,8 @@ function Fns.EmitEarlyMissIncrementAnnounce(trackable, found, baselineTryCounts)
                     base = (now > 0) and (now - 1) or 0
                 end
                 local added = now - base
-                if added > 0 then
+                if added > 0 and not (announced and announced[ck]) then
+                    if announced then announced[ck] = true end
                     incrementAnnounce[ck] = {
                         drop = drop,
                         added = added,
@@ -129,32 +132,16 @@ end
 
 --- Silent +1 at LOOT_OPENED (before loot lines): normal kill/rare flow only; stat-backed raid skips.
 ---@return boolean earlyMissApplied
----Open-world AoE farm: one loot window can merge N corpses of the same drop table, and each corpse
----is one attempt. Encounters, objects and statistic-backed rows always count 1.
-function Fns.ComputeFarmCorpseMultiplier(drops, matchedNpcID, matchedEncounterID, lastMatchedObjectID, allSourceGUIDs, missedDrops)
-    if not matchedNpcID or matchedEncounterID or lastMatchedObjectID then return 1 end
-    if not allSourceGUIDs or #allSourceGUIDs == 0 then return 1 end
-    if drops and Fns.NpcEntryHasStatisticIds(drops) then return 1 end
-    local tableMult = Fns.CountCorpsesSharingDropTable(allSourceGUIDs, drops)
-    local npcMult = Fns.CountUniqueLootSourcesForNpcID(allSourceGUIDs, matchedNpcID)
-    local tryItemSet = Fns.BuildItemIdSetFromDropList(missedDrops)
-    local candidateList = Fns.BuildNpcIdsEligibleForDropItemSet(tryItemSet)
-    local itemMult = Fns.CountCorpsesForMissedDropItems(allSourceGUIDs, tryItemSet, candidateList)
-    return math.max(1, tableMult, npcMult, itemMult)
-end
-
 function Fns.ApplyEarlyLootAttemptIncrement(ctx)
     if not ctx or not ctx.trackable or #ctx.trackable == 0 then return false end
     if not Fns.IsAutoTryCounterEnabled() or not Fns.EnsureDB() then return false end
 
     local drops = ctx.drops
-    local statIds = drops and drops.statisticIds or nil
-    if Fns.ShouldUseStatisticsOnlyMiss(ctx.trackable, statIds) then return false end
 
     local npcID = ctx.matchedNpcID or ctx.slotBossNpcID
     if npcID and Fns.IsLockoutDuplicate(npcID) then return false end
-    -- Already counted by the ENCOUNTER_END lootless fallback; the outcome pass consumes the mark.
-    if npcID and Fns.HasLootlessMissForNpc(npcID) then return false end
+    -- This kill has its attempt: counted without loot, or from another corpse of the same encounter.
+    if Fns.IsBossKillCounted(npcID, ctx.lastMatchedObjectID, ctx.dedupGUID) then return false end
 
     local tryCountSourceKey = ctx.slotOutcomeSourceKey
         or Fns.BuildTryCountSourceKey(ctx.matchedEncounterID, ctx.matchedNpcID, ctx.lastMatchedObjectID, ctx.dedupGUID)
@@ -168,8 +155,8 @@ function Fns.ApplyEarlyLootAttemptIncrement(ctx)
     local missed = {}
     for i = 1, #ctx.trackable do
         local d = ctx.trackable[i]
-        if d and not Fns.ShouldSkipMissIncrementForDrop(d)
-            and (d.repeatable or not Fns.IsCollectibleCollected(d)) then
+        if d and not Fns.IsMissOwnedByStatistics(d) and not Fns.ShouldSkipMissIncrementForDrop(d)
+            and not Fns.IsDropAttemptDone(d) then
             missed[#missed + 1] = d
         end
     end
@@ -189,15 +176,10 @@ function Fns.ApplyEarlyLootAttemptIncrement(ctx)
     -- it — so on the deferred and closed routes (i.e. the normal path) it never ran, and
     -- reopening a merged window re-counted every corpse. Decline here; the finalize pass
     -- re-evaluates with its own copy of the same check.
-    local mergeFp = nil
-    if ctx.matchedNpcID and not ctx.matchedEncounterID and not ctx.lastMatchedObjectID
-        and not (drops and Fns.NpcEntryHasStatisticIds(drops))
-        and ctx.allSourceGUIDs and #ctx.allSourceGUIDs > 0 then
-        mergeFp = tostring(ctx.matchedNpcID) .. "\1" .. Fns.BuildSortedSourceFingerprint(ctx.allSourceGUIDs)
-        local tMerge = mergedLootTryCountedAt[mergeFp]
-        if tMerge and (now - tMerge) < MERGED_LOOT_TRY_DEDUP_TTL then
-            return false
-        end
+    local mergeFp = Fns.BuildMergeFingerprint(ctx)
+    local tMerge = mergeFp and mergedLootTryCountedAt[mergeFp]
+    if tMerge and (now - tMerge) < MERGED_LOOT_TRY_DEDUP_TTL then
+        return false
     end
 
     local kind = ctx.kind or "npc"
@@ -221,9 +203,9 @@ function Fns.ApplyEarlyLootAttemptIncrement(ctx)
     local attemptTimes = 1
     if kind == "npc" then
         attemptTimes = Fns.ComputeFarmCorpseMultiplier(drops, ctx.matchedNpcID, ctx.matchedEncounterID,
-            ctx.lastMatchedObjectID, ctx.allSourceGUIDs, missed)
+            ctx.lastMatchedObjectID, ctx.allSourceGUIDs, missed, ctx.isZone)
     end
-    Fns.ProcessMissedDrops(missed, statIds, {
+    Fns.ProcessMissedDrops(missed, {
         silentAnnounce = true,
         sync = true,
         attemptTimes = attemptTimes,
@@ -233,14 +215,15 @@ function Fns.ApplyEarlyLootAttemptIncrement(ctx)
         Fns.MarkLootAttemptCountedForGuids(ctx.dedupGUID, ctx.allSourceGUIDs)
     end
     local committedKey = tryCountSourceKey
-    Fns.NotifyLootTryOutcomeCommitted(committedKey, ctx.matchedNpcID or ctx.slotBossNpcID)
+    Fns.NotifyLootTryOutcomeCommitted(committedKey, npcID, ctx.lastMatchedObjectID)
     Fns.MarkLootSourceGuidsProcessed(ctx.dedupGUID, ctx.allSourceGUIDs, nil)
     return true
 end
 
+---@param ctx table sharesWindow = true: another NPC of the window staged before, keep both (see `next`)
 function Fns.StageDeferredLootSession(ctx)
     if not ctx or not ctx.trackable or #ctx.trackable == 0 then return end
-    V.pendingLootSessionFinalize = {
+    local pending = {
         kind = ctx.kind or "npc",
         matchedNpcID = ctx.matchedNpcID,
         matchedEncounterID = ctx.matchedEncounterID,
@@ -253,30 +236,27 @@ function Fns.StageDeferredLootSession(ctx)
         slotOutcomeSourceKey = ctx.slotOutcomeSourceKey,
         slotBossNpcID = ctx.slotBossNpcID,
         containerItemID = ctx.containerItemID,
+        isZone = ctx.isZone,
+        announced = ctx.announced,
         baselineTryCounts = Fns.CaptureTryCountBaselines(ctx.trackable),
         stagedAt = GetTime(),
         lootOpenSerial = RT.lootOpenSerial or 0,
         earlyMissApplied = false,
     }
-    if Fns.ApplyEarlyLootAttemptIncrement(ctx) then
-        V.pendingLootSessionFinalize.earlyMissApplied = true
+    local last = ctx.sharesWindow and V.pendingLootSessionFinalize
+    if last and last.lootOpenSerial == pending.lootOpenSerial then
+        while last.next do last = last.next end
+        last.next = pending
+    else
+        V.pendingLootSessionFinalize = pending
+        RT.pendingLootSessionFinalize = pending
     end
-    RT.pendingLootSessionFinalize = V.pendingLootSessionFinalize
-    if ctx.matchedNpcID then
-        Fns.MarkLockoutLootTouched(ctx.matchedNpcID)
-        Fns.CancelLockoutQuestFallbackForNpc(ctx.matchedNpcID)
-    end
-    if ctx.slotBossNpcID then
-        Fns.MarkLockoutLootTouched(ctx.slotBossNpcID)
-    end
+    pending.earlyMissApplied = Fns.ApplyEarlyLootAttemptIncrement(ctx)
+    Fns.MarkLockoutLootTouched(ctx.matchedNpcID)
+    Fns.MarkLockoutLootTouched(ctx.slotBossNpcID)
 end
 
-function Fns.FinalizeDeferredLootSessionOutcome(self)
-    local pending = V.pendingLootSessionFinalize
-    if not pending then return end
-    V.pendingLootSessionFinalize = nil
-    RT.pendingLootSessionFinalize = nil
-
+local function FinalizeOneDeferredLoot(self, pending)
     local kind = pending.kind or "npc"
     -- Slot data is only evidence for the window the session was staged in. Reading a later window's
     -- slots could mark a drop "found" that was never seen here and wrongly reset its try counter.
@@ -341,16 +321,8 @@ function Fns.FinalizeDeferredLootSessionOutcome(self)
     end
 
     local matchedNpcID = pending.matchedNpcID
-    -- IsLockoutDuplicate LATCHES: the first observation of a flagged quest marks the period as used
-    -- and returns false, every later call returns true. ApplyEarlyLootAttemptIncrement already
-    -- consumed that first observation at LOOT_OPENED (that is what earlyMissApplied records), so
-    -- asking again here reports a duplicate for the very kill we just counted -- and the isLockoutSkip
-    -- branch in ApplyNpcLootOutcomes then printed "Skipped: daily/weekly lockout" INSTEAD of calling
-    -- EmitEarlyMissIncrementAnnounce. Every Undermine daily/weekly rare incremented in silence.
-    local isLockoutSkip = false
-    if not earlyMissApplied and matchedNpcID then
-        isLockoutSkip = Fns.IsLockoutDuplicate(matchedNpcID) == true
-    end
+    -- An early miss already committed THIS kill's lockout period, so asking now would call it a repeat.
+    local isLockoutSkip = not earlyMissApplied and Fns.IsLockoutDuplicate(matchedNpcID)
     Fns.ApplyNpcLootOutcomes(self, {
         trackable = pending.trackable,
         found = found,
@@ -363,7 +335,19 @@ function Fns.FinalizeDeferredLootSessionOutcome(self)
         isLockoutSkip = isLockoutSkip,
         baselineTryCounts = baseline,
         earlyMissApplied = earlyMissApplied,
+        isZone = pending.isZone,
+        announced = pending.announced,
     })
+end
+
+function Fns.FinalizeDeferredLootSessionOutcome(self)
+    local pending = V.pendingLootSessionFinalize
+    V.pendingLootSessionFinalize = nil
+    RT.pendingLootSessionFinalize = nil
+    while pending do
+        FinalizeOneDeferredLoot(self, pending)
+        pending = pending.next
+    end
 end
 
 function Fns.ApplyNpcLootOutcomes(self, opts)
@@ -395,14 +379,14 @@ function Fns.ApplyNpcLootOutcomes(self, opts)
 
     for i = 1, #trackable do
         local drop = trackable[i]
-        if drop.repeatable and found[drop.itemID] then
+        if found[drop.itemID] and Fns.IsDropRepeatable(drop) then
             local tcType, tryKey = Fns.GetTryCountTypeAndKey(drop)
             if tryKey and not Fns.IsObtainOutcomeApplied(tcType, tryKey, drop) then
                 Fns.MarkDropObtainedThisKill(tcType, tryKey, drop)
                 local preResetCount = preResetForDrop(drop)
                 local didReset = Fns.ShouldResetOnObtain(tcType, tryKey, drop)
                 if didReset then
-                    WarbandNexus:ResetTryCount(tcType, tryKey)
+                    Fns.ResetTryCountOnObtain(tcType, tryKey)
                 end
                 if drop.type == "item" then
                     V.lastTryCountSourceKey = "item_" .. tostring(drop.itemID)
@@ -437,8 +421,8 @@ function Fns.ApplyNpcLootOutcomes(self, opts)
 
     for i = 1, #trackable do
         local drop = trackable[i]
-        if not drop.repeatable and found[drop.itemID] then
-            if drop.type == "item" then Fns.MarkItemObtained(drop.itemID) end
+        if found[drop.itemID] and not Fns.IsDropRepeatable(drop) then
+            Fns.LatchDropObtained(drop)
             local tcType, tryKey = Fns.GetTryCountTypeAndKey(drop)
             if tryKey and not Fns.IsObtainOutcomeApplied(tcType, tryKey, drop) then
                 Fns.MarkDropObtainedThisKill(tcType, tryKey, drop)
@@ -465,7 +449,7 @@ function Fns.ApplyNpcLootOutcomes(self, opts)
 
     for i = 1, #trackable do
         local drop = trackable[i]
-        if not drop.repeatable and drop.type ~= "item" and not found[drop.itemID] then
+        if drop.type ~= "item" and not found[drop.itemID] and not Fns.IsDropRepeatable(drop) then
             local tryKey = Fns.GetTryCountKey(drop)
             if tryKey then
                 local currentCount = preResetForDrop(drop)
@@ -490,9 +474,11 @@ function Fns.ApplyNpcLootOutcomes(self, opts)
         end
         return
     end
+    -- Also for a find with no miss beside it, which never reaches NotifyLootTryOutcomeCommitted.
+    Fns.CommitLockoutAttempt(matchedNpcID)
 
     if earlyMissApplied then
-        Fns.EmitEarlyMissIncrementAnnounce(trackable, found, baselineTryCounts)
+        Fns.EmitEarlyMissIncrementAnnounce(trackable, found, baselineTryCounts, opts.announced)
         Fns.MarkLootSourceGuidsProcessed(dedupGUID, allSourceGUIDs, nil)
         return
     end
@@ -504,41 +490,35 @@ function Fns.ApplyNpcLootOutcomes(self, opts)
             dropsToIncrement[#dropsToIncrement + 1] = d
         end
     end
-    -- The lootless fallback already counted this kill; obtain detection above still ran.
-    if matchedNpcID and Fns.ConsumeLootlessMissForNpc(matchedNpcID) then
+    -- This boss kill already has its attempt; obtain detection above still ran.
+    if Fns.IsBossKillCounted(matchedNpcID, lastMatchedObjectID, dedupGUID) then
         dropsToIncrement = {}
     end
 
     local now = GetTime()
     local farmCorpseMult = Fns.ComputeFarmCorpseMultiplier(drops, matchedNpcID, matchedEncounterID,
-        lastMatchedObjectID, allSourceGUIDs, dropsToIncrement)
+        lastMatchedObjectID, allSourceGUIDs, dropsToIncrement, opts.isZone)
 
     local tryCountSourceKey = Fns.BuildTryCountSourceKey(matchedEncounterID, matchedNpcID, lastMatchedObjectID, dedupGUID)
     local encounterDedupTtl = 15
     if #dropsToIncrement > 0 and tryCountSourceKey
         and V.lastTryCountSourceKey == tryCountSourceKey and (now - V.lastTryCountSourceTime) < encounterDedupTtl then
         local statBackedOnly = {}
-        local statIds = drops and drops.statisticIds
         for i = 1, #dropsToIncrement do
             local drop = dropsToIncrement[i]
-            if Fns.ShouldUseStatisticsOnlyMiss({ drop }, statIds) then
+            if Fns.IsMissOwnedByStatistics(drop) then
                 statBackedOnly[#statBackedOnly + 1] = drop
             end
         end
         dropsToIncrement = statBackedOnly
     end
 
-    local mergeFp = nil
-    local openWorldFarm = matchedNpcID and not matchedEncounterID and not lastMatchedObjectID
-    local statNoStats = not (drops and Fns.NpcEntryHasStatisticIds(drops))
-    if openWorldFarm and statNoStats and #dropsToIncrement > 0 and #allSourceGUIDs > 0 then
-        mergeFp = tostring(matchedNpcID) .. "\1" .. Fns.BuildSortedSourceFingerprint(allSourceGUIDs)
-        local tMerge = mergedLootTryCountedAt[mergeFp]
-        if tMerge and (now - tMerge) < MERGED_LOOT_TRY_DEDUP_TTL then
-            dropsToIncrement = {}
-            farmCorpseMult = 1
-            mergeFp = nil
-        end
+    local mergeFp = #dropsToIncrement > 0 and Fns.BuildMergeFingerprint(opts)
+    local tMerge = mergeFp and mergedLootTryCountedAt[mergeFp]
+    if tMerge and (now - tMerge) < MERGED_LOOT_TRY_DEDUP_TTL then
+        dropsToIncrement = {}
+        farmCorpseMult = 1
+        mergeFp = nil
     end
 
     local willIncrementMisses = #dropsToIncrement > 0
@@ -551,11 +531,10 @@ function Fns.ApplyNpcLootOutcomes(self, opts)
         V.lastTryCountLootSourceGUID = nil
     end
 
-    local statIds = drops and drops.statisticIds or nil
     local lootMiss = {}
     for i = 1, #dropsToIncrement do
         local drop = dropsToIncrement[i]
-        if not Fns.ShouldUseStatisticsOnlyMiss({ drop }, statIds) then
+        if not Fns.IsMissOwnedByStatistics(drop) then
             lootMiss[#lootMiss + 1] = drop
         end
     end
@@ -569,8 +548,8 @@ function Fns.ApplyNpcLootOutcomes(self, opts)
     end
     Fns.TryCounterLootDebugDropLines(self, "NPC", dropsToIncrement, farmCorpseMult)
     if #dropsToIncrement > 0 then
-        Fns.ProcessMissedDrops(dropsToIncrement, statIds, { attemptTimes = farmCorpseMult })
-        Fns.NotifyLootTryOutcomeCommitted(tryCountSourceKey, matchedNpcID)
+        Fns.ProcessMissedDrops(dropsToIncrement, { attemptTimes = farmCorpseMult })
+        Fns.NotifyLootTryOutcomeCommitted(tryCountSourceKey, matchedNpcID, lastMatchedObjectID)
         if Fns.MarkLootAttemptCountedForGuids then
             Fns.MarkLootAttemptCountedForGuids(dedupGUID, allSourceGUIDs)
         end
@@ -600,7 +579,7 @@ function Fns.ApplyFishingLootOutcomes(self, opts)
 
     for i = 1, #trackable do
         local drop = trackable[i]
-        if found[drop.itemID] and drop.repeatable then
+        if found[drop.itemID] and Fns.IsDropRepeatable(drop) then
             local tcType, tryKey = Fns.GetTryCountTypeAndKey(drop)
             -- Deliberately NOT gated on IsObtainOutcomeApplied: that mark is a plain 45s TTL
             -- on (type, key) with no cast identity, and fishing casts are ~5-10s apart, so a
@@ -611,7 +590,7 @@ function Fns.ApplyFishingLootOutcomes(self, opts)
                 local preResetCount = preResetForDrop(drop)
                 local didReset = Fns.ShouldResetOnObtain(tcType, tryKey, drop)
                 if didReset then
-                    WarbandNexus:ResetTryCount(tcType, tryKey)
+                    Fns.ResetTryCountOnObtain(tcType, tryKey)
                 end
                 if drop.type == "item" then
                     V.lastTryCountSourceKey = "item_" .. tostring(drop.itemID)
@@ -636,8 +615,8 @@ function Fns.ApplyFishingLootOutcomes(self, opts)
                     preResetTryCount = preResetCount, fromTryCounter = true,
                 }, drop.itemID)
             end
-        elseif found[drop.itemID] and not drop.repeatable then
-            if drop.type == "item" then Fns.MarkItemObtained(drop.itemID) end
+        elseif found[drop.itemID] then
+            Fns.LatchDropObtained(drop)
             local tcType, tryKey = Fns.GetTryCountTypeAndKey(drop)
             -- One-time catch: a second obtain for the same key is never legitimate, so the
             -- obtain-once guard the NPC / container / slot-boss routes carry applies cleanly
@@ -682,7 +661,7 @@ function Fns.ApplyFishingLootOutcomes(self, opts)
     elseif #missed > 0 then
         V.lastTryCountSourceKey = "fishing_open"
         V.lastTryCountSourceTime = GetTime()
-        Fns.ProcessMissedDrops(missed, nil)
+        Fns.ProcessMissedDrops(missed)
     end
 end
 
@@ -712,7 +691,7 @@ function Fns.ApplyContainerLootOutcomes(self, opts)
     for i = 1, #trackable do
         local drop = trackable[i]
         if found[drop.itemID] then
-            if not drop.repeatable and drop.type == "item" then Fns.MarkItemObtained(drop.itemID) end
+            Fns.LatchDropObtained(drop)
             local tcType, tryKey = Fns.GetTryCountTypeAndKey(drop)
             -- Same guard as the NPC path: the CHAT_MSG_LOOT container path may already have announced
             -- and reset this obtain, and a second pass would print a contradictory count.
@@ -725,7 +704,7 @@ function Fns.ApplyContainerLootOutcomes(self, opts)
                 local preResetCount = preResetForDrop(drop)
                 local didReset = Fns.ShouldResetOnObtain(tcType, tryKey, drop)
                 if didReset then
-                    WarbandNexus:ResetTryCount(tcType, tryKey)
+                    Fns.ResetTryCountOnObtain(tcType, tryKey)
                 end
                 if drop.type == "item" then
                     V.lastTryCountSourceKey = "item_" .. tostring(drop.itemID)
@@ -745,7 +724,7 @@ function Fns.ApplyContainerLootOutcomes(self, opts)
                 local itemName, _, _, _, _, _, _, _, _, itemIcon
                 if GetItemInfoFn then itemName, _, _, _, _, _, _, _, _, itemIcon = GetItemInfoFn(drop.itemID) end
                 SendTryCounterCollectibleObtained(WarbandNexus, {
-                    type = tcType,
+                    type = drop.type,
                     id = (drop.type == "item") and drop.itemID or tryKey,
                     name = itemName or drop.name or "Unknown", icon = itemIcon,
                     preResetTryCount = preResetCount, fromTryCounter = true,
@@ -762,7 +741,7 @@ function Fns.ApplyContainerLootOutcomes(self, opts)
     if earlyMissApplied then
         Fns.EmitEarlyMissIncrementAnnounce(trackable, found, baselineTryCounts)
     else
-        Fns.ProcessMissedDrops(missed, nil, { sync = true })
+        Fns.ProcessMissedDrops(missed, { sync = true })
     end
 end
 
@@ -785,6 +764,7 @@ function Fns.ApplySlotBossLootOutcomes(self, opts)
     end
 
     if anyFound then
+        Fns.CommitLockoutAttempt(slotBossNpcID)
         Fns.ClearEncounterRecentKillsForNpcId(slotBossNpcID)
         if baselineTryCounts then
             Fns.ApplyBossSlotOutcomeFoundHandlers(trackable, found, drops, baselineTryCounts)
@@ -821,15 +801,12 @@ function Fns.ApplySlotBossLootOutcomes(self, opts)
         return
     end
 
-    -- Per drop, not per array: ShouldUseStatisticsOnlyMiss is true as soon as ANY drop
-    -- resolves stat ids, so a boss row mixing stat-backed and plain drops suppressed every
-    -- miss here — the plain ones have no statistic to seed from either, so they vanished.
-    -- ApplyNpcLootOutcomes already filters one drop at a time; this mirrors it.
-    local slotStatIds = drops and drops.statisticIds or nil
+    -- Per drop: a boss row can mix stat-backed and plain drops, and the plain ones have no
+    -- statistic to seed from, so only the former leave their miss to the statistic sync.
     local lootMiss = {}
     for mi = 1, #missed do
         local d = missed[mi]
-        if not Fns.ShouldUseStatisticsOnlyMiss({ d }, slotStatIds) then
+        if not Fns.IsMissOwnedByStatistics(d) then
             lootMiss[#lootMiss + 1] = d
         end
     end
@@ -849,7 +826,7 @@ function Fns.ApplySlotBossLootOutcomes(self, opts)
 
     Fns.ClearEncounterRecentKillsForNpcId(slotBossNpcID)
     Fns.TryCounterLootDebugDropLines(self, "SlotOutcome", missed, 1)
-    Fns.ProcessMissedDrops(missed, drops and drops.statisticIds, { attemptTimes = 1 })
+    Fns.ProcessMissedDrops(missed, { attemptTimes = 1 })
     V.lastTryCountSourceKey = slotOutcomeSourceKey
     V.lastTryCountSourceTime = now
     V.lastTryCountLootSourceGUID = allSourceGUIDs[1]
@@ -889,10 +866,12 @@ end
 
 function Fns.TryMarkSessionObtainFromChatItem(itemID)
     if not itemID then return false end
-    local pending = V.pendingLootSessionFinalize
-    if not pending or not pending.trackable then return false end
-    local matched, drop = Fns.SessionTrackableContainsItemID(pending.trackable, itemID)
-    if not matched or not drop then return false end
+    local pending, drop = V.pendingLootSessionFinalize, nil
+    while pending and not drop do
+        local _, match = Fns.SessionTrackableContainsItemID(pending.trackable, itemID)
+        pending, drop = pending.next, match
+    end
+    if not drop then return false end
     local tcType, tryKey = Fns.GetTryCountTypeAndKey(drop)
     if not tryKey then return false end
     Fns.MarkDropObtainedThisKill(tcType, tryKey, drop)

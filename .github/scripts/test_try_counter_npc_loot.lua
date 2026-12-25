@@ -26,7 +26,7 @@ local function check(cond, msg)
     end
 end
 
--- Goldenmane's Reins: repeatable world-rare farm mount, no lockout quest, no statisticIds,
+-- Goldenmane's Reins: world farm mount, no lockout quest, no statisticIds,
 -- so it is eligible for the plain loot-window path (BuildTryCounterNpcEligible).
 local NPC, ITEM = 137202, 163573
 

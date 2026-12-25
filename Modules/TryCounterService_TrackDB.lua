@@ -12,11 +12,10 @@ local TC = ns.TryCounter or {}
 local Fns = TC.Fns
 local RT = TC.Runtime
 
-assert(Fns and RT and RT.pendingPreResetCounts and RT.repeatableCache, "TryCounterService_TrackDB: load TryCounterService.lua first")
+assert(Fns and RT and RT.pendingPreResetCounts, "TryCounterService_TrackDB: load TryCounterService.lua first")
 
 -- Owned by TryCounterService.lua (separate chunk); shared through the Runtime table.
 local pendingPreResetCounts = RT.pendingPreResetCounts
-local repeatableCache = RT.repeatableCache
 
 local VALID_TYPES = TC.VALID_TYPES or { mount = true, pet = true, toy = true, illusion = true, item = true }
 local strsplit = strsplit
@@ -70,8 +69,10 @@ function WarbandNexus:OnTryCounterCollectibleObtained(event, data)
         pendingPreResetCounts[cacheKey] = nil
     end
 
-    -- Check if this is a repeatable collectible -> reset try count instead of freezing
+    -- Check if this is a repeatable collectible -> reset try count instead of freezing.
+    -- Not when the loot already did it: learning that copy later must keep the attempts made since.
     if WarbandNexus:IsRepeatableCollectible(data.type, data.id) then
+        if data.fromTryCounter or Fns.WasResetByLoot(data.type, data.id) then return end
         if data.preResetTryCount == nil then
             data.preResetTryCount = WarbandNexus:GetTryCount(data.type, data.id)
         end
@@ -181,27 +182,7 @@ function Fns.MergeTrackDB()
                         if not RT.npcDropDB[npcID] then
                             RT.npcDropDB[npcID] = {}
                         end
-                        local existing = RT.npcDropDB[npcID]
-                        local existingByItemID = {}
-                        for j = 1, #existing do
-                            local ex = existing[j]
-                            if ex and ex.itemID then
-                                existingByItemID[ex.itemID] = true
-                            end
-                        end
-                        for i = 1, #drops do
-                            local drop = drops[i]
-                            if drop and drop.itemID then
-                                if not existingByItemID[drop.itemID] then
-                                    existing[#existing + 1] = drop
-                                    existingByItemID[drop.itemID] = true
-                                end
-                            end
-                        end
-                        -- Copy statisticIds from custom entry if present
-                        if drops.statisticIds and not existing.statisticIds then
-                            existing.statisticIds = drops.statisticIds
-                        end
+                        Fns.MergeCustomDrops(RT.npcDropDB[npcID], drops)
                     end
                 end
             end
@@ -215,23 +196,7 @@ function Fns.MergeTrackDB()
                         if not RT.objectDropDB[objectID] then
                             RT.objectDropDB[objectID] = {}
                         end
-                        local existing = RT.objectDropDB[objectID]
-                        local existingByItemID = {}
-                        for j = 1, #existing do
-                            local ex = existing[j]
-                            if ex and ex.itemID then
-                                existingByItemID[ex.itemID] = true
-                            end
-                        end
-                        for i = 1, #drops do
-                            local drop = drops[i]
-                            if drop and drop.itemID then
-                                if not existingByItemID[drop.itemID] then
-                                    existing[#existing + 1] = drop
-                                    existingByItemID[drop.itemID] = true
-                                end
-                            end
-                        end
+                        Fns.MergeCustomDrops(RT.objectDropDB[objectID], drops)
                     end
                 end
             end
@@ -270,7 +235,6 @@ function Fns.MergeTrackDB()
                                 copy[#copy + 1] = d
                             end
                         end
-                        if drops.statisticIds then copy.statisticIds = drops.statisticIds end
                         if #copy > 0 then RT.encounterDropDB[encID] = copy end
                     end
                 end
@@ -360,12 +324,8 @@ function WarbandNexus:AddCustomDrop(sourceType, sourceID, drop, statIds)
         itemID = drop.itemID,
         name = drop.name or ("Item " .. drop.itemID),
         repeatable = drop.repeatable or nil,
+        statisticIds = statIds and #statIds > 0 and statIds or nil,
     }
-
-    -- Attach statisticIds if provided
-    if statIds and #statIds > 0 then
-        existing.statisticIds = statIds
-    end
 
     -- Rebuild runtime DB to pick up the new entry
     self:RebuildTrackDB()
@@ -467,8 +427,8 @@ function WarbandNexus:SetBuiltinRepeatable(collectibleType, itemID, repeatable)
     local key = collectibleType .. ":" .. tostring(itemID)
     trackDB.repeatableOverrides[key] = repeatable
 
-    -- Clear cache so IsRepeatableCollectible picks up the new value
-    wipe(repeatableCache)
+    -- The repeatable indices carry the override, so build them again.
+    self:RebuildTrackDB()
 end
 
 --- Get the current repeatable override for a collectible, or nil if no override.

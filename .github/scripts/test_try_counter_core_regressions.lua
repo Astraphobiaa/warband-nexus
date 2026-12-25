@@ -3,9 +3,8 @@
     Try Counter core regressions found by the 2026-10-09 audit, driven through the REAL shipped files.
 
       1. File-scope state assigned above its `local` declaration leaked to _G and left the real local
-         untouched (discoveryPendingTime, reverseIndicesBuilt, `_`).
-      2. Lockout-quest auto-discovery never learned anything: the pending timestamp it compared was a
-         different variable from the one ScheduleLockoutDiscovery wrote.
+         untouched (reverseIndicesBuilt, `_`).
+      2. Lockout-quest auto-discovery is gone: an ordinary quest must never lock a farmable NPC.
       3. RT.chatLootItemToNpc stayed bound to the empty load-time table, so CHAT_MSG_LOOT Path 2
          (direct loot, no loot window) never matched.
       4. Path 2 revived must not count without proof the NPC died.
@@ -40,9 +39,7 @@ end
 
 print("phase 1: no file-scope state leaks to _G")
 Fns.EnsureTryCounterRuntimeDbLoaded()
-Fns.ScheduleLockoutDiscovery(424243)
 Fns.IsMountLearnedByItemSpell(276549)
-check(rawget(_G, "discoveryPendingTime") == nil, "discoveryPendingTime stays local")
 check(rawget(_G, "reverseIndicesBuilt") == nil, "reverseIndicesBuilt stays local")
 check(rawget(_G, "_") == nil, "global _ untouched")
 
@@ -57,6 +54,8 @@ local TRY_COUNTER_FILES = {
     "Modules/TryCounterService_LootSession.lua", "Modules/TryCounterService_Outcomes.lua",
     "Modules/TryCounterService_Lockout.lua", "Modules/TryCounterService_Difficulty.lua",
     "Modules/TryCounterService_Instance.lua", "Modules/TryCounterService_TrackDB.lua",
+    "Modules/TryCounterService_Eligibility.lua", "Modules/TryCounterService_KillRecord.lua",
+    "Modules/TryCounterService_LootSources.lua", "Modules/TryCounterService_Containers.lua",
 }
 local function ListGlobalWrites(path)
     local out, pattern = "", "SETGLOBAL.-; ([%w_]+)"
@@ -87,42 +86,22 @@ for i = 1, #TRY_COUNTER_FILES do
     end
 end
 
-print("phase 2: lockout-quest auto-discovery learns the quest")
-local claimed = Fns.GetClaimedQuestIDs()
-local questID
-for q = 94440, 94480 do
-    if not claimed[q] then questID = q break end
-end
-check(questID ~= nil, "found an unclaimed quest id in a discovery range")
-stub.Advance(30)
-Fns.TakeDiscoverySnapshot()
-Fns.ScheduleLockoutDiscovery(424244)
-stub.SetQuestCompleted(questID, true)
-stub.Advance(2.5)
-local learned = (WN.db.global.discoveredLockoutQuests or {})[424244]
-check(learned == questID, "NPC 424244 learned quest " .. tostring(questID) .. " (got " .. tostring(learned) .. ")")
-
-print("phase 2b: a quest completed before the rare was targeted is never learned as its lockout")
--- Another rare's hidden quest flips between login and this kill. Targeting the tracked rare must
--- re-baseline, or that quest becomes the lone candidate and is persisted as this NPC's lockout.
+print("phase 2: an ordinary quest never becomes a lockout")
+-- Auto-discovery used to adopt any quest that completed near a kill, and the NPC never counted again.
 local rareNpc
 for npcID in pairs(RT.npcDropDB) do
     if npcID > 1000 and RT.tryCounterNpcEligible[npcID] and not RT.lockoutQuestsDB[npcID] then rareNpc = npcID break end
 end
-local strayQuest
-for q = 94440, 94480 do
-    if q ~= questID and not claimed[q] then strayQuest = q break end
-end
-check(rareNpc ~= nil and strayQuest ~= nil, "found a tracked rare without lockout and a stray quest id")
+check(rareNpc ~= nil, "found a tracked NPC without lockout")
 stub.Advance(60)
-stub.SetQuestCompleted(strayQuest, true)
 UNITS.target = "Creature-0-0-0-0-" .. rareNpc .. "-000000000007"
 stub.Fire("PLAYER_TARGET_CHANGED")
 UNITS.target = nil
-Fns.ScheduleLockoutDiscovery(rareNpc)
-stub.Advance(2.5)
-check((WN.db.global.discoveredLockoutQuests or {})[rareNpc] == nil,
-    "stray quest " .. strayQuest .. " not learned for NPC " .. tostring(rareNpc))
+stub.SetQuestCompleted(94441, true)
+stub.Fire("QUEST_LOG_UPDATE")
+stub.Advance(10)
+check(RT.lockoutQuestsDB[rareNpc] == nil, "a quest completed around NPC " .. tostring(rareNpc) .. " is not learned")
+check(WN.db.global.discoveredLockoutQuests == nil, "nothing is saved either")
 
 print("phase 3: chat Path 2 map is the live table")
 local mapped = 0
@@ -138,9 +117,10 @@ local pickItem, pickNpc
 for item, npc in pairs(RT.chatLootItemToNpc) do
     if type(npc) == "number" and not RT.npcIDToEncounterID[npc] and RT.npcDropDB[npc] then
         local d = RT.npcDropDB[npc]
-        if not d.statisticIds and not d.dropDifficulty then
-            for i = 1, #d do
-                if d[i].itemID == item and d[i].type == "mount" and #d > 1 then pickItem, pickNpc = item, npc end
+        for i = 1, #d do
+            if d[i].itemID == item and d[i].type == "mount" and #d > 1
+                and not d[i].statisticIds and not d[i].dropDifficulty then
+                pickItem, pickNpc = item, npc
             end
         end
     end
@@ -503,18 +483,16 @@ for _, mode in ipairs({ "window", "sameframe", "closed" }) do
 end
 check(MergedLoot("window", 1) == 1, "a single corpse is still +1")
 
-print("phase 4k: track-DB rebuilds keep learned lockouts and drop stale negative lookups")
+print("phase 4k: track-DB rebuilds ignore old learned lockouts and drop stale negative lookups")
 WN.db.global.trackDB.custom = WN.db.global.trackDB.custom or { npcs = {}, objects = {} }
 check(WN:IsDropSourceCollectible("toy", 999999) == false, "unknown toy is not a drop source yet (cached false)")
 WN:AddCustomDrop("npc", 123456, { type = "toy", itemID = 999999, name = "Custom Toy" })
 check(RT.npcDropDB[123456] ~= nil, "custom drop merged into npcDropDB")
 check(WN:IsDropSourceCollectible("toy", 999999) == true, "custom toy reads as a drop source after the rebuild")
-WN.db.global.discoveredLockoutQuests = WN.db.global.discoveredLockoutQuests or {}
-WN.db.global.discoveredLockoutQuests[424242] = 88888
-Fns.MergeDiscoveredLockoutQuests()
+WN.db.global.discoveredLockoutQuests = { [424242] = 88888 }
 WN:RemoveCustomDrop("npc", 123456, 999999)
-check(RT.lockoutQuestsDB[424242] == 88888, "learned lockout survives RebuildTrackDB (got "
-    .. tostring(RT.lockoutQuestsDB[424242]) .. ")")
+check(RT.lockoutQuestsDB[424242] == nil, "a lockout learned by an older version is not applied")
+WN.db.global.discoveredLockoutQuests = nil
 local mappedAfter = 0
 for _, v in pairs(RT.chatLootItemToNpc) do if type(v) == "number" then mappedAfter = mappedAfter + 1 end end
 check(mappedAfter > 0, "chat Path 2 map is still the live table after a rebuild")

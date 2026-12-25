@@ -95,7 +95,7 @@ local function InjectCollectibleDropLines(tooltip, drops, npcID)
     tooltip:AddLine(" ")
 
     -- When locked out (already killed this period), show why drops are gray
-    if isLockedOut then
+    if isLockedOut and not (sourceDB.lockoutOnce and sourceDB.lockoutOnce[npcID]) then -- once: no reset to promise
         local lockoutHint = (ns.L and ns.L["TOOLTIP_NO_LOOT_UNTIL_RESET"]) or "No loot until next reset"
         tooltip:AddLine("|cff666666" .. lockoutHint .. "|r", 0.6, 0.6, 0.6)
     end
@@ -240,7 +240,10 @@ local function InjectCollectibleDropLines(tooltip, drops, npcID)
         -- Check repeatable and guaranteed flags
         -- If the DB sets repeatable explicitly (true/false), honor it — do not override with global index
         -- (avoids wrong "Repeatable" UI when another source or stale index disagrees).
+        -- The player's own override comes before both.
+        local tcFns = ns.TryCounter and ns.TryCounter.Fns
         local isRepeatable = drop.repeatable
+        if isRepeatable ~= nil and tcFns then isRepeatable = tcFns.IsDropRepeatable(drop) end
         local isGuaranteed = drop.guaranteed
         if not isGuaranteed and WarbandNexus and WarbandNexus.IsGuaranteedCollectible then
             isGuaranteed = WarbandNexus:IsGuaranteedCollectible(drop.type, collectibleID or drop.itemID)
@@ -248,6 +251,10 @@ local function InjectCollectibleDropLines(tooltip, drops, npcID)
         if isRepeatable == nil and WarbandNexus and WarbandNexus.IsRepeatableCollectible then
             isRepeatable = WarbandNexus:IsRepeatableCollectible(drop.type, collectibleID or drop.itemID)
         end
+
+        -- Nothing left to farm here (every yield, the reflected mount, the quest): the counter stands still.
+        if not collected and tcFns and tcFns.IsDropEndGoalCollected(drop) then collected = true end
+        if collected and isRepeatable and tcFns and tcFns.IsDropSettled(drop) then isRepeatable = false end
 
         -- Try count (do not show for 100% guaranteed drops or when module disabled)
         local tryCount = 0
@@ -280,7 +287,7 @@ local function InjectCollectibleDropLines(tooltip, drops, npcID)
 
         -- Build right-side status text
         -- Collected items: green checkmark prepended to item name, no right text.
-        -- Repeatable items: always show try counter on the right.
+        -- Repeatable items: show try counter on the right while they still count.
         -- Locked out: everything gray.
         local rightText
         -- (showCollectedLine removed — checkmark is inline with item name)

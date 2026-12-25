@@ -10,7 +10,7 @@
     WN_NONUI_UI: `tryCounterFrame` (near RAW EVENT FRAMES) is an AceEvent-only host (`CreateFrame`); owns no Visible UI chrome.
     LuaLS: retain ---@ on WarbandNexus: export surface only; IIFE locals stay comment-only.
     Split (2026-10-22, chunk local budget + 4000-line rule): TryCounterService_Debug / _Import /
-    _LootSession / _Outcomes / _Lockout / _Difficulty / _Instance / _TrackDB load right after this file
+    _LootSession / _Containers / _Outcomes / _Lockout / _Difficulty / _Instance / _TrackDB load right after this file
     and share state through ns.TryCounter.Runtime (RT / RT.vars) + TC.Fns.
 ]]
 
@@ -128,7 +128,6 @@ end
 
 -- Quest-item mounts (Stonevault/Mechagon style): populated by BuildReverseIndices; used by GetQuestStarterMountsForBrowser and GetTryCount fallback
 local questStarterMountToSourceItemID = {}
-local questStarterSourceToStatisticIds = {}  -- sourceItemID -> { statId, ... } for "statistic + local" try count
 local questStarterMountList = {}
 -- Reverse of questStarterMountToSourceItemID: sourceItemID -> array of all mountKeys that map to it.
 -- Built in BuildReverseIndices; updated inline wherever questStarterMountToSourceItemID is written.
@@ -146,10 +145,6 @@ guidObjectIDCache = {}
 local npcDropDB
 local tryCounterNpcEligible
 local objectDropDB
-V.discoveryPendingNpcID = nil
-V.discoveryPendingTime = 0 -- GetTime() when pending was set (ScheduleLockoutDiscovery; read by TryDiscoverLockoutQuest)
-local questLogLockoutDebounceTimer
-local QUEST_LOG_LOCKOUT_DEBOUNCE_SEC = 1.5 -- coalesce QUEST_LOG bursts during flight / zone transitions
 
 -- TryChat / BuildObtainedChat: Modules/TryCounterService_Shared.lua (Fns.* aliases set above).
 
@@ -276,7 +271,8 @@ tryCounterFrame:SetScript("OnEvent", function(_, event, ...)
     -- Module off: these three only feed try counting (lockout quest sweep, loot-source target,
     -- statistic seed index) and had no gate of their own (2026-10-22).
     if (event == "QUEST_LOG_UPDATE" or event == "PLAYER_TARGET_CHANGED" or event == "PLAYER_REGEN_ENABLED")
-        and not Fns.IsTryCounterModuleEnabled() then
+        -- Asked first: this is also where switching the counter on or off is noticed between kills.
+        and not Fns.IsAutoTryCounterEnabled() and not Fns.IsTryCounterModuleEnabled() then
         return
     end
     if event == "LOOT_READY" then
@@ -303,7 +299,8 @@ tryCounterFrame:SetScript("OnEvent", function(_, event, ...)
         addon:OnTryCounterSpellcastChannelStart(event, ...)
     elseif event == "ITEM_LOCK_CHANGED" then
         addon:OnTryCounterItemLockChanged(event, ...)
-    elseif event == "UNIT_SPELLCAST_INTERRUPTED" or event == "UNIT_SPELLCAST_FAILED_QUIET" then
+    elseif event == "UNIT_SPELLCAST_INTERRUPTED" or event == "UNIT_SPELLCAST_FAILED"
+        or event == "UNIT_SPELLCAST_FAILED_QUIET" then
         addon:OnTryCounterSpellcastFailed(event, ...)
     elseif event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" then
         local interactionType = ...
@@ -327,29 +324,12 @@ tryCounterFrame:SetScript("OnEvent", function(_, event, ...)
             if (nid and npcDropDB[nid] and tryCounterNpcEligible[nid]) or (oid and objectDropDB[oid]) then
                 RT.lastLootSourceGUID = guid
                 RT.lastLootSourceTime = GetTime()
-                if nid then Fns.MaybeRefreshDiscoverySnapshotForNpc(nid) end
             end
         else
             RT.lastLootSourceGUID = nil
         end
     elseif event == "QUEST_LOG_UPDATE" then
-        if not (C_Timer and C_Timer.NewTimer) then
-            if V.discoveryPendingNpcID then
-                Fns.TryDiscoverLockoutQuest()
-            end
-            Fns.ProcessKnownLockoutQuestCompletions()
-        else
-            if questLogLockoutDebounceTimer then
-                questLogLockoutDebounceTimer:Cancel()
-            end
-            questLogLockoutDebounceTimer = C_Timer.NewTimer(QUEST_LOG_LOCKOUT_DEBOUNCE_SEC, function()
-                questLogLockoutDebounceTimer = nil
-                if V.discoveryPendingNpcID then
-                    Fns.TryDiscoverLockoutQuest()
-                end
-                Fns.ProcessKnownLockoutQuestCompletions()
-            end)
-        end
+        Fns.RequestLockoutQuestSweep()
     elseif event == "CRITERIA_UPDATE" then
         -- CRITERIA_UPDATE has no payload and fires in bursts during quests/achievements.
         -- Only re-read Statistics for NPCs we recently killed (ENCOUNTER_END marks them).
@@ -685,11 +665,6 @@ function Fns.CopyDropArray(drops)
     for i = 1, #drops do
         copy[i] = drops[i]
     end
-    if drops.statisticIds then copy.statisticIds = drops.statisticIds end
-    if drops.dropDifficulty then copy.dropDifficulty = drops.dropDifficulty end
-    -- FilterDropsByDifficulty reads drops.difficultyIDs; without this the array-level whitelist
-    -- (e.g. npc 214650 raid-only { 16 }) never reaches runtime and M+ kills leak into raid mounts.
-    if drops.difficultyIDs then copy.difficultyIDs = drops.difficultyIDs end
     return copy
 end
 
@@ -790,9 +765,8 @@ function Fns.LoadRuntimeSourceTables()
         npcDropDB[k] = Fns.CopyDropArray(v)
     end
     for k, v in pairs(db.rares or {}) do
-        if not npcDropDB[k] then
-            npcDropDB[k] = Fns.CopyDropArray(v)
-        end
+        npcDropDB[k] = npcDropDB[k] or {}
+        db.MergeDropArray(npcDropDB[k], v)
     end
 
     objectDropDB = {}
@@ -808,10 +782,6 @@ function Fns.LoadRuntimeSourceTables()
     encounterNameToNpcs = Fns.CopyEncounterMap(db.encounterNames or {})
     Fns.AugmentEncounterNameToNpcsFromNpcNameIndex()
     lockoutQuestsDB = Fns.CopyKeyValueMap(db.lockoutQuests or {})
-    -- Learned lockouts live in SavedVariables. Merging them only at the end of Init lost them on every
-    -- RebuildTrackDB (custom drop add/remove, builtin toggle) and ran after MergeTrackDB had already
-    -- built NPC eligibility without them.
-    if Fns.MergeDiscoveredLockoutQuests then Fns.MergeDiscoveredLockoutQuests() end
 
     wipe(instanceBossSlotOutcomeRules)
     local slotRules = db.instanceBossSlotOutcomeRules
@@ -894,18 +864,11 @@ function Fns.BuildTryCounterNpcEligible()
     for npcID, drops in pairs(npcDropDB) do
         if TRY_COUNTER_SHARED_TRASH_NPC[npcID] then
             -- excluded
-        elseif drops.statisticIds and #drops.statisticIds > 0 then
-            tryCounterNpcEligible[npcID] = true
-        elseif drops.dropDifficulty then
-            tryCounterNpcEligible[npcID] = true
         elseif lockoutQuestsDB and lockoutQuestsDB[npcID] then
             tryCounterNpcEligible[npcID] = true
         else
-            -- World / zone farm mounts and collectibles: repeatable, dropDifficulty, or mount/pet/toy
-            -- even when lacking statisticIds. They must drive loot-window try counts.
             for i = 1, #drops do
-                local d = drops[i]
-                if type(d) == "table" and (d.dropDifficulty or d.repeatable or d.type == "mount" or d.type == "pet" or d.type == "toy") then
+                if Fns.DropMakesNpcEligible(drops[i]) then
                     tryCounterNpcEligible[npcID] = true
                     break
                 end
@@ -925,9 +888,9 @@ end
 -- Keys: [type .. "\0" .. itemID] = true
 -- These replace the old O(N) full-DB-scan approach in Is*Collectible().
 local guaranteedIndex = {}    -- drop.guaranteed == true
-local repeatableIndex = {}    -- drop.repeatable == true
+local repeatableIndex = {}    -- Fns.IsDropRepeatable (row + player override; SetBuiltinRepeatable rebuilds)
 local dropSourceIndex = {}    -- any drop entry (exists in DB at all)
-local dropDifficultyIndex = {} -- drop/NPC dropDifficulty string (e.g. "Mythic", "25H", "Heroic")
+local dropDifficultyIndex = {} -- drop.dropDifficulty string (e.g. "Mythic", "25H", "Heroic")
 local repeatableItemDrops = {} -- [itemID] = drop for "item" type repeatable (reset + notify when received via CHAT_MSG_LOOT if loot window was cleared by autoLoot)
 
 -- REVERSE INDEX BUILDER
@@ -936,20 +899,10 @@ local repeatableItemDrops = {} -- [itemID] = drop for "item" type repeatable (re
 -- type+itemID. This eliminates the O(N) full-DB scans that previously
 -- ran on every cache-miss call to Is*Collectible().
 
--- Item drops whose collectible yield lags behind the loot itself: the Nether-Warped Egg
--- incubates for 7 days, so C_MountJournal keeps reporting the mount as uncollected and the
--- ONLY thing that can stop the counter is the `obtained` latch. Filled by IndexDrop, drained
--- by ReconcileObtainedFromInventory. See github issue #76.
-Fns.delayedYieldItemIDs = {}
-
-function Fns.IndexDrop(drop, npcDifficulty, hasStatistics)
-    if not drop or not drop.type or not drop.itemID then return end
+function Fns.IndexDrop(drop)
+    if not drop or not drop.type or not drop.itemID or drop.pickpocket then return end
 
     local itemKey = drop.type .. "\0" .. tostring(drop.itemID)
-
-    if drop.type == "item" and not drop.repeatable and drop.yields and #drop.yields > 0 then
-        Fns.delayedYieldItemIDs[drop.itemID] = true
-    end
 
     -- Every entry in the DB is a drop source
     dropSourceIndex[itemKey] = true
@@ -957,15 +910,15 @@ function Fns.IndexDrop(drop, npcDifficulty, hasStatistics)
     if drop.guaranteed then
         guaranteedIndex[itemKey] = true
     end
-    if drop.repeatable then
+    if Fns.IsDropRepeatable(drop) then
         repeatableIndex[itemKey] = true
         if drop.type == "item" and drop.itemID then
             repeatableItemDrops[drop.itemID] = drop
         end
     end
 
-    -- dropDifficulty: item-level > NPC-level > "All Difficulties" (if NPC has statisticIds)
-    local difficulty = drop.dropDifficulty or npcDifficulty
+    -- Ungated drop of a statistic-backed boss: "All Difficulties"
+    local difficulty = drop.dropDifficulty
     if difficulty then
         local existing = dropDifficultyIndex[itemKey]
         if existing == false then
@@ -975,7 +928,7 @@ function Fns.IndexDrop(drop, npcDifficulty, hasStatistics)
         else
             dropDifficultyIndex[itemKey] = false -- multiple gates; GetDropDifficulty returns nil
         end
-    elseif hasStatistics then
+    elseif Fns.DropHasStatisticIds(drop) then
         local existing = dropDifficultyIndex[itemKey]
         if existing == nil then
             dropDifficultyIndex[itemKey] = "All Difficulties"
@@ -1012,18 +965,13 @@ end
 
 function Fns.IndexDropArray(drops)
     if not drops then return end
-    local npcDifficulty = drops.dropDifficulty  -- NPC-level difficulty (e.g. "Mythic")
-    local hasStatistics = drops.statisticIds and #drops.statisticIds > 0
     for i = 1, #drops do
-        Fns.IndexDrop(drops[i], npcDifficulty, hasStatistics)
+        Fns.IndexDrop(drops[i])
     end
 end
 
 function Fns.BuildReverseIndices()
     if reverseIndicesBuilt then return end
-
-    -- Wiped here, not with the other indices further down: IndexDropArray below fills it.
-    wipe(Fns.delayedYieldItemIDs)
 
     -- Flat sources: [key] = { { type, itemID, name }, ... }
     for _, drops in pairs(npcDropDB) do Fns.IndexDropArray(drops) end
@@ -1054,18 +1002,13 @@ function Fns.BuildReverseIndices()
     -- Quest-item -> mount mapping: so GetTryCount("mount", id) can fall back to item try count
     -- Plan cards use mountID (journal); we store count on item. Map both mountID and mount itemID to source item.
     questStarterMountToSourceItemID = {}
-    questStarterSourceToStatisticIds = {}
     for i = #questStarterMountList, 1, -1 do questStarterMountList[i] = nil end
     local seenMountItemID = {}
     local function IndexQuestStarterMounts(drops)
         if not drops then return end
-        local statIds = drops.statisticIds
         for i = 1, #drops do
             local drop = drops[i]
             if drop and drop.questStarters and drop.itemID then
-                if statIds and #statIds > 0 then
-                    questStarterSourceToStatisticIds[drop.itemID] = statIds
-                end
                 for j = 1, #drop.questStarters do
                     local qs = drop.questStarters[j]
                     if qs and qs.type == "mount" and qs.itemID then
@@ -1379,13 +1322,13 @@ function Fns.EnsureDB()
             WarbandNexus.db.global.tryCounts[t] = {}
         end
     end
-    if not WarbandNexus.db.global.tryCounts.obtained then
-        WarbandNexus.db.global.tryCounts.obtained = {}
-    end
+    local tc0 = WarbandNexus.db.global.tryCounts
+    tc0.obtained = tc0.obtained or {}       -- [itemID] = true found / false un-marked by the player
+    tc0.obtainedBy = tc0.obtainedBy or {}   -- [itemID] = who looted it (Fns.LatchDropObtained)
+    tc0.lootResets = tc0.lootResets or {}   -- ["type:key"] = true (Fns.ResetTryCountOnObtain)
     if not WarbandNexus.db.global.tryCounterCountedGuids then
         WarbandNexus.db.global.tryCounterCountedGuids = {}
     end
-    local tc0 = WarbandNexus.db.global.tryCounts
     local oldSeedKey = "r" .. "arityMountsOneTimeSeedComplete"
     if tc0.legacyMountTrackerSeedComplete == nil then
         tc0.legacyMountTrackerSeedComplete = (tc0[oldSeedKey] == true) or false
@@ -1484,51 +1427,6 @@ function Fns.IsItemMarkedObtained(itemID)
     if not WarbandNexus or not WarbandNexus.db or not WarbandNexus.db.global then return false end
     local tc = WarbandNexus.db.global.tryCounts
     return tc and tc.obtained and tc.obtained[itemID] == true
-end
-
----Latch `obtained` for delayed-yield item drops the player already holds.
----The flag is otherwise written only from the live loot routes, and there is no way back:
----if a route misses the catch (fast auto-loot closing the window before the slot scan,
----looted on another character, looted before the addon was installed) the drop keeps
----counting misses forever, because its yield stays uncollected while it incubates.
----Bags + bank + reagent bank + WARBAND bank: the last one matters, an egg parked in the
----warband bank is invisible to the 2-argument GetItemCount form.
----Cheap by construction: the candidate set only holds item drops that declare `yields`,
----and each entry leaves the set the moment it is latched.
-function Fns.ReconcileObtainedFromInventory()
-    if not Fns.EnsureDB() then return end
-    local GetCount = C_Item and C_Item.GetItemCount
-    if not GetCount then return end
-
-    -- Clearing the current key during pairs() is allowed in Lua 5.1; adding is not, and
-    -- nothing here adds.
-    for itemID in pairs(Fns.delayedYieldItemIDs) do
-        -- true  = already latched, nothing to do.
-        -- false = explicitly un-marked by the player (ClearItemObtained). Never re-latch it:
-        --         RebuildTrackDB refills this set from scratch, and the next sweep would
-        --         otherwise undo their decision from the bags.
-        local marker = WarbandNexus.db.global.tryCounts.obtained[itemID]
-        if marker ~= nil then
-            Fns.delayedYieldItemIDs[itemID] = nil
-        else
-            local ok, count = pcall(GetCount, itemID, true, false, true, true)
-            if ok and not (issecretvalue and issecretvalue(count)) and count then
-                count = tonumber(count)
-                if count and count > 0 then
-                    Fns.MarkItemObtained(itemID)
-                    Fns.delayedYieldItemIDs[itemID] = nil
-                end
-            end
-        end
-    end
-end
-
----Throttled entry point for the hot collectible filter.
-function Fns.MaybeReconcileObtainedFromInventory()
-    local now = GetTime()
-    if (now - (RT.lastObtainedReconcile or 0)) < (RT.OBTAINED_RECONCILE_INTERVAL or 10) then return end
-    RT.lastObtainedReconcile = now
-    Fns.ReconcileObtainedFromInventory()
 end
 
 -- PUBLIC API (manual get/set/increment - unchanged from before)
@@ -1783,6 +1681,12 @@ function WarbandNexus:ResetTryCount(collectibleType, id)
     local tc = WarbandNexus.db.global.tryCounts
     local tbl = tc[collectibleType]
     tbl[id] = 0
+    if collectibleType == "mount" and tc.rarityImportBackup then
+        -- The backup only ever raises a count: a restore would bring the old total back.
+        local itemID = WarbandNexus:GetItemIDForCollectible("mount", id)
+        if itemID then tc.rarityImportBackup[itemID] = nil end
+        tc.rarityImportBackup[id] = nil
+    end
 
     local function ZeroOther(t, key)
         if not t or key == nil then return end
@@ -1899,13 +1803,13 @@ end
 ---Clear the obtained marker for a drop item (e.g. if marked by mistake).
 ---Stores `false` rather than nil: the marker is tri-state, and only `== true` counts as
 ---obtained (IsItemMarkedObtained), so nothing downstream changes. `false` additionally
----tells ReconcileObtainedFromInventory to leave the item alone, which nil could not -
----the sweep would re-latch it from the bags the moment the indices were rebuilt.
+---keeps Fns.IsDropAttemptDone from latching it again off the bags, which nil could not.
 ---@param itemID number
 function WarbandNexus:ClearItemObtained(itemID)
     if not itemID or not Fns.EnsureDB() then return end
-    WarbandNexus.db.global.tryCounts.obtained[itemID] = false
-    Fns.delayedYieldItemIDs[itemID] = nil
+    local tc = WarbandNexus.db.global.tryCounts
+    tc.obtained[itemID] = false
+    tc.obtainedBy[itemID] = nil
 end
 
 ---Return quest-starter mounts (e.g. Stonevault Mechsuit) that are not yet collected, for Mounts browser.
@@ -2036,7 +1940,9 @@ function Fns.ResolveCollectibleID(drop)
         -- Returns: name, icon, petType, creatureID, sourceText, description,
         --          isWild, canBattle, isTradeable, isUnique, isObtainable,
         --          _, speciesID
-        if C_PetJournal.GetPetInfoByItemID then
+        if drop.speciesID then
+            id = drop.speciesID
+        elseif C_PetJournal.GetPetInfoByItemID then
             local _, _, _, _, _, _, _, _, _, _, _, _, speciesID = C_PetJournal.GetPetInfoByItemID(drop.itemID)
             id = speciesID
             -- Midnight 12.0: return value may be secret
@@ -2121,9 +2027,6 @@ RT.repeatableItemDrops = repeatableItemDrops
 RT.chatLootItemToNpc = chatLootItemToNpc
 RT.chatLootTrackedItems = chatLootTrackedItems
 RT.chatLootItemUniqueNpc = chatLootItemUniqueNpc
--- Seconds between inventory reconciliation sweeps (Fns.MaybeReconcileObtainedFromInventory).
-RT.OBTAINED_RECONCILE_INTERVAL = 10
-RT.lastObtainedReconcile = 0
 V.isPickpocketing = V.isPickpocketing or false
 V.isProfessionLooting = V.isProfessionLooting or false
 V.lastContainerItemID = V.lastContainerItemID
@@ -2150,7 +2053,6 @@ RT.mergedLootTryCountedAt = mergedLootTryCountedAt
 RT.lockoutAttempted = lockoutAttempted
 RT.guidNpcIDCache = guidNpcIDCache
 RT.guidObjectIDCache = guidObjectIDCache
-RT.repeatableCache = repeatableCache
 RT.fishingDropDB = fishingDropDB
 RT.recentKillByNpcID = recentKillByNpcID
 -- RT.DIFFICULTY_ID_TO_LABELS is bound after the table is defined below (Lua 5.1 forward-ref: the local
@@ -2166,13 +2068,6 @@ end
 
 Fns.StatisticSnapshotStorageKey = StatisticSnapshotStorageKey
 Fns.RegisterQuestStarterMountKey = RegisterQuestStarterMountKey
-
-function Fns.ScheduleLockoutDiscovery(npcID)
-    if not npcID then return end
-    V.discoveryPendingNpcID = npcID
-    V.discoveryPendingTime = GetTime()
-    C_Timer.After(2, Fns.TryDiscoverLockoutQuest)
-end
 
 -- Coalesce WN_PLANS_UPDATED try_count_set (SetTryCount + ProcessMissedDrops) into one UI refresh burst.
 local plansTryCountNotifyTimer = nil
@@ -2321,7 +2216,7 @@ function Fns.ShouldResetOnObtain(collectibleType, tryKey, drop)
     if drop.tryCountReflectsTo then
         return WarbandNexus:IsRepeatableCollectible(collectibleType, tryKey) == true
     end
-    return drop.repeatable == true
+    return Fns.IsDropRepeatable(drop)
 end
 
 -- Session cache for difficulty lookups
@@ -2413,24 +2308,15 @@ function Fns.IsPetLearnedByItemSpell(itemID)
     return Fns.IsMountLearnedByItemSpell(itemID)
 end
 
+---Learned (journal, toy box, or everything the item leads to). A found but unlearned item is not
+---learned: whether it still counts is Fns.IsDropAttemptDone.
 Fns.IsCollectibleCollected = function(drop)
     if not drop then return false end
+    if Fns.IsDropEndGoalCollected(drop) then return true end
 
     local collectibleID = Fns.ResolveCollectibleID(drop)
 
     if drop.type == "item" then
-        -- Delayed-yield drops can sit in bags while their yield is still uncollected, so the
-        -- latch below is the only thing that can stop them. Re-sync it from the inventory
-        -- first; `next` makes this free once every candidate has been latched.
-        if drop.yields and next(Fns.delayedYieldItemIDs) then
-            Fns.MaybeReconcileObtainedFromInventory()
-        end
-
-        -- Short-circuit: if this item was already found in loot and marked as
-        -- obtained (e.g. Nether-Warped Egg fished but mount still hatching),
-        -- skip the yield/API check entirely.
-        if Fns.IsItemMarkedObtained(drop.itemID) then return true end
-
         -- Toys encoded as plain "item" drops (e.g. Talisman of Sargha in the backfill DB) were
         -- never checked against the Toy Box, so they kept counting after being learned.
         -- PlayerHasToy is false for non-toy itemIDs, so this only stops owned toys.
@@ -2441,37 +2327,7 @@ Fns.IsCollectibleCollected = function(drop)
             end
         end
 
-        -- Accumulation items (Crackling Shard, Miscellaneous Mechanica): check if all
-        -- yields (the end-goal mounts/pets they lead to) have been collected.
-        -- If ALL yields are collected, stop tracking — no point farming further.
-        -- This check applies EVEN to repeatable items: once Alunira is collected,
-        -- no need to keep counting Crackling Shard attempts.
-        if drop.yields and #drop.yields > 0 then
-            local allCollected = true
-            for i = 1, #drop.yields do
-                local yield = drop.yields[i]
-                local yieldDrop = { type = yield.type, itemID = yield.itemID, name = yield.name }
-                if not Fns.IsCollectibleCollected(yieldDrop) then
-                    allCollected = false
-                    break  -- At least one yield still missing → keep tracking
-                end
-            end
-            if allCollected then
-                return true  -- All yields collected → treat item as "collected"
-            else
-                return false
-            end
-        end
-        if drop.questStarters and #drop.questStarters > 0 then
-            for i = 1, #drop.questStarters do
-                local qs = drop.questStarters[i]
-                if not Fns.IsCollectibleCollected(qs) then
-                    return false
-                end
-            end
-            return true
-        end
-        return false  -- No yields defined → always trackable
+        return false
     elseif drop.type == "mount" then
         if collectibleID then
             local _, _, _, _, _, _, _, _, _, _, isCollected = C_MountJournal.GetMountInfoByID(collectibleID)
@@ -2633,26 +2489,8 @@ function Fns.EmitTryCounterObtainChatFromCollectibleEvent(addon, data)
     -- count = isDropSource and (failedCount + 1) or failedCount (no +1 when not a listed drop source).
     local preResetForChat = isDropSource and failedCount or math.max(0, failedCount - 1)
     local itemLink = Fns.BuildCollectibleObtainedChatLink(data)
+    Fns.MarkDropObtainedThisKill(data.type, data.id, nil) -- a queued attempt line for it is stale now
     Fns.TryChat(Fns.BuildObtainedChat("TRYCOUNTER_OBTAINED", "Obtained %s!", itemLink, preResetForChat))
-end
-
-function Fns.NpcEntryHasStatisticIds(npcData)
-    if not npcData or type(npcData) ~= "table" then return false end
-    if npcData.statisticIds and #npcData.statisticIds > 0 then return true end
-    for i = 1, #npcData do
-        local d = npcData[i]
-        if type(d) == "table" and d.statisticIds and #d.statisticIds > 0 then
-            return true
-        end
-    end
-    return false
-end
-
-function Fns.ResolveReseedStatIdsForDrop(drop, npcStatIds)
-    if drop and drop.statisticIds and #drop.statisticIds > 0 then
-        return drop.statisticIds
-    end
-    return npcStatIds
 end
 
 function Fns.MarkDropReseeded(tcType, tryKey)
@@ -2679,7 +2517,7 @@ end
 -- is NOT in the loot, consume that pending mark exactly once so the loot pipeline never adds a second
 -- manual +1 for the same kill — no matter how long after the kill the chest is opened. This is the
 -- Sylvanas Mythic double-count: the boss stat counts at kill, then the separate chest GameObject
--- (whose objectDropDB row lacks the boss statisticIds, so ShouldUseStatisticsOnlyMiss cannot see the
+-- (whose objectDropDB row lacks the boss statisticIds, so IsMissOwnedByStatistics cannot see the
 -- backing) counts again on open. Consume-once: the next kill re-sets its own mark, so repeat farms
 -- keep counting; the caller gates this to instances so open-world farms never reach it.
 function Fns.ConsumePendingStatReseed(tcType, tryKey)
@@ -2776,9 +2614,17 @@ end
 --- mark tables, so running /wn tc test mid-farm destroyed the live AoE dedup and the same-kill
 --- obtain marks — the next real loot window could then count twice.
 function Fns.SnapshotTryCounterSelfTestDedupState()
+    Fns.EnsureDB()
+    local tc = WarbandNexus.db.global.tryCounts
     return {
+        -- Probes "find" real sample drops; their latch must not stop a live counter.
+        obtained = CopySelfTestDedupTable(tc.obtained),
+        obtainedBy = CopySelfTestDedupTable(tc.obtainedBy),
+        lootResets = CopySelfTestDedupTable(tc.lootResets),
         processedGUIDs = CopySelfTestDedupTable(processedGUIDs),
         lockoutAttempted = CopySelfTestDedupTable(lockoutAttempted),
+        lockoutCountedUnflagged = CopySelfTestDedupTable(RT.lockoutCountedUnflagged),
+        lockoutLootTouched = CopySelfTestDedupTable(RT.lockoutLootTouched),
         mergedLootTryCountedAt = CopySelfTestDedupTable(mergedLootTryCountedAt),
         dropObtainedThisKill = CopySelfTestDedupTable(dropObtainedThisKill),
         dropObtainedThisKillSerial = CopySelfTestDedupTable(dropObtainedThisKillSerial),
@@ -2797,6 +2643,8 @@ end
 function Fns.ClearTryCounterSelfTestDedupState()
     wipe(processedGUIDs)
     wipe(lockoutAttempted)
+    wipe(RT.lockoutCountedUnflagged)
+    wipe(RT.lockoutLootTouched)
     wipe(mergedLootTryCountedAt)
     -- Persisted set: probes reuse synthetic GUIDs, so without this one probe's committed corpse
     -- suppresses the next probe's increment. Real corpses have unique GUIDs, so this is test
@@ -2821,8 +2669,14 @@ end
 
 function Fns.RestoreTryCounterSelfTestDedupState(snap)
     if not snap then return end
+    local tc = WarbandNexus.db.global.tryCounts
+    RefillSelfTestDedupTable(tc.obtained, snap.obtained)
+    RefillSelfTestDedupTable(tc.obtainedBy, snap.obtainedBy)
+    RefillSelfTestDedupTable(tc.lootResets, snap.lootResets)
     RefillSelfTestDedupTable(processedGUIDs, snap.processedGUIDs)
     RefillSelfTestDedupTable(lockoutAttempted, snap.lockoutAttempted)
+    RefillSelfTestDedupTable(RT.lockoutCountedUnflagged, snap.lockoutCountedUnflagged)
+    RefillSelfTestDedupTable(RT.lockoutLootTouched, snap.lockoutLootTouched)
     RefillSelfTestDedupTable(mergedLootTryCountedAt, snap.mergedLootTryCountedAt)
     RefillSelfTestDedupTable(dropObtainedThisKill, snap.dropObtainedThisKill)
     RefillSelfTestDedupTable(dropObtainedThisKillSerial, snap.dropObtainedThisKillSerial)
@@ -2874,20 +2728,20 @@ function Fns.ProcessEncounterKeyedMiss(encounterID, difficultyID)
         return
     end
     -- Raid/dungeon with a backing statistic: the miss is owned by the statistics sync, exactly as
-    -- on the npc lane (ShouldUseStatisticsOnlyMiss), so the loot-side +1 must not also land.
+    -- on the npc lane (IsMissOwnedByStatistics), so the loot-side +1 must not also land.
     local missed = {}
     for i = 1, #eligible do
         local d = eligible[i]
         if d and not Fns.ShouldSkipMissIncrementForDrop(d)
-            and (d.repeatable or not Fns.IsCollectibleCollected(d))
-            and not Fns.ShouldUseStatisticsOnlyMiss({ d }, entry.statisticIds) then
+            and not Fns.IsDropAttemptDone(d)
+            and not Fns.IsMissOwnedByStatistics(d) then
             missed[#missed + 1] = d
         end
     end
     if #missed == 0 then return end
     V.lastTryCountSourceKey = key
     V.lastTryCountSourceTime = now
-    Fns.ProcessMissedDrops(missed, entry.statisticIds, { attemptTimes = 1 })
+    Fns.ProcessMissedDrops(missed, { attemptTimes = 1 })
 end
 
 ---@param drop table
@@ -3025,25 +2879,29 @@ end
 -- Statistics sync: Modules/TryCounterService_Stats.lua (Fns.*)
 
 
---- Loot path committed a miss increment — cancel ENCOUNTER_END lootless timers; block late LOOT_OPENED dupes.
-function Fns.NotifyLootTryOutcomeCommitted(sourceKey, npcID)
+--- A lane committed a miss increment: settle the boss kill it belongs to; block late LOOT_OPENED dupes.
+---@param objectID number|nil looted chest, which may belong to a boss
+function Fns.NotifyLootTryOutcomeCommitted(sourceKey, npcID, objectID)
     if sourceKey then
         RT.lastLootTryOutcomeCommittedAt = GetTime()
         RT.lastLootTryOutcomeCommittedKey = sourceKey
     end
-    if RT.currentEncounterCache then
-        RT.currentEncounterCache.consumed = true
+    if npcID or objectID then
+        -- Loot of another boss leaves the cached encounter open (a fishing or container commit has no id).
+        local cachedID, ownID = RT.currentEncounterCache.encounterID, npcID and RT.npcIDToEncounterID[npcID]
+        if not cachedID or not ownID or cachedID == ownID then RT.currentEncounterCache.consumed = true end
+        Fns.MarkBossKillCounted(npcID, objectID)
     end
-    if Fns.CancelEncounterLootlessMissFallback then
-        Fns.CancelEncounterLootlessMissFallback()
-    end
+
+    Fns.CommitLockoutAttempt(npcID)
 
     -- Statistics only move when THIS character kills something, so an attributed kill is the one
     -- moment a delta is worth re-reading. ENCOUNTER_END marks instance bosses; open-world rares
     -- never fire it, so mark here too and let the CRITERIA_UPDATE handler re-read just this NPC's
     -- statistic ids. No-op for NPCs without statisticIds.
     local npc = tonumber(npcID)
-    if npc and Fns.MarkNpcForRuntimeStatReseed then
+    local pending = npc and RT.pendingRuntimeStatNpcIds[npc]
+    if npc and not (pending and pending.inInstance) then
         local npcData = RT.npcDropDB and RT.npcDropDB[npc]
         if npcData and Fns.NpcEntryHasStatisticIds and Fns.NpcEntryHasStatisticIds(npcData) then
             Fns.MarkNpcForRuntimeStatReseed(npc, nil)
@@ -3062,7 +2920,9 @@ function Fns.ShouldSkipLateLootOpenedRoute(isFromItem)
     end
     local key = RT.lastLootTryOutcomeCommittedKey or V.lastTryCountSourceKey
     if not key or type(key) ~= "string" then return false end
-    -- encounter_ / inst_slot_ stay unconditional on purpose. The committed GUID for an encounter
+    -- Corpse of another tracked NPC (second boss, a rare after leaving): not a duplicate.
+    if Fns.LootSourcesHaveUncountedNpcOutside(lootSession.sourceGUIDs, key) then return false end
+    -- encounter_ / inst_slot_ otherwise skip on purpose. The committed GUID for an encounter
     -- is the boss CREATURE guid, but the follow-up LOOT_OPENED is often its GameObject chest with
     -- a different guid, so an identity check reads "different source" and lets the chest through
     -- for a second +1 — the Sylvanas-chest double count that ConsumePendingStatReseed also guards.
@@ -3182,11 +3042,16 @@ end
 
 function Fns.EmitTryCounterIncrementAnnounce(incrementAnnounce, immediate)
     if not incrementAnnounce or not next(incrementAnnounce) then return end
+    local queuedAt = GetTime()
     local function emitFn()
-        for _, info in pairs(incrementAnnounce) do
+        for key, info in pairs(incrementAnnounce) do
             local link = info.drop and Fns.GetDropItemLink(info.drop)
             local count = info.finalCount or info.added
-            if link and count and count > 0 then
+            local foundAt = dropObtainedThisKill[key]
+            if foundAt and foundAt >= queuedAt then
+                -- Found while this line waited: "294 attempts" after "You got it after 295" is stale.
+                Fns.TryCounterAnnounceDebug("line dropped: found after it was queued")
+            elseif link and count and count > 0 then
                 local tmpl = (ns.L and ns.L["TRYCOUNTER_INCREMENT_CHAT"]) or "%d attempts for %s"
                 Fns.TryCounterAnnounceDebug("emit line (count=%s)", tostring(count))
                 Fns.TryChat("|cff9370DB[WN-Counter]|r |cffffffff" .. format(tmpl, count, link) .. "|r")
@@ -3206,23 +3071,24 @@ function Fns.EmitTryCounterIncrementAnnounce(incrementAnnounce, immediate)
     end
 end
 
-function Fns.ProcessMissedDrops(drops, statIds, options)
+function Fns.ProcessMissedDrops(drops, options)
     if not drops or #drops == 0 then return end
     if not Fns.EnsureDB() then return end
 
-    -- Drop entries queued before deferred run may now resolve as collected (journal/spell).
-    -- Repeatable farm mounts stay eligible even when owned.
+    -- Drop entries queued before deferred run may now resolve as done (journal/spell/bags).
     -- Same-kill dedup: skip drops already found this kill (dropObtainedThisKill only).
     -- Do not reuse IsDropAlreadyCounted (dropDelayedReseeded) here — that mark is per tryKey and
     -- shared across open-world rares that drop the same mount; filtering on it would break farms.
+    -- Statistic-backed drops in a raid / dungeon are counted by the ENCOUNTER_END statistic sync; the
+    -- other drops of the same boss still take their miss here.
     -- anyBossLane: the caller is Fns.ProcessAnyBossDifficultyMiss, the owner of those items' misses
     -- (ShouldSkipMissIncrementForDrop keeps every other lane off them).
     local anyBossLane = options and options.anyBossLane
     local filtered = {}
     for i = 1, #drops do
         local d = drops[i]
-        if d and not Fns.ShouldSkipMissIncrementForDrop(d, anyBossLane)
-            and (d.repeatable or not Fns.IsCollectibleCollected(d)) then
+        if d and not Fns.IsMissOwnedByStatistics(d) and not Fns.ShouldSkipMissIncrementForDrop(d, anyBossLane)
+            and not Fns.IsDropAttemptDone(d) then
             filtered[#filtered + 1] = d
         end
     end
@@ -3243,6 +3109,7 @@ function Fns.ProcessMissedDrops(drops, statIds, options)
             local tcType, tryKey = Fns.GetTryCountTypeAndKey(d)
             if not (tryKey and Fns.ConsumePendingStatReseed(tcType, tryKey)) then
                 kept[#kept + 1] = d
+                Fns.NoteManualCountForPendingKill(d)
             end
         end
         if #kept == 0 then return end
@@ -3251,19 +3118,6 @@ function Fns.ProcessMissedDrops(drops, statIds, options)
 
     local attemptTimes = options and tonumber(options.attemptTimes) or 1
     if attemptTimes < 1 then attemptTimes = 1 end
-
-    -- Raid/dungeon + statisticIds: miss is owned by ENCOUNTER_END stat sync (loot = found only).
-    if Fns.ShouldUseStatisticsOnlyMiss(drops, statIds) then
-        return
-    end
-
-    local allRepeatableMisses = true
-    for i = 1, #drops do
-        if not drops[i].repeatable then
-            allRepeatableMisses = false
-            break
-        end
-    end
 
     local syncNow = tryCounterSelfTestSyncMiss or (options and options.sync == true)
     local silentAnnounce = options and options.silentAnnounce
@@ -3301,7 +3155,7 @@ function Fns.ProcessMissedDrops(drops, statIds, options)
         local function ProcessManualDrop(drop, mult, fromRecursion)
             mult = tonumber(mult) or attemptTimes
             if mult < 1 then mult = 1 end
-            if drop and drop.repeatable ~= true and Fns.IsCollectibleCollected(drop) then
+            if Fns.IsDropAttemptDone(drop) then
                 return
             end
             if drop and not drop.guaranteed then
@@ -3395,7 +3249,15 @@ end
 function Fns.IsAutoTryCounterEnabled()
     local st = RT.tryCounterSelfTest
     if st and st.bypassAutoGate then return true end
-    return Fns.GetTryCounterDisabledReason() == nil
+    local enabled = Fns.GetTryCounterDisabledReason() == nil
+    -- The settings write the profile directly, so the switch is noticed at the next question.
+    -- nil = before init, which syncs by itself.
+    local was = RT.autoTryCounterOn
+    if was ~= enabled then
+        RT.autoTryCounterOn = enabled
+        if was ~= nil then Fns.OnAutoTryCounterSwitched(enabled) end
+    end
+    return enabled
 end
 
 function Fns.IsTryCounterChatHidden()
@@ -3413,17 +3275,6 @@ function Fns.IsTryCounterInstanceEntryDropLinesEnabled()
     local v = WarbandNexus.db.profile.notifications.tryCounterInstanceEntryDropLines
     if v == false then return false end
     return true
-end
-
-function Fns.MergeDiscoveredLockoutQuests()
-    if not WarbandNexus.db or not WarbandNexus.db.global then return end
-    local disc = WarbandNexus.db.global.discoveredLockoutQuests
-    if type(disc) ~= "table" then return end
-    for npcID, questID in pairs(disc) do
-        if not lockoutQuestsDB[npcID] then
-            lockoutQuestsDB[npcID] = questID
-        end
-    end
 end
 
 --- Bobber creature ids learned at runtime (ClassifyLootSession, when IsFishingLoot confirmed it).
@@ -3682,16 +3533,24 @@ function WarbandNexus:InitializeTryCounter()
         V.lastSyncScheduleCharKey = kSched
     end
 
+    -- Counts seeded from wrong statistics: judged once the journals and quest flags are loaded.
+    local function ResolveWrongSeeds()
+        local MS = ns.MigrationService
+        if MS and MS.ResolveWrongTryCounterSeeds and MS:ResolveWrongTryCounterSeeds(WarbandNexus.db) then
+            Fns.SchedulePlansTryCountUIUpdate()
+        end
+    end
+    C_Timer.After(6, ResolveWrongSeeds)
+    C_Timer.After(30, ResolveWrongSeeds)
+
     -- Sync lockout state with server quest flags (clean stale + pre-populate).
     -- Delayed 2s to ensure quest log data is available after login/reload.
-    -- Also refreshes discovery snapshot so auto-discovery has a clean baseline.
     C_Timer.After(2, function()
         local now = GetTime() or 0
         if now - (lastLockoutSyncAt or 0) >= 1.5 then
             Fns.SyncLockoutState()
             lastLockoutSyncAt = now
         end
-        Fns.TakeDiscoverySnapshot()
     end)
 
     -- Ensure events are registered (at load if allowed; retry here if load was in protected context).

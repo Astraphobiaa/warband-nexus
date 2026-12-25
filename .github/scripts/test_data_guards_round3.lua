@@ -93,6 +93,10 @@ LoadFile("Modules/DataService.lua")
 LoadFile("Modules/PlansManager.lua")
 LoadFile("Modules/PlansManager_Vault.lua")
 LoadFile("Modules/MailSnapshotService.lua")
+LoadFile("Modules/ProfessionService.lua")
+LoadFile("Modules/ProfessionService_Readings.lua") -- PS.PurgeDroppedProfession
+LoadFile("Modules/ProfessionService_Cooldowns.lua")
+ns.Utilities.IsModuleEnabled = function() return true end
 local G = WarbandNexus.db.global
 
 print("Phase 1: Cache backups keep only what invalidation changes, and restore reverts it")
@@ -206,6 +210,44 @@ do
     WarbandNexus:UpdateProfessionData()                 -- new candidate, not a confirmation
     assert_eq(row.professions[2] and row.professions[2].name, "Mining", "a profession that reappeared is not dropped")
 
+    -- WoW Forever lists the one primary that is left in slot 1, whichever slot it had.
+    local onlyMining = function() return { [1] = { name = "Mining", skillLine = 186 } } end
+    row = seedRow()
+    WarbandNexus.CollectProfessionData = onlyMining
+    WarbandNexus:UpdateProfessionData()
+    local names = {}
+    for i = 1, 2 do names[row.professions[i] and row.professions[i].name or "none"] = true end
+    assert_eq(names.Mining and names.Tailoring, true, "moved survivor: both professions stay after one read")
+    now = now + 70
+    WarbandNexus:UpdateProfessionData()
+    assert_eq(row.professions[1].name, "Mining", "moved survivor: it stays")
+    assert_eq(row.professions[2], nil, "moved survivor: the dropped one goes after the second read")
+    assert_eq(row.professionDropPending, nil, "moved survivor: nothing is left pending")
+    assert_eq(row.professionExpansions.Tailoring, nil, "moved survivor: its stores are purged")
+
+    row = seedRow()
+    row.professions = { [1] = { name = "Mining", skillLine = 186 }, [2] = { name = "Mining", skillLine = 186 } }
+    row.professionExpansions.Tailoring, row.discoveredSkillLines.Tailoring = nil, nil
+    WarbandNexus:UpdateProfessionData()
+    assert_eq(row.professions[2], nil, "a profession stored in both slots is cleaned up")
+
+    row = seedRow()
+    WarbandNexus:UpdateProfessionData()
+    WarbandNexus.CollectProfessionData = function()
+        return { [1] = { name = "Enchanting", skillLine = 333 }, [2] = { name = "Mining", skillLine = 186 } }
+    end
+    WarbandNexus:UpdateProfessionData()
+    assert_eq(row.professionDropPending, nil, "a profession replaced by another one is not pending")
+
+    row = seedRow()
+    local secretName = setmetatable({}, {})
+    issecretvalue = function(v) return v == secretName end
+    WarbandNexus.CollectProfessionData = function() return { [1] = { name = secretName }, [2] = { name = "Mining", skillLine = 186 } } end
+    WarbandNexus:UpdateProfessionData()
+    assert_eq(row.professionDropPending, nil, "an unreadable name proves no drop")
+    issecretvalue = nil
+    WarbandNexus.CollectProfessionData = onlyTailoring
+
     row = seedRow()
     WarbandNexus._wnSessionStartedAt = now - 5          -- login burst: partial reads do not count
     WarbandNexus:UpdateProfessionData()
@@ -213,6 +255,101 @@ do
     WarbandNexus._wnSessionStartedAt = now - 10
     WarbandNexus:UpdateProfessionData()
     assert_eq(row.professions[2] and row.professions[2].name, "Mining", "reads in the first 30s of a session never drop")
+end
+
+print("Phase 5b: A partial read after a swap, and slots rebuilt from the expansion list")
+do
+    local LINES = { Alchemy = { 171, 2906 }, Tailoring = { 197, 2918 }, Enchanting = { 333, 2909 } }
+    local function Live(...)
+        local list = {}
+        for i = 1, 2 do
+            local name = select(i, ...)
+            if name then list[i] = { name = name, skillLine = LINES[name][1], skill = 1, rank = 1, maxRank = 100 } end
+        end
+        WarbandNexus.CollectProfessionData = function()
+            local copy = {}
+            for k, v in pairs(list) do copy[k] = v end
+            return copy
+        end
+        WarbandNexus:OnProfessionChanged()
+    end
+    local function Seed(names, healed)
+        local row = { name = "Tester", isTracked = true, professions = {}, professionExpansions = {}, discoveredSkillLines = {},
+            concentration = {}, knowledgeData = {}, recipes = {}, professionEquipment = {} }
+        for i, name in ipairs(names) do
+            local base, child = LINES[name][1], LINES[name][2]
+            if not healed then row.professions[i] = { name = name, skillLine = base } end
+            row.professionExpansions[name] = { { skillLineID = child, skillLevel = 5, maxSkillLevel = 100 } }
+            row.discoveredSkillLines[name] = { { id = child } }
+            row.recipes[child] = { professionName = name }
+            row.concentration[child] = { professionName = name, currencyID = child, current = 1, max = 1000 }
+            row.professionEquipment[name] = { tool = {} }
+        end
+        if healed then WarbandNexus:HealCharacterProfessions(row) end
+        G.characters[KEY] = row
+        return row
+    end
+    local function Kept(row, name)
+        local child = LINES[name][2]
+        return row.recipes[child] ~= nil and row.concentration[child] ~= nil and row.professionEquipment[name] ~= nil
+    end
+    local function Slots(row)
+        local a, b = row.professions[1], row.professions[2]
+        return (a and a.name or "-") .. "," .. (b and b.name or "-")
+    end
+    C_TradeSkillUI = nil
+
+    for _, forever in ipairs({ false, true }) do
+        local mode = forever and " (Forever)" or " (Retail)"
+        WarbandNexus.SupportsFeature = function(_, f) return forever and f == "firstAidProfession" end
+        -- Forever packs the list, so either stored profession can be the one that was replaced.
+        for _, still in ipairs({ "Tailoring", "Alchemy" }) do
+            local gone = still == "Tailoring" and "Alchemy" or "Tailoring"
+            for reads = 1, 3 do
+                WarbandNexus._wnSessionStartedAt = now - 4
+                local row = Seed({ "Alchemy", "Tailoring" })
+                for _ = 1, reads do Live("Enchanting") now = now + 5 end
+                assert_eq(Kept(row, still), true, ("%s replaced, %d partial read(s): %s keeps its data%s"):format(gone, reads, still, mode))
+                Live("Enchanting", still)
+                assert_eq(Slots(row), "Enchanting," .. still, "the full read lists both")
+                assert_eq(Kept(row, still), true, "and " .. still .. " still has its data")
+                assert_eq(row.recipes[LINES[gone][2]], nil, "the replaced profession is purged then")
+            end
+        end
+
+        WarbandNexus._wnSessionStartedAt = now - 1000
+        local row = Seed({ "Tailoring" }, true)
+        assert_eq(row.professions[1].skillLine, 197, "a rebuilt slot holds the base line")
+        row.professions[1].skillLine = 2918 -- as older versions stored it
+        for _ = 1, 3 do Live("Tailoring") now = now + 120 end
+        assert_eq(Slots(row), "Tailoring,-", "rebuilt single profession: listed once" .. mode)
+        assert_eq(row.professionDropPending, nil, "nothing is pending")
+        assert_eq(Kept(row, "Tailoring"), true, "and its data stays")
+
+        WarbandNexus._wnSessionStartedAt = now - 4
+        row = Seed({ "Alchemy", "Tailoring" }, true)
+        for i = 1, 2 do row.professions[i].skillLine = LINES[row.professions[i].name][2] end
+        Live("Alchemy")
+        local both = Slots(row)
+        assert_eq(both == "Alchemy,Tailoring" or both == "Tailoring,Alchemy", true, "rebuilt pair, one missing: both stay" .. mode)
+        assert_eq(Kept(row, "Tailoring") and Kept(row, "Alchemy"), true, "with their data")
+
+        -- One profession left for good: confirmed by two reads, then its rows go.
+        WarbandNexus._wnSessionStartedAt = now - 1000
+        row = Seed({ "Alchemy", "Tailoring" })
+        Live("Alchemy") now = now + 70 Live("Alchemy")
+        assert_eq(Slots(row), "Alchemy,-", "a real drop is still confirmed" .. mode)
+        assert_eq(row.recipes[2918], nil, "and purged")
+    end
+
+    -- First Aid is a secondary: a read without it must not turn it into a primary.
+    local row = Seed({ "Alchemy" })
+    row.professions.firstAid = { name = "First Aid", skillLine = 129 }
+    row.professionExpansions["First Aid"] = { {} }
+    Live("Alchemy")
+    assert_eq(Slots(row), "Alchemy,-", "a read without First Aid leaves the free primary slot free")
+    assert_eq(row.professions.firstAid and row.professions.firstAid.name, "First Aid", "and keeps First Aid")
+    WarbandNexus.SupportsFeature = nil
 end
 
 print("Phase 6: Irreversible reset buttons confirm first")

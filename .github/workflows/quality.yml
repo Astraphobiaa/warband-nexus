@@ -98,6 +98,14 @@ jobs:
             lua5.1 .github/scripts/test_try_counter_any_boss_timewalking.lua
             lua5.1 .github/scripts/test_try_counter_core_regressions.lua
             lua5.1 .github/scripts/test_try_counter_journal_difficulty.lua
+            lua5.1 .github/scripts/test_try_counter_source_data.lua
+            lua5.1 .github/scripts/test_try_counter_per_drop_gates.lua
+            lua5.1 .github/scripts/test_try_counter_data_migration.lua
+            lua5.1 .github/scripts/test_try_counter_lockout.lua
+            lua5.1 .github/scripts/test_try_counter_obtained.lua
+            lua5.1 .github/scripts/test_try_counter_lanes.lua
+            lua5.1 .github/scripts/test_try_counter_route_matrix.lua
+            lua5.1 .github/scripts/test_try_counter_scan_cost.lua
             lua5.1 .github/scripts/test_season_rollover.lua
             lua5.1 .github/scripts/test_collectible_sound_cue.lua
           else
@@ -208,6 +216,10 @@ jobs:
             lua5.1 .github/scripts/test_character_row_fields.lua
             lua5.1 .github/scripts/test_char_row_optional_columns.lua
             lua5.1 .github/scripts/test_profession_recipe_scan.lua
+            lua5.1 .github/scripts/test_profession_progress_collectors.lua
+            lua5.1 .github/scripts/test_profession_offline_progress.lua
+            lua5.1 .github/scripts/test_profession_cooldowns_and_owned_rows.lua
+            lua5.1 .github/scripts/test_profession_ui_cells.lua
             lua5.1 .github/scripts/test_profession_slots.lua
             lua5.1 .github/scripts/test_reputation_warm_new_alt.lua
             lua5.1 .github/scripts/test_timer_handles.lua

@@ -61,7 +61,7 @@ local MOVED = {
     ["Modules/ProfessionService_Cooldowns.lua"] = {},
     ["Modules/ProfessionService_Orders.lua"] = { "OnCraftingOrdersOrderCount" },
     ["Modules/ProfessionService_WeeklyKnowledge.lua"] = {
-        "HasWeeklyResetOccurredForTimestamp", "SanitizeWeeklyKnowledgeProgress", "GetCharacterWeeklyKnowledge",
+        "GetProfessionKnowledgeSources", "HasWeeklyResetOccurredForTimestamp", "GetCharacterWeeklyKnowledge",
     },
     ["Modules/ProfessionService_Login.lua"] = {
         "CollectConcentrationOnLogin", "CollectMidnightKnowledgeOnLogin", "CollectExpansionProfessionsOnLogin",
@@ -72,7 +72,7 @@ local MOVED = {
         "GetAllConcentrationData", "GetProjectedConcentration", "GetConcentrationExpiringAlerts",
         "GetConcentrationQueue", "GetRecipeCraftCountFromMaterials", "GetCraftersForRecipe",
         "GetProfessionConcentrationEntry", "GetEstimatedConcentration", "GetConcentrationTimeToFull",
-        "GetConcentrationTimeToFullDetailed", "GetKnowledgeData", "GetAllKnowledgeDataForProfession",
+        "GetConcentrationSecondsToFull", "GetConcentrationTimeToFullDetailed", "GetKnowledgeData", "GetAllKnowledgeDataForProfession",
         "PrintProfessionVerify", "GetReagentHoldings",
     },
 }
@@ -233,7 +233,7 @@ do
     assert_eq(type(PS.MIDNIGHT_SKILLLINE_TO_PARENT), "table", "PS.MIDNIGHT_SKILLLINE_TO_PARENT exported by the main file")
     local fromWeekly = {
         MIDNIGHT_WEEKLY_SOURCES = "table", MIDNIGHT_CATCHUP_CURRENCY = "table", catchUpCurrencyToSkillLine = "table",
-        RECURRING_WEEKLY_PROGRESS_KEYS = "table", HasWeeklyResetOccurredForTimestamp = "function",
+        RefreshStoredProgress = "function", QuestDone = "function",
         CollectMidnightKnowledgeProgressForSkillLine = "function", RefreshAllMidnightKnowledgeProgressForCharacter = "function",
     }
     for name, kind in pairs(fromWeekly) do

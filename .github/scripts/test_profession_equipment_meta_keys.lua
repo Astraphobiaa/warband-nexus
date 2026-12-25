@@ -48,6 +48,7 @@ local function IsCurrentCharacterTracked() return true end
 local function IsProfessionTradeWindowReady() return false end
 local function ResolveTrackedCharactersTableKey() return KEY end
 local function CollectAllExpansionProfessions() end
+local PS = { PurgeDroppedProfession = function(charData, name) charData.professionExpansions[name] = nil end }
 ]] .. body, "@ProfessionService.lua:OnProfessionChanged"))
 chunk(WarbandNexus, ns, KEY)
 

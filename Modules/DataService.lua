@@ -1716,7 +1716,7 @@ local function BuildRecoveredProfEntry(charData, profName)
             if exp then
                 skill = exp.skillLevel or skill
                 maxSkill = exp.maxSkillLevel or maxSkill
-                if exp.skillLineID then skillLine = exp.skillLineID end
+                if not skillLine then skillLine = exp.skillLineID end
             end
         end
     end
@@ -1727,6 +1727,10 @@ local function BuildRecoveredProfEntry(charData, profName)
             skillLine = dsl[1].id or dsl[1].skillLineID or dsl[1]
         end
     end
+
+    -- A live slot holds the base line, never an expansion's.
+    local PS = ns.ProfessionServiceShared
+    skillLine = PS and PS.MIDNIGHT_SKILLLINE_TO_PARENT and PS.MIDNIGHT_SKILLLINE_TO_PARENT[skillLine or 0] or skillLine
 
     return {
         name = profName,
@@ -1877,64 +1881,17 @@ function WarbandNexus:UpdateProfessionData()
 
         local row = self.db.global.characters[key]
         local existingData = row.professions
-        -- Dropped-profession detection. GetProfessions() can return 1 of 2 primaries while the
-        -- profession system loads, so one read missing a profession proves nothing, and the slot
-        -- merge below keeps it. A primary is only treated as unlearned when two reads at least
-        -- 60s apart, both taken 30s+ into the session, report it missing; then its slot is not
-        -- merged back and its stores are purged (HealCharacterProfessions rebuilds from those).
-        local confirmedDrop = {}
-        do
-            local now = time()
-            local sessionAge = now - (WarbandNexus._wnSessionStartedAt or now)
-            local rawPrimary = {}
-            for si = 1, 2 do
-                local p = newData[si]
-                if p and type(p.name) == "string" and not (issecretvalue and issecretvalue(p.name)) then
-                    rawPrimary[p.name] = true
-                end
-            end
-            local pending = row.professionDropPending
-            if type(pending) == "table" then
-                for name in pairs(pending) do
-                    if rawPrimary[name] then pending[name] = nil end   -- reappeared: not dropped
-                end
-            end
-            if next(rawPrimary) and sessionAge >= 30 and type(existingData) == "table" then
-                for si = 1, 2 do
-                    local old = existingData[si]
-                    local name = old and old.name
-                    if not (issecretvalue and issecretvalue(name))
-                        and type(name) == "string" and name ~= "" and not rawPrimary[name] then
-                        pending = row.professionDropPending or {}
-                        row.professionDropPending = pending
-                        local firstSeen = tonumber(pending[name])
-                        if not firstSeen then
-                            pending[name] = now
-                        elseif now - firstSeen >= 60 then
-                            confirmedDrop[name] = true
-                            pending[name] = nil
-                        end
-                    end
-                end
-            end
-            if type(row.professionDropPending) == "table" and not next(row.professionDropPending) then
-                row.professionDropPending = nil
-            end
-        end
+        local confirmedDrop = Roster.MergePrimaryProfessions(row, newData, time(), WarbandNexus._wnSessionStartedAt)
 
-        -- Slot-level merge: preserve existing slots if newData is missing one of them
-        if existingData and type(existingData) == "table" then
-            if existingData[1] and not newData[1] and not confirmedDrop[existingData[1].name or ""] then
-                newData[1] = existingData[1]
-            end
-            if existingData[2] and not newData[2] and not confirmedDrop[existingData[2].name or ""] then
-                newData[2] = existingData[2]
-            end
+        if type(existingData) == "table" then
             if existingData.cooking and not newData.cooking then
                 newData.cooking = existingData.cooking
             end
             if existingData.fishing and not newData.fishing then
                 newData.fishing = existingData.fishing
+            end
+            if existingData.firstAid and not newData.firstAid then -- WoW Forever only
+                newData.firstAid = existingData.firstAid
             end
             if (existingData[1] or existingData[2]) and not (newData[1] or newData[2]) then
                 return
@@ -1945,7 +1902,7 @@ function WarbandNexus:UpdateProfessionData()
         if not existingData or type(existingData) ~= "table" then
             changed = true
         else
-            local checkKeys = { 1, 2, "cooking", "fishing" }
+            local checkKeys = { 1, 2, "cooking", "fishing", "firstAid" }
             for i = 1, #checkKeys do
                 local sKey = checkKeys[i]
                 local oldSlot = existingData[sKey]
@@ -1966,25 +1923,17 @@ function WarbandNexus:UpdateProfessionData()
             end
         end
 
+        row.professions = newData -- before the purge, which compares with the current list
         if next(confirmedDrop) then
             -- Purge every store HealCharacterProfessions recovers a slot from, or it puts it back.
             for name in pairs(confirmedDrop) do
-                if type(row.professionExpansions) == "table" then row.professionExpansions[name] = nil end
-                if type(row.discoveredSkillLines) == "table" then row.discoveredSkillLines[name] = nil end
                 if type(row.professionEquipment) == "table" then row.professionEquipment[name] = nil end
-                if type(row.concentration) == "table" then row.concentration[name] = nil end
-                if type(row.knowledgeData) == "table" then row.knowledgeData[name] = nil end
-                if type(row.recipes) == "table" then
-                    for slID, rec in pairs(row.recipes) do
-                        if type(rec) == "table" and rec.professionName == name then row.recipes[slID] = nil end
-                    end
-                end
+                ns.ProfessionServiceShared.PurgeDroppedProfession(row, name)
             end
             changed = true
         end
 
         ns._professionDataReady = true
-        self.db.global.characters[key].professions = newData
         if self.HealCharacterProfessions then
             self:HealCharacterProfessions(self.db.global.characters[key])
         end

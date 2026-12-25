@@ -287,7 +287,9 @@ function WarbandNexus:OnTryCounterInstanceEntry(event, isInitialLogin, isReloadi
     -- loses its recentKills row and its chest can no longer be attributed (Sylvanas Mythic).
     if issecretvalue and issecretvalue(inInstance) then return end
     if issecretvalue and issecretvalue(instanceType) then instanceType = nil end
+    Fns.SettleBossKillsElsewhere(inInstance)
     if not inInstance then
+        Fns.DropPendingEncounterLoot(self)
         tryCounterInstanceDiffCache.instanceID = nil
         tryCounterInstanceDiffCache.difficultyID = nil
         -- ENCOUNTER_START cache is instance-scoped — clear on exit.

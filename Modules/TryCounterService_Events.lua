@@ -37,6 +37,7 @@ TC.TRYCOUNTER_EVENTS = {
     "UNIT_SPELLCAST_SENT",
     "UNIT_SPELLCAST_CHANNEL_START",
     "UNIT_SPELLCAST_INTERRUPTED",
+    "UNIT_SPELLCAST_FAILED",
     "UNIT_SPELLCAST_FAILED_QUIET",
     "ITEM_LOCK_CHANGED",
     "PLAYER_INTERACTION_MANAGER_FRAME_SHOW",
@@ -62,6 +63,8 @@ TC.BLOCKING_INTERACTION_TYPES = {
     [31] = true,  -- GarrTradeskill
     [40] = true,  -- ScrappingMachine
     [44] = true,  -- ItemInteraction
+    [67] = true,  -- CharacterBanker (generated docs 12.1.7, 2026-12-25)
+    [68] = true,  -- AccountBanker
 }
 
 assert(TC.TRYCOUNTER_EVENTS and TC.BLOCKING_INTERACTION_TYPES, "TryCounterService_Events: tables missing")

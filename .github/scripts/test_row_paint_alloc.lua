@@ -565,6 +565,10 @@ do
         IsCharLoggedInSession = function() return false end,
         GetLayout = function() return {} end, BuildGuildText = function() return "" end,
     } }
+    ns.UI_GetIconMarkup = ns.UI_GetIconMarkup or function() return "" end
+    ns.ProfessionsUI = { IsMidnightSkillLineID = function(id) return id == 2906 end, GetSkillLineIDForFilter = function() return 2906 end }
+    local readers = io.open(ROOT .. "/Modules/UI/ProfessionsUI_Readers.lua", "rb")
+    if readers then readers:close(); LoadFile("Modules/UI/ProfessionsUI_Readers.lua", ns) end
     LoadFile("Modules/UI/CharactersUI_Row.lua", ns)
 
     local function makeChar(name, tracked)
@@ -610,6 +614,18 @@ do
     assert_eq(tips[#tips] and tips[#tips].description, "Click to enable tracking.", "tracking tooltip reads the latest character")
     run(f.prof1, "OnEnter")
     assert_eq(tips[#tips] and tips[#tips].title, "BetaAlchemy", "profession tooltip shows the latest painted profession")
+    -- Same rule as the Professions tab: points of an older expansion are not this profession's points.
+    local function unspentShown()
+        run(f.prof1, "OnEnter")
+        for _, line in ipairs(tips[#tips].lines or {}) do
+            if tostring(line.left):find("7 Unspent", 1, true) then return true end
+        end
+        return false
+    end
+    beta.knowledgeData = { [2871] = { professionName = "BetaAlchemy", spentPoints = 1, unspentPoints = 7, maxPoints = 90 } }
+    assert_eq(unspentShown(), false, "profession tooltip ignores the points of an older expansion")
+    beta.knowledgeData = { [2906] = { professionName = "BetaAlchemy", spentPoints = 1, unspentPoints = 7, maxPoints = 90 } }
+    assert_eq(unspentShown(), true, "profession tooltip shows the Midnight points")
     run(f.delete, "OnEnter")
     assert_eq(tips[#tips] and tips[#tips].description, "Remove Beta from tracking", "delete tooltip names the latest character")
     local gradCalls = 0

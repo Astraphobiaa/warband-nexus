@@ -19,11 +19,27 @@ local ResolveTrackedCharactersTableKey = PS.ResolveTrackedCharactersTableKey
 local CurrentSessionCanonicalCharacterKey = PS.CurrentSessionCanonicalCharacterKey
 local SafeAPIString = PS.SafeAPIString
 
+---False only when the character's profession list is known and does not hold this row's profession.
+local function OwnsConcentrationRow(charData, key, profName)
+    local profs = charData.professions
+    if type(profs) ~= "table" or not (profs[1] or profs[2]) then return true end
+    local parent = PS.MIDNIGHT_SKILLLINE_TO_PARENT[key]
+    for _, prof in pairs(profs) do
+        if type(prof) == "table" and (prof.name == profName
+            or (prof.skillLine and (prof.skillLine == parent or prof.skillLine == key))) then
+            return true
+        end
+    end
+    return false
+end
+
 -- PUBLIC API
 
 --[[
-    Get concentration data for all characters, grouped by profession.
-    
+    Get concentration data for all characters, grouped by profession: one row per character and
+    profession the character still has. Every expansion has its own pool; the current one is listed
+    (GetProfessionConcentrationEntry).
+
     @return table {
         [professionName] = {
             { charKey = string, charName = string, classFile = string,
@@ -44,56 +60,33 @@ function WarbandNexus:GetAllConcentrationData()
             local charName = ns.CharDisplayName(charData, charKey)
             local classFile = charData.classFile or "PRIEST"
             -- Same concentration currency can be stored under multiple skillLineIDs (duplicate rows).
-            -- Deduplicate by currencyID per character; legacy rows without currencyID by profession name.
-            local seenCurrency = {}
-            local seenLegacyProf = {}
+            local seenCurrency, seenProf = {}, {}
 
-            for key, concData in pairs(charData.concentration) do
-                local profName = (type(key) == "number" and concData.professionName) or (type(key) == "string" and key) or "Profession"
-                local cid = concData.currencyID
-
-                if cid and cid > 0 then
-                    if seenCurrency[cid] then
-                        -- Already listed this pool for this character
-                    else
-                        seenCurrency[cid] = true
-                        if not result[profName] then
-                            result[profName] = {}
-                        end
-                        local entry = {
-                            charKey    = charKey,
-                            charName   = charName,
-                            classFile  = classFile,
-                            current    = concData.current or 0,
-                            max        = concData.max or 0,
-                            lastUpdate = concData.lastUpdate,
-                            cycleMs    = concData.cycleMs,
-                            perCycle   = concData.perCycle,
-                            currencyID = cid,
-                        }
-                        result[profName][#result[profName] + 1] = entry
-                    end
-                else
-                    if seenLegacyProf[profName] then
-                        -- Duplicate legacy bucket for same profession name
-                    else
-                        seenLegacyProf[profName] = true
-                        if not result[profName] then
-                            result[profName] = {}
-                        end
-                        local entry = {
-                            charKey    = charKey,
-                            charName   = charName,
-                            classFile  = classFile,
-                            current    = concData.current or 0,
-                            max        = concData.max or 0,
-                            lastUpdate = concData.lastUpdate,
-                            cycleMs    = concData.cycleMs,
-                            perCycle   = concData.perCycle,
-                            currencyID = cid,
-                        }
-                        result[profName][#result[profName] + 1] = entry
-                    end
+            for key, row in pairs(charData.concentration) do
+                local named = (type(key) == "number" and row.professionName) or (type(key) == "string" and key) or nil
+                local profName = named or "Profession"
+                local concData = row
+                if named then
+                    concData = not seenProf[named] and OwnsConcentrationRow(charData, key, named)
+                        and self:GetProfessionConcentrationEntry(charData, named) or nil
+                    seenProf[named] = concData and true or seenProf[named]
+                end
+                local cid = concData and concData.currencyID
+                local isPool = cid and cid > 0
+                if concData and not (isPool and seenCurrency[cid]) then
+                    if isPool then seenCurrency[cid] = true end
+                    if not result[profName] then result[profName] = {} end
+                    result[profName][#result[profName] + 1] = {
+                        charKey    = charKey,
+                        charName   = charName,
+                        classFile  = classFile,
+                        current    = concData.current or 0,
+                        max        = concData.max or 0,
+                        lastUpdate = concData.lastUpdate,
+                        cycleMs    = concData.cycleMs,
+                        perCycle   = concData.perCycle,
+                        currencyID = cid,
+                    }
                 end
             end
         end
@@ -466,6 +459,14 @@ end
 function WarbandNexus:GetEstimatedConcentration(entry)
     if not entry or not entry.max or entry.max <= 0 then return 0 end
     return (PS.ForecastConcentration(entry))
+end
+
+---Seconds until a stored entry is full, for sorting; the same count the cells show.
+---@return number|nil seconds 0 = full, nil without data
+function WarbandNexus:GetConcentrationSecondsToFull(entry)
+    if type(entry) ~= "table" or (tonumber(entry.max) or 0) <= 0 then return nil end
+    local _, seconds = PS.ForecastConcentration(entry)
+    return seconds
 end
 
 --[[
