@@ -1218,25 +1218,24 @@ L["CONFIG_HIDE_PLAYED_TIME_CHAT_DESC"] = "Filtre les messages système de temps 
 
 
 
-L["CHANGELOG_V3150"] = [=[v3.15.0 (2026-12-23)
+L["CHANGELOG_V3160"] = [=[v3.16.0 (2026-12-25)
 
-See every character's bag sizes at a glance, plus Easy Access options and PvE fixes.
+More accurate try counts and profession data, plus the last location of every character.
 
 Added:
-- Bank tab: new Bag Sizes page that shows each character's bags and bank tabs with their sizes.
-- Settings > Easy Access: Button Size makes the Easy Access button smaller or larger.
-- Settings: Show Container Contents turns off the list of mounts, pets and toys in container item tooltips.
+- Characters tab: see the zone where each character was last seen. Hover over a name or Last Seen, or widen the window for its own column.
+- Professions tab: every column has a detailed tooltip, such as spent and unspent knowledge or which unique items are still open.
+- Try counter: about 80 more pets, toys and mounts are tracked.
 
 Updated:
-- Try counter: every Huolon you loot now counts as an attempt, not only the first one each day.
+- Try counter: drop sources, difficulties and daily or weekly lockouts were checked again and corrected.
 
 Fixed:
-- Characters with a daily quests plan no longer rescan their whole collection, with stutter, on every login and reload.
-- PvE tab: Coffer Key Shards and Restored Coffer Key show the right currency on non-English clients.
-- Prey hunts and Special Assignments are recognized in every game language.
-- Mythic+: a character no longer shows another character's dungeon runs after you switch characters.
-- Mythic+: last week's best keys are cleared after the weekly reset.
-- Gear tab: fully gemmed items are no longer marked as missing a gem.
+- Try counter: each kill, chest or container counts once, and counting stops when the item drops. Bosses with several collectibles count all of them.
+- Try counter: kills now count in Ulduar Normal and Timewalking, Firelands Timewalking and Dragon Soul Raid Finder.
+- Professions tab: the Knowledge, Uniques and First Craft columns show the correct numbers.
+- Gear tab: Season 1 items are no longer mistaken for Season 2 items, and upgrade gold and recraft costs are correct.
+- Currency: amounts of offline characters stay correct after Warband transfers, and a currency earned for the first time shows up at once.
 
 CurseForge: Warband Nexus]=]
 L["CHANGELOG_FOREVER_V130"] = [=[v1.3.0 (2026-12-24)
