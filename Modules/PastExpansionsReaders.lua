@@ -71,6 +71,13 @@ function R.SoulbindName(soulbindID)
     return data and Str(data.name)
 end
 
+--- Name and icon file ID of a currency.
+function R.CurrencyInfo(currencyID)
+    local info = Tbl(Call(C_CurrencyInfo, "GetCurrencyInfo", currencyID))
+    if not info then return nil end
+    return Str(info.name), Num(info.iconFileID)
+end
+
 -- Talent trees (Sanctum upgrades, class order hall)
 
 --- Tiers done, tiers in the tree, and the research in progress as { name, endAt }.

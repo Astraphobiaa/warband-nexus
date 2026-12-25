@@ -327,6 +327,9 @@ local defaults = {
         storageSort = {
             key = "default",
         },
+        pastExpansionsSort = {
+            key = "default",
+        },
 
         -- User-defined character list sections (Characters + Professions tabs); assignments only apply to tracked non-favorites.
         characterCustomGroups = {},       -- { { id = "cgh1", name = "Raid" }, ... }
@@ -345,6 +348,10 @@ local defaults = {
         },
         -- PvP tab: section visibility (Favorites / custom groups / Characters).
         pvpSectionFilter = {
+            sectionKey = "all",
+        },
+        -- Legacy tab (Retail): section visibility.
+        pastExpansionsSectionFilter = {
             sectionKey = "all",
         },
         -- Legacy single gold-highlight id (migrated into characterFavoriteCustomGroupIds on load).

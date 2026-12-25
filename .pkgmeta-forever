@@ -56,4 +56,5 @@ ignore:
   - Modules/PastExpansionsReaders.lua
   - Modules/PastExpansionsService.lua
   - Modules/PastExpansionsViewModel.lua
+  - Modules/PastExpansionsViewModel_Roster.lua
   - Modules/UI/PastExpansionsUI.lua

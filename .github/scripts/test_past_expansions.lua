@@ -120,11 +120,24 @@ function WN:SendMessage(ev, p) sent[#sent + 1] = { ev, p } end
 function WN:SupportsFeature() return true end
 local ns = {
     WarbandNexus = WN, L = {},
-    Constants = { EVENTS = { CHARACTER_UPDATED = "CU", CHARACTER_TRACKING_CHANGED = "CT", MODULE_TOGGLED = "MT", UI_MAIN_REFRESH_REQUESTED = "UR" } },
-    Utilities = { IsModuleEnabled = function() return enabled end },
+    Constants = { EVENTS = { CHARACTER_UPDATED = "CU", CHARACTER_TRACKING_CHANGED = "CT", MODULE_TOGGLED = "MT", UI_MAIN_REFRESH_REQUESTED = "UR",
+        CURRENCY_UPDATED = "CC", CURRENCY_CACHE_READY = "CR" } },
+    Utilities = { IsModuleEnabled = function() return enabled end,
+        GetCharacterDisplayName = function(_, c) return c.name end, FormatRealmName = function(_, realm) return realm end },
+    UI_LAYOUT = { PAGE_STACK = { FLUSH = 0 } },
     CharacterService = {
         ResolveCharactersTableKey = function() return "K" end,
         IsCharacterTracked = function() return tracked end,
+        EnsureCustomCharacterSectionsProfile = function() end,
+        GetTabSortKey = function() return "default" end,
+        BuildOrderedCustomCharacterGroups = function() return S.groups or {} end,
+        GetCustomGroupListKey = function(_, id) return "group_" .. id end,
+        GetCharacterCustomSectionId = function(_, _, key) return S.assigned and S.assigned[key] end,
+        IsFavoriteCharacter = function(_, _, key) return S.favorites ~= nil and S.favorites[key] == true end,
+        IsLoggedInCharacterRow = function(_, _, key) return key == "K" end,
+        IsProfileCustomSectionHighlighted = function() return false end,
+        PartitionFavoritesFirst = function(_, _, list) return list end,
+        SortCharacterRosterList = function(_, list) table.sort(list, function(x, y) return x.key < y.key end) end,
     },
     UI_GetCharKey = function(c) return c.key end,
 }
@@ -132,6 +145,7 @@ local function Load(rel) assert(loadstring(ReadFile(rel), "@" .. rel))("WarbandN
 Load("Modules/PastExpansionsReaders.lua")
 Load("Modules/PastExpansionsService.lua")
 Load("Modules/PastExpansionsViewModel.lua")
+Load("Modules/PastExpansionsViewModel_Roster.lua")
 local VM = ns.PastExpansionsViewModel
 local function P() return row.pastExpansions end
 local function Cov() return P() and P().covenant end
@@ -282,8 +296,8 @@ local saved = { C_Covenants, C_Soulbinds, C_Garrison, C_AzeriteItem, C_AzeriteEs
 C_Covenants, C_Soulbinds, C_Garrison, C_AzeriteItem, C_AzeriteEssence, C_ArtifactUI, C_CovenantSanctumUI = nil, nil, nil, nil, nil, nil, nil
 local m = Offline()
 check(m.cells.shadowlands.main == "Covenant 1 42 / 80", "with no game API only names fall back to ids", m.cells.shadowlands.main)
-check(m.cells.legion.main == "Order Hall 1 / 3" and m.cells.legion.sub == "Aluneth 42", "Legion cell", m.cells.legion.main)
-check(m.cells.bfa.main == "Heart 78" and m.cells.bfa.sub == "Essences 1 / 2", "Battle for Azeroth cell")
+check(m.cells.legion.main == "Order Hall 1 / 3", "Legion cell", m.cells.legion.main)
+check(m.cells.bfa.main == "Heart 78", "Battle for Azeroth cell")
 local function Line(details, label) for _, d in ipairs(details) do if d.label == label then return d.value end end end
 check(Line(m.details, "Renown") == "Covenant 1 42 / 80  |  Covenant 2 ?  |  Covenant 3 80 / 80  |  Covenant 4 ?", "unread covenants show ?", Line(m.details, "Renown"))
 C_Covenants, C_Soulbinds, C_Garrison, C_AzeriteItem, C_AzeriteEssence, C_ArtifactUI, C_CovenantSanctumUI = unpack(saved)
@@ -300,13 +314,40 @@ check(m.cells.shadowlands.main == "?" and m.details[1].value:find("Log in", 1, t
 m = VM.BuildRow({ pastExpansions = { scannedAt = 1 } }, "X", now, false)
 check(m.cells.shadowlands.main == "-" and m.details == nil, "recorded without progress shows -")
 
+print("Stored currencies")
+C_CurrencyInfo = { GetCurrencyInfo = function(id) return { name = "Currency " .. id, iconFileID = id } end }
+local stored = { [1813] = 250, [1767] = 0, [1828] = 12, [1220] = 0 }
+m = VM.BuildRow({}, "X", now, true, function(id) return stored[id] end)
+check(m.cells.shadowlands.currency.quantity == 250 and m.cells.shadowlands.currency.icon == 1813 and not m.cells.shadowlands.main,
+    "a character that never logged in with this version shows its stored currency")
+check(m.cells.legion.currency.quantity == 0, "a stored 0 is shown as 0")
+check(m.cells.bfa.currency == nil and m.cells.bfa.main == "?", "a currency that was never read is not shown as 0")
+check(m.cells.ready.main == "Not recorded", "the Ready column says the character is not recorded")
+check(m.details[1].label == "Not recorded" and m.details[1].value:find("Log in", 1, true), "the open row says how to record it")
+local held = Line(m.details, "Currencies")
+check(held and held:find("Currency 1813 250", 1, true) and held:find("Currency 1828 12", 1, true) and not held:find("1767", 1, true),
+    "the open row lists the currencies the character holds", held)
+
 function WN:GetAllCharacters()
     return { { key = "B", name = "B", pastExpansions = { scannedAt = 1 } }, { key = "A", name = "A", pastExpansions = P() },
         { key = "C", name = "C" }, { key = "D", name = "D", isTracked = false } }
 end
+function WN:GetCurrencyData(id, key) return key == "C" and id == 1813 and { quantity = 77 } or nil end
 local model = VM.Build(function(key) return key == "A" end, now)
 check(#model.rows == 3 and model.rows[1].key == "A" and model.rows[1].details and not model.rows[2].details, "tracked characters only; details for open rows only")
 check(model.summary.perCovenant[1] == 1 and model.summary.noCovenant == 1 and model.summary.unread == 1 and model.summary.atMax[3], "summary")
+check(#model.sections == 1 and model.sections[1].id == "regular", "empty sections are left out", #model.sections)
+check(VM.SubtitleText(model.summary):find("2 of 3", 1, true), "the subtitle counts recorded characters", VM.SubtitleText(model.summary))
+check(model.rows[3].key == "C" and model.rows[3].cells.shadowlands.currency.quantity == 77, "amounts come from the stored currencies")
+S.groups, S.assigned, S.favorites = { { id = "g1", name = "Raid" } }, { B = "g1" }, { A = true, B = true }
+local grouped = VM.Build(function() return false end, now).sections
+check(#grouped == 3 and grouped[1].id == "favorites" and grouped[2].name == "Raid" and grouped[3].id == "regular"
+    and grouped[1].rows[1].key == "A" and grouped[2].rows[1].key == "B", "Favorites, custom section, Characters; a section wins over Favorites")
+WN.db.profile.pastExpansionsSectionFilter = { sectionKey = "group_g1" }
+grouped = VM.Build(function() return false end, now).sections
+check(#grouped == 1 and grouped[1].rows[1].key == "B", "the filter shows one section")
+WN.db.profile.pastExpansionsSectionFilter = nil
+S.groups, S.assigned, S.favorites = nil, nil, nil
 check(VM.SummaryText(model.summary):find("Kyrian 1", 1, true), "summary text")
 
 print("Drawing")
@@ -318,7 +359,8 @@ Frame.__index = function(_, k)
     -- Widget methods are CamelCase; fields read as nil like on a real frame.
     if type(k) == "string" and k:match("^%u") then return function() end end
 end
-local function NewFrame() created = created + 1 return setmetatable({ shown = true, scripts = {} }, Frame) end
+local function NewFrame(parent) created = created + 1 return setmetatable({ shown = true, scripts = {}, parent = parent }, Frame) end
+function Frame:GetParent() return self.parent end
 function Frame:CreateTexture() return NewFrame() end
 function Frame:Show() self.shown = true end
 function Frame:Hide() self.shown = false end
@@ -330,36 +372,63 @@ function Frame:GetText() return self.text end
 function Frame:SetHeight(h) self.height = h end
 function Frame:SetScript(ev, fn) self.scripts[ev] = fn end
 function Frame:SetColumns(cols) self.columns = #cols end
-function Frame:GetStripHeight() return 28 end
 function Frame:IsTruncated() return true end
 local function One() return 1, 1, 1 end
-ns.FontManager = { CreateFontString = function() return NewFrame() end }
+ns.FontManager = { CreateFontString = function() return NewFrame() end, GetFontRole = function() return "title" end }
 ns.UI = { Factory = {
-    CreateContainer = function() return NewFrame() end, CreateButton = function() return NewFrame() end,
+    CreateContainer = function(_, p) return NewFrame(p) end, CreateButton = function(_, p) return NewFrame(p) end,
     ApplyHighlight = function() end, ApplyRowBackground = function() end } }
 ns.UI_TableKit = {
     ResolveWidths = function(cols, _, w, o) for i = 1, #cols do w[i], o[i] = 100, 200 + i * 100 end end,
+    BuildDividerXs = function() end,
     CreateHeaderStrip = function() return NewFrame() end }
-for _, fn in ipairs({ "UI_SetTextColorRole", "UI_SetIcon", "UI_ApplyClassIconTexture", "UI_HideTooltip", "UI_HideEmptyStateCard" }) do
+for _, fn in ipairs({ "UI_SetTextColorRole", "UI_SetIcon", "UI_ApplyClassIconTexture", "UI_HideTooltip", "UI_HideEmptyStateCard",
+    "UI_CollapseExpandSetState", "UI_SyncGridColumnDividers", "UI_LayoutTitleCardTextStack", "UI_AnchorTitleToolbarControlRight", "UI_GetIconFile" }) do
     ns[fn] = function() end
 end
 ns.UI_GetSemanticGreenColor, ns.UI_GetSemanticGoldColor, ns.UI_GetTooltipBodyColor = One, One, One
 ns.UI_FormatClassColoredName = function(name) return name end
-ns.UI_CreateCard, ns.UI_CreateStandardTabTitleCard = NewFrame, NewFrame
+ns.UI_CreateCard, ns.UI_CreateCollapseExpandControl = NewFrame, NewFrame
+local subtitle, titleCards = NewFrame(), 0
+ns.UI_CreateStandardTabTitleCard = function()
+    titleCards = titleCards + 1
+    return NewFrame(), nil, { _wnSubtitleFs = subtitle }
+end
+ns.UI_GetAccentHexColor = function() return "ffffff" end
+ns.UI_ComputeTitleToolbarReserve = function() return 100 end
+ns.UI_GetTitleCardToolbarMetrics = function() return { filterW = 96 } end
+ns.UI_BuildCharacterSortOptions = function() return {} end
+ns.UI_CreateCharacterTabAdvancedFilterButton = NewFrame
+ns.UI_MeasureCharacterIdentityWidth = function() return 80 end
+ns.PvE_ResolveNameColumnWidth = function(w) return w end
+ns.PvE_ComputeInlineColumnsStartPx = function() return 300 end
+ns.PvEUI_ApplyCharacterListRowChrome = function(_, head, char) head.name = char.name end
+ns.UI_SectionPool = { BeginPass = function() end, HeaderOpts = function(_, _, o) return o end, Remember = function() end }
+ns.UI_CreateCollapsibleHeader = function(_, text, _, open, onToggle)
+    local h = NewFrame()
+    h.title, h.open, h.toggle = text, open, onToggle
+    return h, NewFrame(), NewFrame(), NewFrame()
+end
 local committed, emptyCard, tooltip
 ns.UI_BeginTabChromeLayout = function() return { headerParent = NewFrame() } end
 ns.UI_PageStack_Place = function() return 72 end
 ns.UI_CommitTabFixedHeader = function(_, y) committed = y end
-ns.UI_GetMainTabLayoutMetrics = function() return { sideMargin = 12 } end
+ns.UI_GetMainTabLayoutMetrics = function() return { sideMargin = 12, bodyWidth = 1000 } end
 ns.UI_GetTabScrollContentStartY = function() return 8 end
 ns.UI_CreateEmptyStateCard = function(_, key) emptyCard = key return nil, 90 end
 ns.UI_ShowTooltip = function(_, d) tooltip = d end
-local visible = {}
+local visible, headers = {}, {}
 ns.VirtualListModule = { SetupVirtualList = function(_, host, _, flat, opts)
     for i = #visible, 1, -1 do opts.releaseRowFn(visible[i]) visible[i] = nil end
+    headers = {}
     for i = 1, #flat do
-        visible[i] = opts.createRowFn(host, flat[i], i)
-        opts.populateRowFn(visible[i], flat[i], i)
+        if flat[i].type == "header" then
+            headers[#headers + 1] = opts.createHeaderFn(host, flat[i], i)
+        else
+            local r = opts.createRowFn(host, flat[i], i)
+            visible[#visible + 1] = r
+            opts.populateRowFn(r, flat[i], i)
+        end
     end
 end }
 Load("Modules/UI/PastExpansionsUI.lua")
@@ -367,11 +436,14 @@ local mainFrame = NewFrame()
 mainFrame.currentTab = "pastExpansions"
 WN.UI = { mainFrame = mainFrame }
 local height = WN:DrawPastExpansionsTab(NewFrame())
-check(#visible == 3 and committed == 72 + 28 + 6, "three rows under a fixed column header", #visible)
-check(visible[1].cells[4].main.text == "Kyrian 42 / 80" and visible[1].nameText.text == "A", "cells are painted", visible[1].cells[4].main.text)
+check(#visible == 3 and #headers == 1 and committed == 72, "three rows in one section under the title", #visible)
+check(mainFrame._pastExpansionsStrip.columns == #VM.COLUMNS and mainFrame._pastExpansionsMinScrollWidth > 300, "column header and scroll width")
+check(subtitle.text:find("2 of 3", 1, true), "subtitle", subtitle.text)
+check(visible[1].cells[4].top.text == "Kyrian 42 / 80" and visible[1].head.name == "A", "cells are painted", visible[1].cells[4].top.text)
+check(visible[3].cells[4].top.text:find("77", 1, true) and not visible[3].cells[4].bottom.shown, "a lone currency takes the cell")
 check(#visible[1].lines == 0, "rows start closed")
 n = #sent
-visible[1].scripts.OnClick(visible[1])
+visible[1].head.scripts.OnClick(visible[1].head)
 Advance(1)
 check(#sent == n + 1 and sent[#sent][2].tab == "pastExpansions", "a click requests one repaint")
 local opened = WN:DrawPastExpansionsTab(NewFrame())
@@ -382,16 +454,30 @@ open.lines[1].scripts.OnEnter(open.lines[1])
 check(tooltip and tooltip.title == "Renown", "a cut-off line shows its full text in a tooltip")
 local before = created
 for _ = 1, 5 do WN:DrawPastExpansionsTab(NewFrame()) end
-check(created - before <= 5 * 8, "repaints reuse the rows", created - before)
-open.scripts.OnClick(open)
+check(titleCards == 1, "the title card is kept across repaints", titleCards)
+check(created - before <= 5 * 7, "repaints reuse the rows", created - before)
+open.head.scripts.OnClick(open.head)
 check(WN:DrawPastExpansionsTab(NewFrame()) == height, "a second click closes it")
 for i = 1, 3 do
     if visible[i]._wnCharKey ~= "A" then
         for _, line in ipairs(visible[i].lines) do check(not line.shown, "a reused row hides the other character's lines") end
     end
 end
+headers[1].toggle(false)
+WN:DrawPastExpansionsTab(NewFrame())
+check(#visible == 0 and WN.db.profile.ui.pastExpCharactersExpanded == false, "a closed section hides its rows and is remembered")
+headers[1].toggle(true)
 Advance(1)
+local function Repaints(event, arg)
+    local from = #sent
+    messages[event](event, arg)
+    Advance(1)
+    return #sent - from
+end
+check(Repaints("CC", 1813) == 1 and Repaints("CC", nil) == 1 and Repaints("CR") == 1, "a shown currency, a batch and a finished scan repaint the open tab")
+check(Repaints("CC", 3465) == 0, "another currency does not")
 mainFrame.currentTab = "chars"
+check(Repaints("CC", 1813) == 0 and Repaints("CR") == 0, "currency changes do not repaint another tab")
 n = #sent
 ns.PastExpansionsUI.RequestRepaint()
 Advance(1)

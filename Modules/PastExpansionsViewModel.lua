@@ -1,17 +1,17 @@
 --[[
     PastExpansionsViewModel: turns stored pastExpansions rows into what the Retail Legacy tab draws.
 
-    Reads SavedVariables only (PastExpansionsService wrote them); the reader table is used for static names.
+    Reads SavedVariables only: pastExpansions (PastExpansionsService) and the stored currencies, which most
+    characters already have from before this tab existed. The reader table is used for static names and icons.
     No frames and no colors here: ink is a role name ("Bright", "Dim", "good", "warn") the view resolves.
 
         row = { char, key, scanned, ready = n, nextAt = time|nil,
-                cells = { [columnKey] = { main, sub, role } },
+                cells = { [columnKey] = { main = text|nil, currency = { icon, quantity }|nil, role } },
                 details = { { group = text|nil, label, value, role }, ... } }
 
     Unknown is never shown as zero: "?" = not recorded yet, "-" = this character does not have it.
 ]]
 local _, ns = ...
-local WarbandNexus = ns.WarbandNexus
 local R = assert(ns.PastExpansionsReaders, "PastExpansionsViewModel: load Modules/PastExpansionsReaders.lua first")
 local format, floor = string.format, math.floor
 local type, pairs = type, pairs
@@ -22,7 +22,14 @@ ns.PastExpansionsViewModel = VM
 VM.COVENANT_IDS = { 1, 2, 3, 4 } -- Enum.CovenantType: Kyrian, Venthyr, Night Fae, Necrolord
 VM.COLUMNS = { "warlords", "legion", "bfa", "shadowlands", "ready" }
 
-local ANIMA_CURRENCY = 1813 -- Reservoir Anima
+-- Currencies by expansion, as grouped by the game's own currency list. The first one is the column's
+-- currency: it gives the header its icon and is on every row.
+VM.CURRENCIES = {
+    warlords = { 824, 823, 1101 },
+    legion = { 1220, 1155, 1508, 1533, 1342, 1226, 1275 },
+    bfa = { 1560, 1710, 1721, 1718, 1719, 1755, 1803 },
+    shadowlands = { 1813, 1767, 1828, 1906, 1931, 1885, 1820, 1904, 1979, 2009, 1816, 1977, 1819 },
+}
 local UNKNOWN, NONE = "?", "-"
 local EMPTY = {}
 local SANCTUM_FEATURES = {  -- Enum.GarrTalentFeatureType, in Sanctum order
@@ -38,6 +45,7 @@ local function L(key, fallback)
     if type(v) == "string" and v ~= "" and v ~= key then return v end
     return fallback
 end
+VM.L = L
 
 function VM.ColumnLabel(key)
     if key == "warlords" then return _G.EXPANSION_NAME5 or "Warlords of Draenor" end
@@ -47,7 +55,23 @@ function VM.ColumnLabel(key)
     return L("PASTEXP_READY", "Ready")
 end
 
-local function CovenantName(id)
+local shownCurrencies = {}
+for _, list in pairs(VM.CURRENCIES) do
+    for i = 1, #list do shownCurrencies[list[i]] = true end
+end
+
+--- True when the tab shows this currency; a message without an ID is a batch and may hold any of them.
+function VM.ShowsCurrency(currencyID)
+    return type(currencyID) ~= "number" or shownCurrencies[currencyID] == true
+end
+
+--- Icon file ID of a column's currency; nil for the Ready column.
+function VM.ColumnIcon(key)
+    local list = VM.CURRENCIES[key]
+    return list and select(2, R.CurrencyInfo(list[1]))
+end
+
+function VM.CovenantName(id)
     return R.CovenantName(id) or format("%s %d", L("PASTEXP_COVENANT", "Covenant"), id)
 end
 
@@ -162,8 +186,11 @@ end
 
 -- Row cells
 
-local function MissingCell(scanned)
-    return { main = scanned and NONE or UNKNOWN, role = "Dim" }
+--- Column currency of a character; nil = never read.
+local function ColumnCurrency(column, quantityFn)
+    local id = VM.CURRENCIES[column][1]
+    local quantity = quantityFn and quantityFn(id)
+    return quantity and { icon = VM.ColumnIcon(column), quantity = quantity }
 end
 
 local function BestArtifact(data)
@@ -183,34 +210,32 @@ local CELLS = {}
 function CELLS.warlords(data)
     local g = data.garrison and data.garrison[2]
     if not g then return end
-    return { main = L("PASTEXP_GARRISON", "Garrison"),
-        sub = g.level and format(L("PASTEXP_LEVEL_FMT", "Level %d"), g.level) }
+    local label = L("PASTEXP_GARRISON", "Garrison")
+    return { main = g.level and format("%s %d", label, g.level) or label }
 end
 
 function CELLS.legion(data)
     local g, artifact = data.garrison and data.garrison[3], BestArtifact(data)
     if not g and not artifact then return end
-    local artifactText = artifact and ArtifactText(artifact)
-    if not g then return { main = artifactText } end
+    if not g then return artifact and { main = ArtifactText(artifact) } end
     local main = L("PASTEXP_ORDER_HALL", "Order Hall")
     if g.tree then main = format("%s %d / %d", main, g.tree.done, g.tree.max) end
-    return { main = main, sub = artifactText }
+    return { main = main }
 end
 
 function CELLS.bfa(data)
     local g = data.garrison and data.garrison[9]
     if not (data.heart or data.essences or g) then return end
-    local main = data.heart and format("%s %d", L("PASTEXP_HEART", "Heart"), data.heart) or L("PASTEXP_WAR_TABLE", "War Table")
-    local sub = data.essences and format("%s %s", L("PASTEXP_ESSENCES", "Essences"), OfMax(data.essences, data.essencesMax))
-    return { main = main, sub = sub }
+    return { main = data.heart and format("%s %d", L("PASTEXP_HEART", "Heart"), data.heart)
+        or L("PASTEXP_WAR_TABLE", "War Table") }
 end
 
 function CELLS.shadowlands(data)
     local c = data.covenant
     if not (c and c.active) then return end
     local id = c.active
-    local main = format("%s %s", CovenantName(id), OfMax(c.renown[id], c.renownMax[id]))
-    return { main = main, sub = c.soulbind and SoulbindName(c.soulbind),
+    local main = format("%s %s", VM.CovenantName(id), OfMax(c.renown[id], c.renownMax[id]))
+    return { main = main,
         role = #VM.CovenantGaps(c) == 0 and c.renown[id] and c.renownMax[id] and "good" or nil }
 end
 
@@ -245,12 +270,29 @@ local function AddGarrisonDetails(out, group, g, now, missionLabel, followerLabe
     if g.followers then AddDetail(out, group, followerLabel, OfMax(g.followers, g.followerCap)) end
 end
 
-local function AddCovenantDetails(out, group, data, animaFn, now)
+--- Every currency of the expansion the character holds.
+local function AddCurrencyDetails(out, group, column, quantityFn)
+    if not quantityFn then return end
+    local parts = {}
+    for _, id in ipairs(VM.CURRENCIES[column]) do
+        local quantity = quantityFn(id)
+        if quantity and quantity > 0 then
+            local name, icon = R.CurrencyInfo(id)
+            if name then
+                local mark = icon and format("|T%d:14:14:0:0:64:64:5:59:5:59|t ", icon) or ""
+                parts[#parts + 1] = format("%s%s %s", mark, name, (ns.UI_FormatNumber or tostring)(quantity))
+            end
+        end
+    end
+    if #parts > 0 then AddDetail(out, group, L("TAB_CURRENCIES", "Currencies"), table.concat(parts, "   ")) end
+end
+
+local function AddCovenantDetails(out, group, data, now)
     local c = data.covenant
     if c and c.active then
         local parts = {}
         for _, id in ipairs(VM.COVENANT_IDS) do
-            parts[#parts + 1] = format("%s %s", CovenantName(id), OfMax(c.renown[id], c.renownMax[id]))
+            parts[#parts + 1] = format("%s %s", VM.CovenantName(id), OfMax(c.renown[id], c.renownMax[id]))
         end
         AddDetail(out, group, L("PASTEXP_RENOWN", "Renown"), table.concat(parts, "  |  "))
         parts = {}
@@ -275,10 +317,6 @@ local function AddCovenantDetails(out, group, data, animaFn, now)
         local gaps = VM.CovenantGaps(c)
         if #gaps > 0 then AddDetail(out, group, L("PASTEXP_MISSING", "Missing"), table.concat(gaps, ", "), "warn") end
     end
-    local anima = animaFn and animaFn()
-    if anima and anima > 0 then
-        AddDetail(out, group, L("PASTEXP_ANIMA", "Reservoir Anima"), (ns.UI_FormatNumber or tostring)(anima))
-    end
     if data.conduits then AddDetail(out, group, L("PASTEXP_CONDUITS", "Conduits"), tostring(data.conduits)) end
     if data.cypher then AddDetail(out, group, L("PASTEXP_CYPHER", "Cypher level"), OfMax(data.cypher, data.cypherMax)) end
     AddGarrisonDetails(out, group, data.garrison and data.garrison[111], now,
@@ -286,12 +324,18 @@ local function AddCovenantDetails(out, group, data, animaFn, now)
 end
 
 --- Detail lines, newest expansion first. Built only for expanded rows.
-function VM.BuildDetails(data, now, animaFn)
+function VM.BuildDetails(data, now, quantityFn)
     local out = {}
     local garrison = data.garrison or EMPTY
     local missions, followers = L("PASTEXP_MISSIONS", "Missions"), L("PASTEXP_FOLLOWERS", "Active followers")
 
-    AddCovenantDetails(out, VM.ColumnLabel("shadowlands"), data, animaFn, now)
+    if not data.scannedAt then
+        out[1] = { label = L("PASTEXP_UNREAD", "Not recorded"), role = "warn",
+            value = L("PASTEXP_LOGIN", "Log in to this character to record its progress") }
+    end
+    local sl = VM.ColumnLabel("shadowlands")
+    AddCovenantDetails(out, sl, data, now)
+    AddCurrencyDetails(out, sl, "shadowlands", quantityFn)
 
     local bfa = VM.ColumnLabel("bfa")
     if data.heart then
@@ -301,6 +345,7 @@ function VM.BuildDetails(data, now, animaFn)
         AddDetail(out, bfa, L("PASTEXP_ESSENCES", "Essences"), OfMax(data.essences, data.essencesMax))
     end
     AddGarrisonDetails(out, bfa, garrison[9], now, missions, followers)
+    AddCurrencyDetails(out, bfa, "bfa", quantityFn)
 
     local legion = VM.ColumnLabel("legion")
     local names = {}
@@ -309,24 +354,24 @@ function VM.BuildDetails(data, now, animaFn)
     local tree = garrison[3] and garrison[3].tree
     if tree then AddDetail(out, legion, L("PASTEXP_ORDER_HALL", "Order Hall"), OfMax(tree.done, tree.max)) end
     AddGarrisonDetails(out, legion, garrison[3], now, missions, followers)
+    AddCurrencyDetails(out, legion, "legion", quantityFn)
 
     local wod = VM.ColumnLabel("warlords")
     if garrison[2] and garrison[2].level then
         AddDetail(out, wod, L("PASTEXP_GARRISON", "Garrison"), format(L("PASTEXP_LEVEL_FMT", "Level %d"), garrison[2].level))
     end
     AddGarrisonDetails(out, wod, garrison[2], now, missions, followers)
+    AddCurrencyDetails(out, wod, "warlords", quantityFn)
 
     out.group = nil
     if #out == 0 then
-        out[1] = { label = "", role = "Dim", value = data.scannedAt
-            and L("PASTEXP_NOTHING", "No past expansion progress on this character")
-            or L("PASTEXP_LOGIN", "Log in to this character to record its progress") }
+        out[1] = { label = "", role = "Dim", value = L("PASTEXP_NOTHING", "No past expansion progress on this character") }
     end
     return out
 end
 
---- One character. `expanded` also builds the detail lines.
-function VM.BuildRow(char, key, now, expanded, animaFn)
+--- One character. `expanded` also builds the detail lines. `quantityFn(currencyID)` = stored amount or nil.
+function VM.BuildRow(char, key, now, expanded, quantityFn)
     local data = type(char.pastExpansions) == "table" and char.pastExpansions or EMPTY
     local scanned = data.scannedAt ~= nil
     local row = { char = char, key = key, scanned = scanned, ready = 0, cells = {}, expanded = expanded or false }
@@ -339,91 +384,22 @@ function VM.BuildRow(char, key, now, expanded, animaFn)
     AddTimers(SanctumResearch(data.covenant))
     for i = 1, #VM.COLUMNS do
         local column = VM.COLUMNS[i]
-        if CELLS[column] then row.cells[column] = CELLS[column](data) or MissingCell(scanned) end
+        if CELLS[column] then
+            local cell = CELLS[column](data) or {}
+            cell.currency = ColumnCurrency(column, quantityFn)
+            if not cell.main and not cell.currency then
+                cell.main, cell.role = scanned and NONE or UNKNOWN, "Dim"
+            end
+            row.cells[column] = cell
+        end
     end
     if row.ready > 0 then
         row.cells.ready = { main = format(L("PASTEXP_READY_FMT", "%d ready"), row.ready), role = "good" }
     elseif row.nextAt then
         row.cells.ready = { main = TimeLeft(row.nextAt, now) }
     else
-        row.cells.ready = MissingCell(scanned)
+        row.cells.ready = { main = scanned and NONE or L("PASTEXP_UNREAD", "Not recorded"), role = "Dim" }
     end
-    if expanded then row.details = VM.BuildDetails(data, now, animaFn) end
+    if expanded then row.details = VM.BuildDetails(data, now, quantityFn) end
     return row
-end
-
---- Tracked characters in the roster order the user chose.
-function VM.CollectCharacters(addon)
-    local out = {}
-    local all = addon.GetAllCharacters and addon:GetAllCharacters() or EMPTY
-    for i = 1, #all do
-        if all[i] and all[i].isTracked ~= false then out[#out + 1] = all[i] end
-    end
-    local function byName(a, b) return (a.name or "") < (b.name or "") end
-    local CS = ns.CharacterService
-    if CS and CS.SortCharacterRosterList then
-        CS:SortCharacterRosterList(out, addon.db.profile, "regular", {
-            tabId = "characters",
-            compareNameFn = byName,
-            isLoggedInFn = function(char) return CS:IsLoggedInCharacterRow(addon, ns.UI_GetCharKey(char)) end,
-            getCharKeyFn = function(char) return ns.UI_GetCharKey(char) end,
-        })
-    else
-        table.sort(out, byName)
-    end
-    return out
-end
-
---- Characters per covenant, covenants nobody has at maximum Renown, and everything ready to collect.
-function VM.Summarize(characters, rows)
-    local s = { perCovenant = {}, noCovenant = 0, unread = 0, ready = 0, atMax = {} }
-    for i = 1, #characters do
-        local data = characters[i].pastExpansions
-        local c = type(data) == "table" and data.covenant
-        if c and c.active then
-            s.perCovenant[c.active] = (s.perCovenant[c.active] or 0) + 1
-            for id, renown in pairs(c.renown) do
-                if c.renownMax[id] and renown >= c.renownMax[id] then s.atMax[id] = true end
-            end
-        elseif type(data) == "table" and data.scannedAt then
-            s.noCovenant = s.noCovenant + 1
-        else
-            s.unread = s.unread + 1
-        end
-        s.ready = s.ready + rows[i].ready
-    end
-    return s
-end
-
---- Summary as two lines of text.
-function VM.SummaryText(s)
-    local counts, missing = {}, {}
-    for _, id in ipairs(VM.COVENANT_IDS) do
-        counts[#counts + 1] = format("%s %d", CovenantName(id), s.perCovenant[id] or 0)
-        if not s.atMax[id] then missing[#missing + 1] = CovenantName(id) end
-    end
-    counts[#counts + 1] = format("%s %d", L("PASTEXP_NO_COVENANT", "No covenant"), s.noCovenant)
-    if s.unread > 0 then counts[#counts + 1] = format("%s %d", L("PASTEXP_UNREAD", "Not recorded"), s.unread) end
-    local second = {}
-    if #missing > 0 then
-        second[1] = format(L("PASTEXP_NOT_MAXED_FMT", "No recorded maximum Renown: %s"), table.concat(missing, ", "))
-    end
-    second[#second + 1] = format(L("PASTEXP_READY_TOTAL_FMT", "Ready to collect: %d"), s.ready)
-    return table.concat(counts, "  |  "), table.concat(second, "  |  ")
-end
-
---- Everything the tab draws. `isExpanded(key)` is the view's UI state.
-function VM.Build(isExpanded, now)
-    local addon = WarbandNexus
-    now = now or GetServerTime()
-    local characters, rows = VM.CollectCharacters(addon), {}
-    for i = 1, #characters do
-        local char = characters[i]
-        local key = ns.UI_GetCharKey(char)
-        rows[i] = VM.BuildRow(char, key, now, isExpanded(key), function()
-            local currency = addon.GetCurrencyData and addon:GetCurrencyData(ANIMA_CURRENCY, key)
-            return currency and tonumber(currency.quantity)
-        end)
-    end
-    return { rows = rows, summary = VM.Summarize(characters, rows) }
 end

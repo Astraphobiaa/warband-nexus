@@ -1578,6 +1578,10 @@ function CharacterService:RemoveCustomCharacterSection(addon, groupId)
     if pvpSf and pvpSf.sectionKey == lk then
         pvpSf.sectionKey = "all"
     end
+    local legacySf = profile.pastExpansionsSectionFilter
+    if legacySf and legacySf.sectionKey == lk then
+        legacySf.sectionKey = "all"
+    end
     if addon.SendMessage then
         addon:SendMessage(E.CHARACTER_UPDATED, { charKey = nil, dataType = "customSections" })
         -- Its members fall back to the profile gold settings now.
@@ -1991,6 +1995,7 @@ CharacterService.TAB_SORT_DB_KEYS = {
     pve = "pveSort",
     pvp = "pvpSort",
     storage = "storageSort",
+    pastExpansions = "pastExpansionsSort",
 }
 
 function CharacterService:GetTabSortTable(profile, tabId)

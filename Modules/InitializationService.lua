@@ -509,10 +509,13 @@ function InitializationService:InitializeBackgroundServices(addon)
             if addon and addon.InitializeBagLayoutService then
                 addon:InitializeBagLayoutService()
             end
+        end, "BankMoneyServices")
+        -- On its own: an error in the group above must not stop past-expansion recording.
+        SafeInit(function()
             if addon and addon.InitializePastExpansionsService then
                 addon:InitializePastExpansionsService()
             end
-        end, "BankMoneyServices")
+        end, "PastExpansionsService")
     end)
     
     -- Database Optimizer: Auto-cleanup and optimization (5s); SafeInit defers if combat lockdown
