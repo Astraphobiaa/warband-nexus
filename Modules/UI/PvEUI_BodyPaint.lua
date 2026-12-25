@@ -625,7 +625,7 @@ local function PvEUI_DrawPvEProgressBody(self, parent, L, opts)
                 key = "voidcore",
                 label = "",
                 width = L.PVE_VOIDCORE_COL_W,
-                icon = 7658128,
+                icon = 7658129,
                 tooltipTitle = L.GetLocalizedText("PVE_COL_NEBULOUS_VOIDCORE", "Nebulous Voidcore"),
                 headerLabel = L.GetLocalizedText("PVE_COL_NEBULOUS_VOIDCORE", "Nebulous Voidcore"),
             }
@@ -633,7 +633,7 @@ local function PvEUI_DrawPvEProgressBody(self, parent, L, opts)
         if vaultCols.manaflux == true then
             local manafluxId = (L.GetPvEManafluxID and L.GetPvEManafluxID()) or L.PVE_MANAFLUX_ID or 3465
             local manafluxName = (L.GetPvEManafluxName and L.GetPvEManafluxName()) or "Venomblight Manaflux"
-            local manafluxIcon = "Interface\\Icons\\INV_Enchant_DustArcane"
+            local manafluxIcon = 4622293
             local mfDisp = L.GetPvECachedCurrencyDisplay(manafluxId)
             if mfDisp and mfDisp.iconFileID then
                 manafluxIcon = mfDisp.iconFileID
@@ -1733,8 +1733,13 @@ local function PvEUI_DrawPvEProgressBody(self, parent, L, opts)
                 return "\226\128\148"
             end
 
-            local function BuildCurrencyTooltip(currencyID, currencyName, qty, maxQty, totalEarned, seasonMax)
+            local EM_DASH = "\226\128\148"
+            local function BuildCurrencyTooltip(currencyID, currencyName, qty, maxQty, totalEarned, seasonMax, holdCap)
                 local lines = {}
+                if not currencyName then -- no GetCurrencyData row: this character was never read
+                    lines[1] = { text = EM_DASH, color = {1, 1, 1} }
+                    return lines
+                end
                 local currentLabel = GetLocalizedText("CURRENT_ENTRIES_LABEL", "Current:")
                 local seasonLabel = GetLocalizedText("SEASON", "Season")
                 local weeklyLabel = GetLocalizedText("CURRENCY_LABEL_WEEKLY", "Weekly")
@@ -1745,33 +1750,18 @@ local function PvEUI_DrawPvEProgressBody(self, parent, L, opts)
                 local sm = tonumber(seasonMax) or 0
                 local teN = tonumber(totalEarned)
 
-                if L.ns.Utilities and L.ns.Utilities.IsCofferKeyShardCurrency and L.ns.Utilities:IsCofferKeyShardCurrency(currencyID, currencyName) then
+                local utils = L.ns.Utilities
+                if utils and ((utils.IsCofferKeyShardCurrency and utils:IsCofferKeyShardCurrency(currencyID, currencyName))
+                    or (utils.IsWeeklyCapCurrency and utils:IsWeeklyCapCurrency(currencyID, currencyName))) then
                     local wCap = tonumber(maxQty) or 0
-                    local teForWeek = (teN ~= nil) and teN or 0
                     table.insert(lines, { text = string.format("%s %s", currentLabel, L.FormatNumber(qty)), color = {1, 1, 1} })
                     if wCap > 0 then
-                        local remWeek = math.max(wCap - teForWeek, 0)
-                        table.insert(lines, { text = string.format("%s: %s / %s", weeklyLabel, L.FormatNumber(teForWeek), L.FormatNumber(wCap)), color = {1, 1, 1} })
-                        if remWeek > 0 then
-                            table.insert(lines, { text = string.format("%s %s", L.FormatNumber(remWeek), remainingSuffix), color = {0.5, 1, 0.5} })
-                        else
+                        local remWeek = L.ns.CurrencyRowState.WeeklyRemaining(wCap, teN, holdCap, qty)
+                        table.insert(lines, { text = string.format("%s: %s / %s", weeklyLabel, teN and L.FormatNumber(teN) or EM_DASH, L.FormatNumber(wCap)), color = {1, 1, 1} })
+                        if remWeek <= 0 then
                             table.insert(lines, { text = cappedText, color = {1, 0.35, 0.35} })
-                        end
-                    end
-                    return lines
-                end
-
-                if L.ns.Utilities and L.ns.Utilities.IsWeeklyCapCurrency and L.ns.Utilities:IsWeeklyCapCurrency(currencyID, currencyName) then
-                    local wCap = tonumber(maxQty) or 0
-                    local teForWeek = (teN ~= nil) and teN or 0
-                    table.insert(lines, { text = string.format("%s %s", currentLabel, L.FormatNumber(qty)), color = {1, 1, 1} })
-                    if wCap > 0 then
-                        local remWeek = math.max(wCap - teForWeek, 0)
-                        table.insert(lines, { text = string.format("%s: %s / %s", weeklyLabel, L.FormatNumber(teForWeek), L.FormatNumber(wCap)), color = {1, 1, 1} })
-                        if remWeek > 0 then
+                        elseif teN then -- without the earned amount remWeek is only an upper bound
                             table.insert(lines, { text = string.format("%s %s", L.FormatNumber(remWeek), remainingSuffix), color = {0.5, 1, 0.5} })
-                        else
-                            table.insert(lines, { text = cappedText, color = {1, 0.35, 0.35} })
                         end
                     end
                     return lines
@@ -1779,13 +1769,12 @@ local function PvEUI_DrawPvEProgressBody(self, parent, L, opts)
 
                 local hasSeasonProgress = sm > 0
                 if hasSeasonProgress then
-                    local teForSeason = (teN ~= nil) and teN or 0
-                    local remSeason = math.max(sm - teForSeason, 0)
+                    local remSeason = teN and math.max(sm - teN, 0)
                     table.insert(lines, { text = string.format("%s %s", currentLabel, L.FormatNumber(qty)), color = {1, 1, 1} })
-                    table.insert(lines, { text = string.format("%s: %s / %s", seasonLabel, L.FormatNumber(teForSeason), L.FormatNumber(sm)), color = {1, 1, 1} })
-                    if remSeason > 0 then
+                    table.insert(lines, { text = string.format("%s: %s / %s", seasonLabel, teN and L.FormatNumber(teN) or EM_DASH, L.FormatNumber(sm)), color = {1, 1, 1} })
+                    if remSeason and remSeason > 0 then
                         table.insert(lines, { text = string.format("%s %s", L.FormatNumber(remSeason), remainingSuffix), color = {0.5, 1, 0.5} })
-                    else
+                    elseif remSeason then
                         table.insert(lines, { text = cappedText, color = {1, 0.35, 0.35} })
                     end
                     -- Crest sources: when the currency is a Dawncrest, append "Sources" block (Midnight S1 data).
@@ -1801,7 +1790,7 @@ local function PvEUI_DrawPvEProgressBody(self, parent, L, opts)
                         for si = 1, #sources do
                             table.insert(lines, { text = "\194\183 " .. sources[si], color = {0.82, 0.86, 0.95} })
                         end
-                        if remSeason > 0 then
+                        if remSeason and remSeason > 0 then
                             table.insert(lines, {
                                 text = string.format("%s %s",
                                     L.FormatNumber(remSeason),
@@ -1839,7 +1828,6 @@ local function PvEUI_DrawPvEProgressBody(self, parent, L, opts)
             local NORMAL_COLOR = { brightC[1], brightC[2], brightC[3] }
             local CAP_OPEN_COLOR = {0.5, 1, 0.5}
             local CAPPED_COLOR = {1, 0.35, 0.35}
-            local EM_DASH = "\226\128\148"
             local EM_DASH_RICH = dimHex .. EM_DASH .. "|r"
 
             local function GetCapStateColor(currencyID, currencyName, qty, maxQty, totalEarned, seasonMax)
@@ -1901,7 +1889,7 @@ local function PvEUI_DrawPvEProgressBody(self, parent, L, opts)
                 text = shardTxt,
                 richText = FormatSeasonLine ~= nil,
                 color = (not FormatSeasonLine) and ((shardTxt == EM_DASH) and DIM_COLOR or GetCapStateColor(PVE_SHARDS_ID, shardData and shardData.name, shardQty, shardMax, shardTE, shardSM)) or nil,
-                tooltip = BuildCurrencyTooltip(PVE_SHARDS_ID, shardData and shardData.name, shardQty, shardMax, shardTE, shardSM),
+                tooltip = BuildCurrencyTooltip(PVE_SHARDS_ID, shardData and shardData.name, shardQty, shardMax, shardTE, shardSM, shardData and shardData.holdCap),
                 tooltipTitle = GetLocalizedText("PVE_COL_COFFER_SHARDS", "Coffer Shards"),
                 tooltipIcon = shardData and shardData.icon,
                 currencyID = PVE_SHARDS_ID,
@@ -1950,7 +1938,7 @@ local function PvEUI_DrawPvEProgressBody(self, parent, L, opts)
                 text = dundunTxt,
                 richText = FormatSeasonLine ~= nil,
                 color = (not FormatSeasonLine) and ((dundunTxt == EM_DASH) and DIM_COLOR or GetCapStateColor(L.PVE_DUNDUN_ID, dundunData and dundunData.name, dqty, dmax, dte, dsm)) or nil,
-                tooltip = BuildCurrencyTooltip(L.PVE_DUNDUN_ID, dundunData and dundunData.name, dqty, dmax, dte, dsm),
+                tooltip = BuildCurrencyTooltip(L.PVE_DUNDUN_ID, dundunData and dundunData.name, dqty, dmax, dte, dsm, dundunData and dundunData.holdCap),
                 tooltipTitle = L.GetLocalizedText("PVE_COL_SHARD_OF_DUNDUN", "Shard of Dundun"),
                 tooltipIcon = dundunData and dundunData.icon,
                 currencyID = L.PVE_DUNDUN_ID,
@@ -2133,15 +2121,22 @@ local function PvEUI_DrawPvEProgressBody(self, parent, L, opts)
             local mfTe = manafluxData and manafluxData.totalEarned
             local mfSm = manafluxData and manafluxData.seasonMax
             local mfTxt = FormatSeasonLine and FormatSeasonLine(manafluxData) or FormatCurrencyStatus(manafluxQty)
+            local mfTip = BuildCurrencyTooltip(manafluxId, manafluxData and manafluxData.name, manafluxQty, mfMax, mfTe, mfSm)
+            local mfApprox = manafluxData and manafluxData.isApprox
+            if mfApprox then
+                -- Offline character: charges grow with time, so this is an estimate and not a reading.
+                mfTxt = L.ns.CurrencyRowState.ApproxText(manafluxData)
+                table.insert(mfTip, { text = L.ns.CurrencyRowState.ApproxNote(manafluxData), color = {1, 1, 1} })
+            end
             colValuesByKey.manaflux = {
                 text = mfTxt,
                 richText = FormatSeasonLine ~= nil,
                 color = (not FormatSeasonLine) and ((mfTxt == EM_DASH) and DIM_COLOR or GetCapStateColor(manafluxId, manafluxData and manafluxData.name, manafluxQty, mfMax, mfTe, mfSm)) or nil,
-                tooltip = BuildCurrencyTooltip(manafluxId, manafluxData and manafluxData.name, manafluxQty, mfMax, mfTe, mfSm),
+                tooltip = mfTip,
                 tooltipTitle = manafluxName,
                 tooltipIcon = manafluxData and manafluxData.icon,
                 currencyID = manafluxId,
-                seasonProgressData = manafluxData,
+                seasonProgressData = not mfApprox and manafluxData or nil, -- the live binding draws exact amounts
             }
 
             local UnbindSeason = L.ns.UI_UnbindSeasonProgressAmount

@@ -816,7 +816,7 @@ function WarbandNexus:GetPlanDisplaySource(plan)
     if plan.source and not IsPlaceholderSource(plan.source) then
         return plan.source
     end
-    -- Mount: resolve from journal so My Plans matches Mounts tab (e.g. Nether-Warped Drake -> Voidstorm Fishing).
+    -- Mount: resolve from journal so My Plans matches Mounts tab (e.g. Nether-Swept Drake -> Voidstorm Fishing).
     if plan.type == "mount" and plan.mountID then
         if C_MountJournal and C_MountJournal.GetMountInfoExtraByID then
             local ok, displayID, description, source = pcall(C_MountJournal.GetMountInfoExtraByID, plan.mountID)
@@ -825,14 +825,14 @@ function WarbandNexus:GetPlanDisplaySource(plan)
                 return source
             end
         end
-        -- Fallback: collection metadata (e.g. Nether-Warped Drake when API returns empty)
+        -- Fallback: collection metadata (e.g. Nether-Swept Drake when API returns empty)
         if self.ResolveCollectionMetadata then
             local meta = self:ResolveCollectionMetadata("mount", plan.mountID)
             if meta and type(meta.source) == "string" and meta.source ~= "" then
                 return meta.source
             end
         end
-        -- Fallback: CollectibleSourceDB when WoW API returns empty for known mounts (e.g. Nether-Warped Drake from fishing)
+        -- Fallback: CollectibleSourceDB when WoW API returns empty for known mounts (e.g. Nether-Swept Drake from fishing)
         if ns.CollectibleSourceDB and ns.CollectibleSourceDB.GetSourceStringForMount then
             local dbSource = ns.CollectibleSourceDB:GetSourceStringForMount(plan.mountID)
             if dbSource and dbSource ~= "" then

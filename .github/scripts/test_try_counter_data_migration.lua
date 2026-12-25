@@ -108,7 +108,8 @@ H.stub.SetQuestCompleted(72367, false)
 print("other counts seeded from the wrong statistics")
 do
     -- { bucket, itemID, journal ID }: values sit under either key.
-    for _, c in ipairs({ { "mount", 133543, 781, "Infinite Timereaver" }, { "pet", 142098, 1967, "Drudge Remains" } }) do
+    for _, c in ipairs({ { "mount", 133543, 781, "Infinite Timereaver" }, { "pet", 142098, 1967, "Drudge Remains" },
+        { "mount", 43986, 253, "Black Drake" }, { "mount", 43954, 250, "Twilight Drake" }, { "pet", 94125, 1177, "Living Sandling" } }) do
         local bucket, itemID, id, name = c[1], c[2], c[3], c[4]
         local function Run(count, a, b, latch)
             local one = { global = { tryCounts = { [bucket] = { [id] = count }, obtained = { [itemID] = latch } },
@@ -129,6 +130,34 @@ do
     Migrate(one)
     check(one.global.tryCounts.mount[781] == 5 and one.global.tryCounts.pet[1967] == 5, "collected ones keep their number")
     C_MountJournal, C_PetJournal = mounts, pets
+end
+
+print("a mammoth count keeps the kills of its own faction")
+do
+    local function Run(itemID, mountID, count, latch)
+        local one = { global = { tryCounts = { mount = { [mountID] = count }, obtained = { [itemID] = latch } },
+            characters = { A = { faction = "Alliance" }, H = { faction = "Horde" }, N = { faction = "Neutral" } },
+            statisticSnapshots = { A = { [mountID] = 30 }, H = { [mountID] = 20 }, N = { [mountID] = 1 }, X = { [mountID] = 2 } } } }
+        Migrate(one)
+        local s = one.global.statisticSnapshots
+        local function T(v) return tostring(v[mountID]) end
+        return ("%s %s/%s/%s/%s"):format(tostring(one.global.tryCounts.mount[mountID]), T(s.A), T(s.H), T(s.N), T(s.X))
+    end
+    local got = Run(43959, 286, 53)
+    check(got == "33 30/nil/1/2", "Alliance mammoth: the Horde kills go, got " .. got)
+    got = Run(44083, 287, 53)
+    check(got == "23 nil/20/1/2", "Horde mammoth: the Alliance kills go, got " .. got)
+    got = Run(44083, 287, 60)
+    check(got == "60 nil/20/1/2", "a count above the statistics stays, got " .. got)
+    got = Run(44083, 287, 53, true)
+    check(got == "53 nil/20/1/2", "a found mammoth keeps its number, got " .. got)
+end
+
+print("a quest reward has no tries")
+do
+    local one = { global = { tryCounts = { mount = { [138201] = 3, [838] = 4 }, pet = { [140261] = 5, [1926] = 6 } } } }
+    Migrate(one)
+    check(not next(one.global.tryCounts.mount) and not next(one.global.tryCounts.pet), "Kosumoth's counts are dropped")
 end
 
 print("the migration runs before the client has loaded its journals")
@@ -192,6 +221,14 @@ check(g.trackDB.repeatableOverrides["toy:" .. TOY] == true and g.trackDB.repeata
 local off = g.trackDB.disabled
 check(off["npc:199000:208216"] and off["npc:209892:208216"] and not off["npc:198933:208216"] and off["npc:1:2"],
     "an untracked Quantum Courser is untracked on both NPC ids of its boss")
+do
+    local one = { global = { trackDB = { disabled = { ["npc:178738:186656"] = true, ["npc:60491:87771"] = true, ["object:210220:77067"] = true } } } }
+    Migrate(one)
+    local d = one.global.trackDB.disabled
+    check(d["npc:175726:186656"] and d["npc:177095:186656"] and d["npc:226646:87771"] and d["npc:56173:77067"] and d["object:210220:77067"],
+        "an untracked item is untracked on the sources added since")
+    check(not d["object:210220:77069"] and not d["npc:60410:87777"], "other items stay tracked")
+end
 check(off["npc:15246:21323"] and off["npc:15246:21324"] and not off["npc:15246:21219"] and not off["npc:15246:21220"],
     "untracked crystals stay untracked under their corrected item ids")
 

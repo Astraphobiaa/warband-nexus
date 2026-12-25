@@ -149,7 +149,7 @@ local wipe = table.wipe
 -- Invalidated on profession/recipe/equipment data messages (see bottom-of-file RegisterMessage hooks).
 local profSessionIconBySkillLine = {}
 -- Per-draw: equipment name fallback scan (pairs(eqByProf)) â€” at most once per char+prof per redraw.
-local profEquipResolveCache = nil
+local profEquipResolveCache = {}
 local EQUIP_CACHE_MISS = {}
 
 -- Layout
@@ -1302,6 +1302,7 @@ end
 
 function PUI.InvalidateProfessionsTradeSessionCaches()
     wipe(profSessionIconBySkillLine)
+    wipe(profEquipResolveCache)
 end
 
 ProfUI.InvalidateTradeSessionCaches = PUI.InvalidateProfessionsTradeSessionCaches
@@ -1514,56 +1515,32 @@ function ProfUI.GetMoxie(charKey, slID)
     return data and data.quantity and data or nil
 end
 
+function ProfUI.IsMoxieCurrency(currencyID)
+    for _, id in pairs(MIDNIGHT_MOXIE_CURRENCY) do
+        if id == currencyID then return true end
+    end
+    return false
+end
+
 -- FORMAT HELPERS (all return white text, colored where meaningful)
 
----Returns skill level for the expansion that matches the current expansion filter.
----When filter is "All", returns first expansion with skill; otherwise the matching expansion.
+---Skill of the profession's Midnight line; nil when it was never read. Another expansion's line or the
+---base skill is not shown in its place: nobody can tell which expansion that number belongs to.
 function PUI.GetCurrentExpansionSkill(char, profName)
     local expansions = char.professionExpansions and char.professionExpansions[profName]
-    if not expansions or #expansions == 0 then return nil, nil, nil end
     if IS_FOREVER then
         -- nil falls back to the base prof.skill / maxSkill at the call site.
         local fe = PUI.GetForeverSkillLineEntry(expansions)
         if not fe then return nil, nil, nil end
         return fe.skillLevel or 0, fe.maxSkillLevel or 0, fe.name
     end
-    local filter = PUI.GetExpansionFilter()
-    if filter ~= "All" then
-        if filter == "Midnight" then
-            for i = 1, #expansions do
-                local exp = expansions[i]
-                if exp and exp.skillLineID and PUI.IsMidnightSkillLineID(exp.skillLineID) then
-                    return exp.skillLevel or 0, exp.maxSkillLevel or 0, exp.name
-                end
-            end
-        end
-        for i = 1, #expansions do
-            local exp = expansions[i]
-            if exp and exp.name and PUI.ExpansionNameMatchesFilter(exp.name, filter) then
-                return exp.skillLevel or 0, exp.maxSkillLevel or 0, exp.name
-            end
-        end
-        -- If strict filter match is unavailable, keep overview populated with
-        -- the most meaningful known skill line for this profession.
-        local fallbackSkillLine = PUI.GetBestAvailableSkillLineID(char, expansions)
-        if fallbackSkillLine then
-            for i = 1, #expansions do
-                local exp = expansions[i]
-                if exp and exp.skillLineID == fallbackSkillLine then
-                    return exp.skillLevel or 0, exp.maxSkillLevel or 0, exp.name
-                end
-            end
-        end
-        return nil, nil, nil
-    end
-    for exi = 1, #expansions do
-        local exp = expansions[exi]
-        if exp.skillLevel and exp.skillLevel > 0 then
-            return exp.skillLevel, exp.maxSkillLevel or 0, exp.name
+    for i = 1, expansions and #expansions or 0 do
+        local exp = expansions[i]
+        if exp and PUI.IsMidnightSkillLineID(exp.skillLineID) then
+            return exp.skillLevel or 0, exp.maxSkillLevel or 0, exp.name
         end
     end
-    local first = expansions[1]
-    return first.skillLevel or 0, first.maxSkillLevel or 0, first.name
+    return nil, nil, nil
 end
 
 function PUI.FormatValueMax(current, maximum, color)
@@ -1946,10 +1923,10 @@ function PUI.GetProfessionSortValue(char, prof, col)
     local slID = PUI.GetSkillLineIDForFilter(char, profName)
     if col == "profName" then
         if issecretvalue and issecretvalue(profName) then return nil end
-        return profName:lower():byte()
+        return SafeLower(profName)
     elseif col == "skill" then
         local current, cap = PUI.GetCurrentExpansionSkill(char, profName)
-        if not current then current, cap = prof.skill, prof.maxSkill end -- as the cell does
+        if IS_FOREVER and not current then current, cap = prof.skill, prof.maxSkill end -- as the cell does
         return Ratio(current, cap)
     elseif col == "conc" or col == "recharge" then
         local row = ProfUI.GetConcentration(char, profName, slID)
@@ -1972,7 +1949,7 @@ function PUI.GetProfessionSortValue(char, prof, col)
 end
 
 ---Sort value of a character: the better of both professions; for Recharge the pool that caps first,
----because that one needs the player next.
+---because that one needs the player next; for Profession the name of the first line, then the second.
 ---@return number|nil nil = nothing known, sorted last in both directions
 function PUI.GetCharSortValue(char, col)
     if col == "name" then return nil end
@@ -1986,6 +1963,8 @@ function PUI.GetCharSortValue(char, col)
         if value then
             if not best then
                 best = value
+            elseif col == "profName" then
+                best = best .. "\1" .. value -- a separator below every letter
             elseif col == "recharge" then
                 best = min(best, value)
             else
@@ -2504,14 +2483,12 @@ function PUI.ResolveProfessionEquipmentData(charKey, profName)
         return nil
     end
 
-    if cache then
-        local byChar = cache[charKey]
-        if byChar then
-            local v = byChar[profName]
-            if v ~= nil then
-                if v == EQUIP_CACHE_MISS then return nil end
-                return NormalizeEquipmentPayload(v)
-            end
+    local byChar = cache[charKey]
+    if byChar then
+        local v = byChar[profName]
+        if v ~= nil then
+            if v == EQUIP_CACHE_MISS then return nil end
+            return NormalizeEquipmentPayload(v)
         end
     end
     local eqData
@@ -2530,10 +2507,8 @@ function PUI.ResolveProfessionEquipmentData(charKey, profName)
             end
         end
     end
-    if cache then
-        if not cache[charKey] then cache[charKey] = {} end
-        cache[charKey][profName] = eqData or EQUIP_CACHE_MISS
-    end
+    if not cache[charKey] then cache[charKey] = {} end
+    cache[charKey][profName] = eqData or EQUIP_CACHE_MISS
     return NormalizeEquipmentPayload(eqData)
 end
 
@@ -2877,13 +2852,12 @@ function WarbandNexus:DrawProfessionLine(row, char, prof, lineIndex, centerY, is
         local nameRole = (lineIndex == 2) and "Muted" or "Bright"
         row[p.."Name"]:SetText(PUI.TextRoleMarkup(nameRole) .. profName .. "|r")
 
-        -- Skill: use expansion-specific data from professionExpansions.
-        -- Fall back to base prof.skill when expansion rows are missing (alts not scanned this expansion).
+        -- Skill of the Midnight line; only Forever has no other line than the base skill.
         local curSkill, maxSkill = PUI.GetCurrentExpansionSkill(char, profName)
         local skillUps = IS_FOREVER and PUI.GetForeverSkillUpCount(charKey, prof) or nil
         if curSkill and maxSkill then
             row[p.."Skill"]:SetText(PUI.FormatForeverSkill(curSkill, maxSkill, skillUps))
-        elseif prof.skill and prof.maxSkill and (prof.maxSkill or 0) > 0 then
+        elseif IS_FOREVER and prof.skill and (prof.maxSkill or 0) > 0 then
             row[p.."Skill"]:SetText(PUI.FormatForeverSkill(prof.skill, prof.maxSkill, skillUps))
         else
             row[p.."Skill"]:SetText(PUI.TextRoleMarkup("Bright") .. "--|r")
@@ -3125,7 +3099,6 @@ do
     c.Utilities = Utilities
     c.WarbandNexus = WarbandNexus
     c.cachedRowWidth = cachedRowWidth
-    c.profEquipResolveCache = profEquipResolveCache
 end
 
 --- DrawTab runs in a setfenv environment: a bare `cachedRowWidth = x` there wrote into that env
@@ -3142,16 +3115,9 @@ function ProfUI.AbortChunkedRowPaint()
     ProfUI._drawGen = (ProfUI._drawGen or 0) + 1
 end
 
---- Per-draw equipment name-resolve cache (module-local; DrawTab must call via this helper).
+--- Equipment name-resolve cache: valid for one paint (module-local; DrawTab must call via this helper).
 function ProfUI.ResetEquipResolveCache()
-    if not profEquipResolveCache then
-        profEquipResolveCache = {}
-    else
-        wipe(profEquipResolveCache)
-    end
-    if ProfUI._drawChunk then
-        ProfUI._drawChunk.profEquipResolveCache = profEquipResolveCache
-    end
+    wipe(profEquipResolveCache)
 end
 
 --- Paint profession character rows across frames; generation token cancels on tab leave.
@@ -3295,6 +3261,7 @@ function ProfUI.TryRefreshLoggedInRow(msgCharKey, concentrationOnly)
                 ProfUI.UpdateRowConcentration(row, charData)
                 return true
             else
+                ProfUI.ResetEquipResolveCache() -- this listener can run before the one that clears it
                 local ok = pcall(WarbandNexus.DrawProfessionRow, WarbandNexus,
                     ctx.sectionParent, charData, ctx.rowIndex, ctx.width, ctx.yOffset, ctx.currentPlayerKey, row)
                 if ok then
@@ -3311,6 +3278,19 @@ end
 
 function WarbandNexus:TryRefreshProfessionsLoggedInRow(charKey, concentrationOnly)
     return ProfUI.TryRefreshLoggedInRow(charKey, concentrationOnly) == true
+end
+
+--- The minute tick: estimated concentration and recharge of every painted row, offline alts included.
+function WarbandNexus:RefreshProfessionsConcentration()
+    local mf = self.UI and self.UI.mainFrame
+    if not mf or not mf:IsShown() or mf.currentTab ~= "professions" then return end
+    local scrollChild = mf.scroll and mf.scroll:GetScrollChild()
+    local rows = scrollChild and scrollChild._wnProfNestedRows
+    local chars = ns.db and ns.db.global and ns.db.global.characters
+    if not rows or not chars then return end
+    for ri = 1, #rows do
+        ProfUI.UpdateRowConcentration(rows[ri], chars[rows[ri]._wnCharKey])
+    end
 end
 
 --- Tab switch (AbortTabOperations): clear session profession caches so GUID/API-heavy maps are not retained across tabs.

@@ -184,23 +184,6 @@ function DF.IsExpansionProfessionsWarm(charData)
     return anyDiscovered
 end
 
---- Profession equipment snapshot exists (skip login gear detection scan).
----@param charData table|nil
----@return boolean
-function DF.IsProfessionEquipmentWarm(charData)
-    local eq = charData and charData.professionEquipment
-    if not eq or type(eq) ~= "table" then return false end
-    if eq._last and tonumber(eq._last.lastUpdate) then return true end
-    for key, row in pairs(eq) do
-        if key ~= "_last" and key ~= "_legacy" and type(row) == "table" then
-            if tonumber(row.lastUpdate) or row.tool or row.accessory1 or row.accessory2 then
-                return true
-            end
-        end
-    end
-    return false
-end
-
 --- PvE cache warm for current character (skip login UpdatePvEData full collect).
 ---@param dbGlobal table|nil
 ---@param cacheVersion number

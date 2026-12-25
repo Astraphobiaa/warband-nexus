@@ -200,16 +200,6 @@ function WarbandNexus:ShouldSkipKnowledgeLoginWarmup()
     return self:IsKnowledgePersistedWarm()
 end
 
----@return boolean
-function WarbandNexus:IsProfessionEquipmentPersistedWarm()
-    if not self.db or not self.db.global then return false end
-    local charKey = ResolveTrackedCharactersTableKey()
-    if not charKey then return false end
-    local charData = self.db.global.characters and self.db.global.characters[charKey]
-    local DF = ns.DataFreshness
-    return DF and DF.IsProfessionEquipmentWarm and DF.IsProfessionEquipmentWarm(charData) == true
-end
-
 local knowledgeLoginCollectSerial = 0
 local knowledgeLoginCollectQueue = {}
 local knowledgeLoginCollectInFlight = false

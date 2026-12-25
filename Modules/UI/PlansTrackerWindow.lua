@@ -666,7 +666,7 @@ end
 local function GetPlanDescription(plan)
     if not plan then return "" end
     local planSource = plan.source
-    -- Resolve placeholder source for mount/pet so Tracker shows correct source (e.g. Nether-Warped Drake)
+    -- Resolve placeholder source for mount/pet so Tracker shows correct source (e.g. Nether-Swept Drake)
     if (plan.type == "mount" or plan.type == "pet") and IsPlaceholderSourceText(planSource) and WarbandNexus and WarbandNexus.GetPlanDisplaySource then
         local resolved = WarbandNexus:GetPlanDisplaySource(plan)
         if IsNonSecretNonEmptyString(resolved) then

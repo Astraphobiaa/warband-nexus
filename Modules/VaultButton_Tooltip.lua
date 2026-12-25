@@ -492,10 +492,14 @@ function M.AppendCharacterVaultTooltipLines(lines, charKey, entry)
         lines[#lines + 1] = {
             left = EAIconLabel(GetCurrencyIconTexture(mfId, TRACK_ICONS.manaflux), nil,
                 nil, mfName),
-            right = FormatProgressFraction(mfProgress, mfMax, mfMax > 0 and mfProgress >= mfMax),
+            right = (manaflux.isApprox and "~" or "")
+                .. FormatProgressFraction(mfProgress, mfMax, mfMax > 0 and mfProgress >= mfMax),
             leftColor = M.EA_LABEL_COLOR,
             rightColor = M.EA_VALUE_COLOR,
         }
+        if manaflux.isApprox then
+            lines[#lines + 1] = { text = ns.CurrencyRowState.ApproxNote(manaflux), color = M.EA_FOOTER_COLOR }
+        end
     end
 
     if ShowEasyAccessDisplay("tooltipKeystone") then

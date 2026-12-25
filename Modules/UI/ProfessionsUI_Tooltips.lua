@@ -182,15 +182,20 @@ local BUILD = {}
 
 function BUILD.skill(lines, ctx)
     local expansions = ctx.char.professionExpansions and ctx.char.professionExpansions[ctx.profName]
+    local hasMidnight = false
     for i = 1, expansions and #expansions or 0 do
         local exp = expansions[i]
         local cap, current = exp.maxSkillLevel or 0, exp.skillLevel or 0
+        hasMidnight = hasMidnight or ProfUI.IsMidnightSkillLineID(exp.skillLineID)
         Add(lines, exp.name or "?", cap > 0 and Pair(current, cap) or "--", PairColor(current, cap))
     end
     if #lines == 0 then
-        local prof = ctx.prof -- the cell shows the base skill as long as no expansion line was read
+        local prof = ctx.prof -- the base skill: its expansion is not known, so the cell shows "--"
         local cap = prof.maxSkill or 0
-        Add(lines, ctx.profName, cap > 0 and Pair(prof.skill, cap) or "--", PairColor(prof.skill, cap))
+        Add(lines, ctx.profName, cap > 0 and Pair(prof.skill, cap) or "--", Dim())
+    end
+    if not hasMidnight then
+        AddNote(lines, L("PROF_TIP_SKILL_NO_MIDNIGHT", "The Midnight skill was not read yet. Log in on this character."))
     end
 end
 
@@ -209,7 +214,7 @@ end
 BUILD.recharge = BUILD.conc
 
 --- Enum.ProfessionsSpecTabState as the scan stores it: "0" Locked, "1" Unlocked, "2" Unlockable.
-local function SpecTabText(tab)
+function ProfUI.SpecTabText(tab)
     if tab.state == "0" then return L("PROF_INFO_LOCKED", "Locked"), Dim() end
     if tab.state == "2" then return L("PROF_TIP_CAN_UNLOCK", "Can be unlocked"), Gold() end
     return Pair(tab.spentRanks, tab.totalRanks), PairColor(tab.spentRanks, tab.totalRanks)
@@ -230,7 +235,7 @@ function BUILD.knowledge(lines, ctx)
     if type(tabs) == "table" and #tabs > 0 then
         AddDivider(lines)
         for i = 1, #tabs do
-            local text, color = SpecTabText(tabs[i])
+            local text, color = ProfUI.SpecTabText(tabs[i])
             Add(lines, tabs[i].name ~= "" and tabs[i].name or "?", text, color)
         end
     end
@@ -263,9 +268,7 @@ function BUILD.firstCraft(lines, ctx)
     Add(lines, L("PROF_TIP_DONE", "Done"), tostring(done), PairColor(done, total))
     Add(lines, L("PROF_TIP_REMAINING", "Remaining"), tostring(total - done))
     Add(lines, L("PROF_TIP_MAX", "Maximum"), tostring(total))
-    local recipes = ProfUI.GetRecipes(ctx.char, ctx.slID)
-    local progress = ns.GetCharacterWeeklyKnowledge(ctx.char, ctx.slID)
-    AddAge(lines, byQuest and progress and progress.readAt or not byQuest and recipes and recipes.lastScan)
+    AddAge(lines, ProfUI.GetFirstCraftReadTime(ctx.char, ctx.slID))
 end
 
 BUILD.uniques = BuildSourceLines
@@ -278,9 +281,6 @@ function BUILD.catchUp(lines, ctx)
     local earned, cap, stale = ProfUI.GetCounter(ctx.char, ctx.slID, "catchUp")
     if not earned then
         AddLoginHint(lines)
-        return
-    elseif cap == 0 then
-        AddNotApplicable(lines)
         return
     end
     Add(lines, L("LEGACY_TIER_EARNED", "Earned"), tostring(earned), stale and Dim() or nil)
@@ -308,11 +308,8 @@ end
 
 function BUILD.cooldowns(lines, ctx)
     local rows = ctx.slID and ProfUI.GetLineRow(ctx.char.professionCooldowns, ctx.slID)
-    local sorted, now, readAt = {}, time(), nil
-    for _, info in pairs(rows or {}) do
-        sorted[#sorted + 1] = info
-        readAt = max(readAt or 0, info.lastUpdate or 0)
-    end
+    local sorted, now = {}, time()
+    for _, info in pairs(rows or {}) do sorted[#sorted + 1] = info end
     if #sorted == 0 then
         AddNote(lines, L("PROF_TIP_NO_COOLDOWNS",
             "No recipe with a cooldown was seen. Open the profession window (K) on this character to check again."))
@@ -328,7 +325,7 @@ function BUILD.cooldowns(lines, ctx)
         local icon = info.recipeIcon and format("|T%s:0|t ", tostring(info.recipeIcon)) or ""
         Add(lines, icon .. (info.recipeName or "?"), text, ready and Green() or Gold())
     end
-    AddAge(lines, readAt)
+    AddAge(lines, ProfUI.GetCooldownReadTime(ctx.char, ctx.slID))
 end
 
 --- The profession icon: skill per expansion, open points, concentration and equipment in one place.
@@ -348,8 +345,9 @@ function BUILD.icon(lines, ctx)
     end
     local equipment = ProfUI.ResolveEquipment(ctx.charKey, ctx.profName)
     if not equipment then
-        Add(lines, L("EQUIPMENT", "Equipment"),
-            L("PROF_EQUIPMENT_HINT", "Open profession (K) on this character to scan equipment."), Dim())
+        Add(lines, L("EQUIPMENT", "Equipment"), ProfUI.GetEquipmentReadTime(ctx.char, ctx.profName)
+            and L("PROF_TIP_NOTHING_EQUIPPED", "Nothing equipped")
+            or L("PROF_TIP_LOGIN", "Not read yet. Log in on this character."), Dim())
         return
     end
     local service = ns.TooltipService

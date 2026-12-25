@@ -76,6 +76,8 @@ end
 LoadFile("Modules/Constants.lua")
 LoadFile("Modules/ResetService.lua")
 LoadFile("Modules/VaultButton_Data.lua")
+LoadFile("Modules/CurrencyCacheService_RowState.lua")
+LoadFile("Modules/CurrencyCacheService_Tree.lua")
 LoadFile("Modules/CurrencyCacheService.lua")
 LoadFile("Modules/DailyQuestManager.lua")
 

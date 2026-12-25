@@ -16,6 +16,8 @@ local GetTime = GetTime
 local pcall = pcall
 local next = next
 local wipe = wipe
+local UnitFactionGroup = UnitFactionGroup
+local UnitClass = UnitClass
 
 ---@param drop table|nil
 ---@return boolean
@@ -32,20 +34,52 @@ function Fns.NpcEntryHasStatisticIds(drops)
     return false
 end
 
----Any countable drop of this source has no statistic, so its miss must come from the loot lanes.
-function Fns.NpcEntryHasStatlessDrop(drops)
+---Some raids got difficulties their kill statistics never learned (Ulduar): a kill there does not move them.
+---@param difficultyID number|nil nil = none in particular: is there any difficulty the statistics miss
+function Fns.IsStatisticBlind(drop, difficultyID)
+    local blind = ns.CollectibleSourceDB_StatisticBlindDifficulties
+    if not blind or not Fns.DropHasStatisticIds(drop) then return false end
+    for i = 1, #drop.statisticIds do
+        local missing = blind[drop.statisticIds[i]]
+        if not missing or (difficultyID and not missing[difficultyID]) then return false end
+    end
+    return true
+end
+
+---Does a kill on this difficulty (nil = the current one) leave the drop's miss to its statistic?
+function Fns.StatisticCountsKill(drop, difficultyID)
+    if not Fns.DropHasStatisticIds(drop) then return false end
+    if not Fns.IsStatisticBlind(drop) then return true end
+    difficultyID = difficultyID or Fns.ResolveEncounterDifficultyForLootGating(true, nil, nil)
+    return not (difficultyID and Fns.IsStatisticBlind(drop, difficultyID))
+end
+
+---Any countable drop of this source has no statistic for this kill, so its miss must come from the loot lanes.
+---@param difficultyID number|nil nil = the current one
+function Fns.NpcEntryHasStatlessDrop(drops, difficultyID)
     if type(drops) ~= "table" then return false end
     for i = 1, #drops do
         local d = drops[i]
-        if type(d) == "table" and not d.guaranteed and not Fns.DropHasStatisticIds(d) then return true end
+        if type(d) == "table" and not d.guaranteed and not Fns.StatisticCountsKill(d, difficultyID) then return true end
     end
     return false
+end
+
+---New kill on a difficulty the statistics miss: a mark left by an earlier kill, which the statistic counted
+---and no chest consumed, must not swallow this kill's live count.
+function Fns.DropStaleReseedMarks(drops, difficultyID)
+    for i = 1, #drops do
+        local d = drops[i]
+        if Fns.DropHasStatisticIds(d) and not Fns.StatisticCountsKill(d, difficultyID) then
+            Fns.ConsumePendingStatReseed(Fns.GetTryCountTypeAndKey(d))
+        end
+    end
 end
 
 ---Raid / dungeon: a statistic-backed miss is counted by the statistic sync, never by loot.
 ---Asked per drop, so a plain drop on the same boss still gets its own miss.
 function Fns.IsMissOwnedByStatistics(drop)
-    return Fns.DropHasStatisticIds(drop) and Fns.IsRaidOrDungeonInstance()
+    return Fns.DropHasStatisticIds(drop) and Fns.IsRaidOrDungeonInstance() and Fns.StatisticCountsKill(drop)
 end
 
 ---Does this drop let its NPC be matched for try counting? A plain "item" row does not: it is a
@@ -58,10 +92,27 @@ function Fns.DropMakesNpcEligible(drop)
     return (drop.yields and #drop.yields > 0) or (drop.questStarters and #drop.questStarters > 0) or false
 end
 
+---Is the drop closed to this character's faction or class? Then its kills are not attempts and its kill
+---statistic is not a try count. An unreadable (or still neutral) character counts normally.
+function Fns.IsDropForThisCharacter(drop)
+    if drop.faction then
+        local faction = UnitFactionGroup("player")
+        if not (issecretvalue and issecretvalue(faction)) and (faction == "Alliance" or faction == "Horde")
+            and faction ~= drop.faction then
+            return false
+        end
+    end
+    if drop.classID then
+        local _, _, classID = UnitClass("player")
+        if not (issecretvalue and issecretvalue(classID)) and classID and classID ~= drop.classID then return false end
+    end
+    return true
+end
+
 ---Can looting a kill give this character the drop at all? Pickpocket-only toys never come from a
 ---corpse, and a covenant-limited drop not for another covenant. An unreadable covenant counts normally.
 function Fns.IsDropLootableByPlayer(drop)
-    if drop.pickpocket then return false end
+    if drop.pickpocket or not Fns.IsDropForThisCharacter(drop) then return false end
     local required = drop.covenantID
     if not required then return true end
     if not (C_Covenants and C_Covenants.GetActiveCovenantID) then return true end

@@ -682,7 +682,7 @@ function WarbandNexus:PrintProfessionVerify()
         end
         if charData.professionEquipment then
             local keys = {}
-            for k in pairs(charData.professionEquipment) do if k ~= "_legacy" then keys[#keys + 1] = tostring(k) end end
+            for k in pairs(charData.professionEquipment) do if tostring(k):sub(1, 1) ~= "_" then keys[#keys + 1] = tostring(k) end end
             if #keys > 0 then
                 self:Print("  Equipment keys: " .. table.concat(keys, ", "))
             end

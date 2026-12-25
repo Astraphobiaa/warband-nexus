@@ -108,8 +108,8 @@ M.TRACK_ICONS = {
     keystone   = 525134,
     world      = "Interface\\Icons\\INV_Misc_Map_01",
     bounty     = 1064187,
-    voidcore   = 7658128,
-    manaflux   = "Interface\\Icons\\INV_Enchant_DustArcane",
+    voidcore   = 7658129,  -- CurrencyTypes.InventoryIconFileID of 3418
+    manaflux   = 4622293,  -- ... of 3465; used only while the live icon is unknown
     gildedStash = "Interface\\Icons\\Inv_cape_special_treasure_c_01",
 }
 -- Keystone icon: registry key "keystone" (fileID 525134, same as TRACK_ICONS.keystone); no verified atlas.

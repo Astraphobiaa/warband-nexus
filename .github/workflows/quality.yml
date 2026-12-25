@@ -176,6 +176,7 @@ jobs:
             lua5.1 .github/scripts/test_core_migrations_maintenance.lua
             lua5.1 .github/scripts/test_collection_event_flow.lua
             lua5.1 .github/scripts/test_gear_scan_and_storage_find.lua
+            lua5.1 .github/scripts/test_gear_item_season.lua
             lua5.1 .github/scripts/test_reputation_incremental_chat.lua
             lua5.1 .github/scripts/test_vault_reads_and_refresh.lua
             lua5.1 .github/scripts/test_vault_bag_defer.lua
@@ -211,6 +212,8 @@ jobs:
             lua5.1 .github/scripts/test_data_guards_round3.lua
             lua5.1 .github/scripts/test_deposit_consumables.lua
             lua5.1 .github/scripts/test_account_wide_currency_value.lua
+            lua5.1 .github/scripts/test_currency_live_amounts.lua
+            lua5.1 .github/scripts/test_currency_offline_rows.lua
             lua5.1 .github/scripts/test_character_merge_gold.lua
             lua5.1 .github/scripts/test_full_character_save_keys.lua
             lua5.1 .github/scripts/test_character_row_fields.lua
@@ -220,6 +223,7 @@ jobs:
             lua5.1 .github/scripts/test_profession_offline_progress.lua
             lua5.1 .github/scripts/test_profession_cooldowns_and_owned_rows.lua
             lua5.1 .github/scripts/test_profession_ui_cells.lua
+            lua5.1 .github/scripts/test_profession_equipment_reads.lua
             lua5.1 .github/scripts/test_profession_slots.lua
             lua5.1 .github/scripts/test_reputation_warm_new_alt.lua
             lua5.1 .github/scripts/test_timer_handles.lua
@@ -255,6 +259,7 @@ jobs:
             lua5.1 .github/scripts/test_icon_call_sites.lua
             lua5.1 .github/scripts/test_icon_registry_sites.lua
             lua5.1 .github/scripts/test_source_category_icons.lua
+            lua5.1 .github/scripts/test_source_price_units.lua
             lua5.1 .github/scripts/test_tab_icon_registry_callers.lua
           else
             echo "lua5.1 unavailable - skipping earlier unit suites"

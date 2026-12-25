@@ -315,7 +315,7 @@ local function CoerceSavedInstanceIsRaid(raw, maxPlayers, difficultyId)
         -- Raid-style difficulties (see DifficultyID / wow-api-guardian, Midnight 12.0.1)
         if difficultyId == 14 or difficultyId == 15 or difficultyId == 16 or difficultyId == 17
             or difficultyId == 3 or difficultyId == 4 or difficultyId == 5 or difficultyId == 6
-            or difficultyId == 9 or difficultyId == 33 or difficultyId == 220 or difficultyId == 241 then
+            or difficultyId == 9 or difficultyId == 33 or difficultyId == 220 or difficultyId == 233 or difficultyId == 241 then
             return true
         end
         -- Party / M+ / timewalking party / delve-ish small group

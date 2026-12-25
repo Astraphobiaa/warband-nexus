@@ -62,6 +62,7 @@ local function Plain(s) return s and (s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r"
 -- LOADING
 
 local tooltip, itemNames, itemCallbacks
+local handlers -- [message] = functions the loaded UI files registered
 
 local function Wipe(t) for k in pairs(t) do t[k] = nil end return t end
 
@@ -164,7 +165,13 @@ end
 local function Session(characters, withWindow, isForever)
     tooltip, itemNames, itemCallbacks, currency = nil, {}, {}, {}
     local addon, ns = T.session(characters)
+    handlers = {}
+    addon.RegisterMessage = function(_, message, fn)
+        handlers[message] = handlers[message] or {}
+        table.insert(handlers[message], fn)
+    end
     ns.db = addon.db
+    ns.Utilities.SafeLower = function(_, s) return type(s) == "string" and s:lower() or "" end
     ns.Constants.IS_FOREVER_BUILD = isForever or false
     addon.db.profile.professionVisibleColumns = { cooldowns = true }
     addon.GetCurrencyData = function(_, id, key) return currency[key] and currency[key][id] end
@@ -434,6 +441,246 @@ phase("Phase 10: Forever keeps one tooltip for the classic skill line", function
         eq(Has(Hover(row[cell]), "=28 / 75"), true, "skill tooltip on " .. cell)
     end
     eq(row.l1KnowHit, nil, "no hover cell for a retail column")
+end)
+
+-- REPORTED FAULTS, 2026-12-25
+
+local function Fire(message, ...)
+    for _, fn in ipairs(handlers[message] or {}) do fn(message, ...) end
+    T.stub.Advance(0.1)
+end
+
+local function OpenWindow(addon, char)
+    addon:ShowProfessionInfo(char._key, "Alchemy", char.professions[1])
+end
+
+--- Paints everything again and returns what the window shows: "text\ntext...".
+local function WindowText()
+    local all = {}
+    for i = 1, #texts do
+        if texts[i]._shown and texts[i]._order == i then all[#all + 1] = Plain(tostring(texts[i]._text)) end
+    end
+    return table.concat(all, "\n")
+end
+local function Shows(text) return WindowText():find(text, 1, true) ~= nil end
+
+phase("Phase 11: another expansion's skill is not the Midnight skill", function()
+    local old = Char("Old", { "Alchemy" })
+    old.professions[1].skill, old.professions[1].maxSkill = 100, 100
+    old.professionExpansions.Alchemy = { { name = "Khaz Algar Alchemy", skillLineID = OLD_ALCH, skillLevel = 100, maxSkillLevel = 100 } }
+    local base = Char("Base", { "Alchemy" })
+    base.professions[1].skill, base.professions[1].maxSkill = 1, 175
+    base.professionExpansions = {}
+    local addon, PUI = Session({ Old = old, Base = base })
+    for _, char in ipairs({ old, base }) do
+        local row = Paint(addon, char)
+        eq(Plain(row.l1Skill._text), "--", char.name .. ": skill cell")
+        eq(PUI.GetCharSortValue(char, "skill"), nil, char.name .. ": sorts as unknown")
+        eq(Has(Hover(row.l1SkillHit), "Midnight skill was not read"), true, char.name .. ": the tooltip says why")
+    end
+    eq(Has(Hover(Paint(addon, old).l1SkillHit), "Khaz Algar Alchemy=100 / 100"), true, "the old line keeps its own name")
+    local new = Char("New", { "Alchemy" })
+    addon.db.global.characters.New = new
+    local row = Paint(addon, new)
+    eq(Plain(row.l1Skill._text), "50 / 100", "a Midnight line is shown")
+    eq(Has(Hover(row.l1SkillHit), "not read"), false, "without the note")
+end)
+
+phase("Phase 12: a catch-up maximum of 0 is unknown", function()
+    local char = Char("A", { "Alchemy" }, { professionData = Weekly(ALCH, { catchUp = { current = 0, total = 0 } }) })
+    local addon = Session({ A = char }, true)
+    local row = Paint(addon, char)
+    eq(Plain(row.l1CatchUp._text), "--", "cell")
+    eq(row.l1CatchUp._text:sub(1, 10) == DIM, false, "not dimmed as 'does not have this'")
+    local tip = Hover(row.l1CatchUpHit)
+    eq(Has(tip, "does not have this"), false, "tooltip does not deny the source")
+    eq(Has(tip, "Not read yet"), true, "tooltip: not read")
+    texts = {}
+    OpenWindow(addon, char)
+    eq(Shows("Catch Up"), true, "the info window keeps the row")
+end)
+
+phase("Phase 13: Profession sorts by the whole name", function()
+    T.stub.Advance(1)
+    local characters = {}
+    local addon, PUI = Session(characters)
+    local list = {}
+    for i, name in ipairs({ "Engineering", "Enchanting", "Engineering", "Enchanting" }) do
+        list[i] = { _key = "C" .. i, name = "C" .. i, level = 90 - i, professions = { { name = name }, { name = "Mining" } } }
+    end
+    PUI.GetColumnSortState = function() return { col = "profName", dir = "asc" } end
+    table.sort(list, PUI.GetColumnSortCharComparator())
+    local names = {}
+    for i = 1, #list do names[i] = list[i].professions[1].name:sub(1, 3) end
+    eq(table.concat(names, " "), "Enc Enc Eng Eng", "grouped by name")
+    eq(PUI.GetCharSortValue({ professions = {} }, "profName"), nil, "no profession: unknown, sorted last")
+end)
+
+--- An open Professions tab with one painted row per character; returns the rows by key.
+local function OpenTab(addon, view, list)
+    local rows, byKey, drawn = {}, {}, { count = 0 }
+    for i, char in ipairs(list) do
+        local row = Paint(addon, char)
+        row._wnCharKey, row._wnProfPaintCtx = char._key, { sectionParent = New() }
+        rows[i], byKey[char._key] = row, row
+    end
+    local scrollChild = New()
+    scrollChild._wnProfNestedRows = rows
+    local mainFrame = New()
+    mainFrame.currentTab, mainFrame.scrollChild = "professions", scrollChild
+    mainFrame.scroll = { GetScrollChild = function() return scrollChild end }
+    addon.UI = { mainFrame = mainFrame }
+    addon.UpdateTabCountBadges = function() end
+    addon.DrawProfessionRow = function(self, _, char, _, _, _, _, row)
+        drawn.count = drawn.count + 1
+        Paint(self, char, row)
+    end
+    view.Utilities.GetCanonicalCharacterKey = function(_, key) return key end
+    local chunk = assert(loadstring(assert(io.open(ROOT .. "/Modules/UI/UI_RefreshRouter.lua", "rb")):read("*a")))
+    view.UI_RefreshRouter = {}
+    chunk("WarbandNexus", view)
+    view.UI_RefreshRouter.RegisterMainShellListeners({ addon = addon, frame = mainFrame, eventsSelf = {},
+        constants = view.Constants, state = {}, schedulePopulate = function() end })
+    return byKey, drawn, scrollChild
+end
+
+phase("Phase 14: an open tab follows Moxie, the minute tick and new equipment", function()
+    local function Pool() return { [ALCH] = { current = 0, max = 1000, lastUpdate = T.now, cycleMs = 1000, perCycle = 1 } } end
+    local me = Char(T.KEY, { "Alchemy" }, { concentration = Pool(),
+        professionEquipment = { Alchemy = { tool = { itemID = 1, icon = 111, name = "Old" } } } })
+    local alt = Char("Alt", { "Alchemy" }, { concentration = Pool() })
+    local addon, _, ProfUI, view = Session({ [T.KEY] = me, Alt = alt })
+    local E = view.Constants.EVENTS
+    currency[T.KEY] = { [MOXIE_ALCH] = { quantity = 10 } }
+    local rows, drawn = OpenTab(addon, view, { me, alt })
+
+    currency[T.KEY][MOXIE_ALCH].quantity = 35
+    Fire(E.CURRENCY_UPDATED, MOXIE_ALCH)
+    eq(Plain(rows[T.KEY].l1Moxie._text), "35", "a Moxie change repaints the row")
+    eq(drawn.count, 1, "once")
+    Fire(E.CURRENCY_UPDATED, 3465)
+    eq(drawn.count, 1, "another currency does not")
+
+    local before, own = rows.Alt.l1Recharge._text, rows[T.KEY].l1Recharge._text
+    T.now = T.now + 500
+    addon:StartRechargeTimer()
+    T.stub.Advance(61)
+    eq(rows.Alt.l1Recharge._text ~= before, true, "the minute tick moves an offline character's recharge")
+    eq(rows[T.KEY].l1Recharge._text ~= own, true, "and the own one")
+    addon:StopRechargeTimer()
+    T.now = T.now - 500
+
+    -- The router's listener ran before the one that clears the caches.
+    ProfUI.ResetEquipResolveCache() -- as DrawProfessionsTab does
+    ProfUI.ResolveEquipment(T.KEY, "Alchemy")
+    me.professionEquipment.Alchemy = { tool = { itemID = 1, icon = 222, name = "New" } }
+    addon:TryRefreshProfessionsLoggedInRow(T.KEY)
+    eq(Has(Hover(rows[T.KEY].l1Icon), "New"), true, "a row repaint reads the new equipment")
+    me.professionEquipment.Alchemy = { tool = { itemID = 1, icon = 333, name = "Newer" } }
+    ProfUI.InvalidateTradeSessionCaches()
+    eq(ProfUI.ResolveEquipment(T.KEY, "Alchemy").tool.name, "Newer", "the data messages drop it too")
+end)
+
+phase("Phase 15: updates during the chunked first paint are painted afterwards", function()
+    local char = Char(T.KEY, { "Alchemy" }, { recipes = { [ALCH] = { knownCount = 1, totalCount = 9 } } })
+    local addon, _, ProfUI, view = Session({ [T.KEY] = char })
+    local E = view.Constants.EVENTS
+    local rows, drawn, scrollChild = OpenTab(addon, view, { char })
+    scrollChild._wnProfChunkPending = true
+    char.recipes[ALCH].knownCount = 8
+    Fire(E.RECIPE_DATA_UPDATED, T.KEY)
+    Fire(E.CONCENTRATION_UPDATED, T.KEY)
+    eq(drawn.count, 0, "nothing while the rows are being built")
+    scrollChild._wnProfChunkPending = nil
+    ProfUI.FlushDeferredShellRefresh()
+    eq(Plain(rows[T.KEY].l1Recipes._text), "8 / 9", "the row shows the new value afterwards")
+    eq(drawn.count, 1, "one repaint")
+end)
+
+phase("Phase 16: an open info window follows every data message", function()
+    local char = Char("A", { "Alchemy" }, {
+        professionData = Weekly(ALCH, { treatise = { current = 1, total = 1 }, readAt = T.now }),
+        recipes = { [ALCH] = { knownCount = 15, totalCount = 44, lastScan = T.now - 31 * 86400 } },
+        knowledgeData = { [ALCH] = { spentPoints = 40, unspentPoints = 0, maxPoints = 520, specTabs = {
+            { name = "Mastery", state = "1", spentRanks = 40, totalRanks = 166 }, { name = "Later", state = "0" },
+            { name = "Next", state = "2" } } } },
+    })
+    char.professionData.lastUpdate = T.now
+    char.professionData.bySkillLine[ALCH].weeklyKnowledge.readAt = T.now - 2 * 3600
+    local addon, _, _, view = Session({ A = char }, true)
+    local E = view.Constants.EVENTS
+    texts = {}
+    OpenWindow(addon, char)
+    eq(Shows("Can be unlocked"), true, "an unlockable tab is not called locked")
+    eq(Shows("Locked"), true, "a locked one is")
+    eq(Shows("31 days ago") and Shows("2 hr ago"), true, "each section says how old its values are")
+    eq(Shows("Just now"), false, "a touch of the character is no reading")
+
+    for i, message in ipairs({ E.RECIPE_DATA_UPDATED, E.KNOWLEDGE_UPDATED, E.CONCENTRATION_UPDATED,
+        E.PROFESSION_COOLDOWNS_UPDATED, E.PROFESSION_DATA_UPDATED, E.PROFESSION_EQUIPMENT_UPDATED }) do
+        char.recipes[ALCH].knownCount = 15 + i
+        texts = {}
+        for _, fn in ipairs(handlers[message] or {}) do fn(message, "A") end
+        eq(#texts, 0, message .. ": waits for the end of the burst")
+        T.stub.Advance(0.1)
+        eq(Shows((15 + i) .. " / 44"), true, message .. ": shows the new value")
+    end
+    texts = {}
+    Fire(E.RECIPE_DATA_UPDATED, "B")
+    eq(#texts, 0, "another character's data repaints nothing")
+
+    T.now = T.now + T.WEEK
+    Fire(E.WEEKLY_RESET_OCCURRED, { now = T.now })
+    eq(Shows("0 / 1") and not Shows("1 / 1"), true, "the weekly reset clears an offline character's Treatise")
+    T.now = T.now - T.WEEK
+end)
+
+phase("Phase 16b: First Craft says how old its recipe scan is", function()
+    local char = Char("A", { "Alchemy" }, {
+        professionData = Weekly(ALCH, { treatise = { current = 1, total = 1 }, readAt = T.now - 2 * 3600 }),
+        recipes = { [ALCH] = { firstCraftDoneCount = 5, firstCraftTotalCount = 37, lastScan = T.now - 31 * 86400 } },
+    })
+    local addon = Session({ A = char }, true)
+    texts = {}
+    OpenWindow(addon, char)
+    local all = WindowText()
+    eq(all:find("First Craft\n5 / 37\nLast Updated\n31 days ago\nUniques", 1, true) ~= nil, true, "its own age, directly below it")
+    eq(all:sub(-8), "2 hr ago", "the rest of the section was read at login")
+end)
+
+phase("Phase 17: weekly progress alone is data", function()
+    local char = Char("A", { "Alchemy" }, { professionData = Weekly(ALCH, { uniques = { current = 3, total = 10 } }) })
+    char.professionExpansions = {}
+    local addon = Session({ A = char }, true)
+    texts = {}
+    OpenWindow(addon, char)
+    eq(Shows("No profession data"), false, "no empty message")
+    eq(Shows("3 / 10"), true, "the counters are shown")
+    char.professionData = nil
+    char.professionExpansions = {}
+    texts = {}
+    OpenWindow(addon, char)
+    eq(Shows("No profession data"), true, "without any reading the message stays")
+end)
+
+phase("Phase 18: empty equipment slots are not 'never read'", function()
+    local char = Char("A", { "Alchemy" }, { professionEquipment = { _scannedAt = { Alchemy = T.now } } })
+    local never = Char("B", { "Alchemy" })
+    local addon = Session({ A = char, B = never })
+    eq(Has(Hover(Paint(addon, char).l1Icon), "=Nothing equipped"), true, "read and empty")
+    eq(Has(Hover(Paint(addon, never).l1Icon), "=Not read yet"), true, "never read")
+end)
+
+phase("Phase 19: every locale names this season's catalyst currency", function()
+    local old = { "Dawnlight", "Morgenlicht-", "黎明之光", "晨光魔流", "여명빛", "Рассветный манафлюкс",
+        "Manaflux Albaluz", "Manaflux de l'Aube", "Manaflux dell'Alba", "Manafluxo Alvorecer" }
+    for _, lang in ipairs({ "enUS", "deDE", "esES", "esMX", "frFR", "itIT", "koKR", "ptBR", "ruRU", "trTR", "zhCN", "zhTW" }) do
+        local src = assert(io.open(ROOT .. "/Locales/" .. lang .. ".lua", "rb")):read("*a")
+        local found
+        for _, word in ipairs(old) do found = found or src:find(word, 1, true) and word or nil end
+        eq(found, nil, lang)
+        eq(src:find('L["CONFIG_VAULT_DISPLAY_MANAFLUX"]', 1, true) ~= nil, true, lang .. " has the label")
+    end
 end)
 
 T.finish("Profession UI cells suite")

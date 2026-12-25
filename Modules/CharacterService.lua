@@ -453,8 +453,7 @@ function CharacterService:ConfirmCharacterTracking(addon, charKey, isTracked)
                     if addonInstance.CollectConcentrationOnLogin then
                         addonInstance:CollectConcentrationOnLogin()
                     end
-                    if addonInstance.CollectEquipmentOnLogin
-                        and not (addonInstance.IsProfessionEquipmentPersistedWarm and addonInstance:IsProfessionEquipmentPersistedWarm()) then
+                    if addonInstance.CollectEquipmentOnLogin then
                         addonInstance:CollectEquipmentOnLogin()
                     end
                 end

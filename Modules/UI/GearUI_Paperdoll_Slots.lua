@@ -400,7 +400,7 @@ function ns.GearUI_Paperdoll.CreateSlotButton(parent, slotID, slotData, x, y, ha
                 local haveCrests = (currencyAmounts and currencyAmounts[cid]) or 0
                 local goldCopper = (ns.GearUI_GetGearCurrencyGoldCopper and ns.GearUI_GetGearCurrencyGoldCopper(currencyAmounts))
                     or ((currencyAmounts and currencyAmounts[0]) or 0) * 10000
-                local goldNeed = up.moneyCost or (ns.UPGRADE_GOLD_PER_LEVEL_COPPER or 100000)
+                local goldNeed = up.moneyCost or ns.Gear_GetStepGoldCopper(up.trackName)
                 local nextTier = (up.currUpgrade or 0) + 1
                 local TRACK_ILVLS = ns.TRACK_ILVLS
                 local nextIlvl = TRACK_ILVLS and TRACK_ILVLS[up.trackName] and TRACK_ILVLS[up.trackName][nextTier]
@@ -470,7 +470,7 @@ function ns.GearUI_Paperdoll.CreateSlotButton(parent, slotID, slotData, x, y, ha
                                 color = { 0.55, 0.82, 1 }
                             }
                         end
-                    elseif goldCopper < goldNeed then
+                    elseif goldNeed and goldCopper < goldNeed then
                         additionalLines[#additionalLines + 1] = {
                             text = format((ns.L and ns.L["GEAR_TT_NEXT_STEP_GOLD_ONLY"]) or "Next step: gold only (you already reached this item level on this slot)."),
                             color = { 1, 0.85, 0.4 }

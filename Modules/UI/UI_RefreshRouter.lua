@@ -239,6 +239,8 @@ function ns.UI_RefreshRouter.RegisterMainShellListeners(ctx)
         end
     end)
     
+    local tryProfessionsIncrementalRefresh -- defined with the profession listeners below
+
     -- REMOVED: WARBAND_CURRENCIES_UPDATED — no SendMessage exists for this string; dead handler.
 
     WarbandNexus.RegisterMessage(UIEvents, Constants.EVENTS.CURRENCY_UPDATED, function(_, currencyID)
@@ -275,6 +277,11 @@ function ns.UI_RefreshRouter.RegisterMainShellListeners(ctx)
             SchedulePopulateContent(true)
         else
             WarbandNexus:UpdateTabCountBadges("currency")
+            -- Moxie column; the other currency messages always come together with this one.
+            local ProfUI = f.currentTab == "professions" and ns.ProfessionsUI
+            if ProfUI and (type(currencyID) ~= "number" or ProfUI.IsMoxieCurrency(currencyID)) then
+                tryProfessionsIncrementalRefresh(ns.CharacterService:ResolveCharactersTableKey(WarbandNexus))
+            end
         end
     end)
 
@@ -398,16 +405,16 @@ function ns.UI_RefreshRouter.RegisterMainShellListeners(ctx)
         return sc and sc._wnProfChunkPending == true
     end
 
-    --- Logged-in row repaint only (no full PopulateContent). During chunked first paint, defer row refresh.
-    local function tryProfessionsIncrementalRefresh(charKey, concentrationOnly)
+    --- Logged-in row repaint only (no full PopulateContent). During chunked first paint, defer row refresh:
+    --- _professionDeferredRows[charKey] = "full" or "concentration".
+    function tryProfessionsIncrementalRefresh(charKey, concentrationOnly)
+        if not charKey or charKey == "all" then return false end
         if professionsChunkPaintActive() then
-            if charKey and charKey ~= "all" and concentrationOnly then
-                if not f._professionDeferredRows then f._professionDeferredRows = {} end
-                f._professionDeferredRows[charKey] = true
-            end
+            local deferred = f._professionDeferredRows or {}
+            f._professionDeferredRows = deferred
+            deferred[charKey] = concentrationOnly and deferred[charKey] or concentrationOnly and "concentration" or "full"
             return true
         end
-        if not charKey or charKey == "all" then return false end
         if WarbandNexus.TryRefreshProfessionsLoggedInRow then
             return WarbandNexus:TryRefreshProfessionsLoggedInRow(charKey, concentrationOnly) == true
         end
@@ -417,19 +424,17 @@ function ns.UI_RefreshRouter.RegisterMainShellListeners(ctx)
     local function flushDeferredProfessionStorm()
         if HiddenOrMissing() or f.currentTab ~= "professions" then
             f._professionDeferredRows = nil
-            f._professionStormDeferred = nil
             return
         end
         if f._professionDeferredRows then
             local defRows = f._professionDeferredRows
             f._professionDeferredRows = nil
-            for rowKey, concOnly in pairs(defRows) do
-                if concOnly and WarbandNexus.TryRefreshProfessionsLoggedInRow then
-                    WarbandNexus:TryRefreshProfessionsLoggedInRow(rowKey, true)
+            for rowKey, kind in pairs(defRows) do
+                if WarbandNexus.TryRefreshProfessionsLoggedInRow then
+                    WarbandNexus:TryRefreshProfessionsLoggedInRow(rowKey, kind == "concentration")
                 end
             end
         end
-        f._professionStormDeferred = nil
     end
 
     local ProfUI = ns.ProfessionsUI

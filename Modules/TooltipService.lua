@@ -1435,6 +1435,8 @@ function TooltipService:GetItemTooltipSummaryLines(itemLink, itemID, slotKey)
 end
 
 ---Read per-character quantity from merged snapshot (GUID and Name-Realm aliases).
+---@return number quantity 0 also for a character that was never read
+---@return boolean|nil approx the amount may have grown since the character was last read
 local function ReadCurrencyCharQuantityFromSnapshot(currData, charKey)
     if not currData then return 0 end
     if currData.isAccountWide then
@@ -1450,21 +1452,22 @@ local function ReadCurrencyCharQuantityFromSnapshot(currData, charKey)
         if type(s) == "table" then return s.quantity or 0 end
         return 0
     end
+    local approx = currData.approx
     local q = read(charKey)
-    if q ~= nil then return q end
+    if q ~= nil then return q, approx and approx[charKey] end
     local U = ns.Utilities
     if U and U.GetCanonicalCharacterKey then
         local ck = U:GetCanonicalCharacterKey(charKey)
         if ck and ck ~= charKey then
             q = read(ck)
-            if q ~= nil then return q end
+            if q ~= nil then return q, approx and approx[ck] end
         end
     end
     return 0
 end
 
 ---Tracked characters with amount > 0, plus the current character even at 0, sorted highest first.
----@return table|nil rows { name, realm, classFile, amount }
+---@return table|nil rows { name, realm, classFile, amount, approx, unknown }
 ---@return number summedTotal non-account-wide sum of row amounts
 ---@return table|nil currData merged snapshot row
 local function BuildCurrencyPerCharacterRows(currencyID)
@@ -1496,14 +1499,16 @@ local function BuildCurrencyPerCharacterRows(currencyID)
                 local canon = (U and U.GetCanonicalCharacterKey and U:GetCanonicalCharacterKey(charKey)) or charKey
                 if canon and not seenCanon[canon] then
                     seenCanon[canon] = true
-                    local amount = ReadCurrencyCharQuantityFromSnapshot(currData, charKey)
-                    local isCurrentChar = false
+                    local amount, approx = ReadCurrencyCharQuantityFromSnapshot(currData, charKey)
+                    local isCurrentChar, unknown = false, nil
                     if WarbandNexus.GetCurrencyData then
                         if curCanon and canon == curCanon then
                             isCurrentChar = true
                             local cd = WarbandNexus:GetCurrencyData(currencyID, charKey)
                             if cd and cd.quantity ~= nil then
                                 amount = cd.quantity
+                            else
+                                unknown = true
                             end
                         end
                     end
@@ -1520,6 +1525,8 @@ local function BuildCurrencyPerCharacterRows(currencyID)
                             realm = realm,
                             classFile = char.classFile or char.class,
                             amount = amount,
+                            approx = approx,
+                            unknown = unknown,
                         }
                         summedTotal = summedTotal + amount
                     end
@@ -1565,7 +1572,7 @@ function TooltipService:RenderCurrencyCharacterBreakdown(frame, currencyID)
         shown = shown + 1
         local cc = RAID_CLASS_COLORS and RAID_CLASS_COLORS[row.classFile] or { r = 1, g = 1, b = 1 }
         local left = (row.name or "?") .. " - " .. (row.realm or "")
-        local right = fmtNumber(row.amount)
+        local right = row.unknown and "\226\128\148" or ((row.approx and "~" or "") .. fmtNumber(row.amount))
         if frame.AddDoubleLine then
             frame:AddDoubleLine(left, right, cc.r, cc.g, cc.b, 1, 1, 1)
         else
@@ -1674,8 +1681,6 @@ function TooltipService:RenderCurrencyTooltip(frame, data)
             qty = currencyData.quantity
         elseif useLiveCurrencyNumbers then
             qty = info.quantity or 0
-        else
-            qty = 0
         end
         local maxQty = (currencyData and currencyData.maxQuantity) or info.maxQuantity or 0
         local totalEarned = currencyData and currencyData.totalEarned
@@ -1704,11 +1709,17 @@ function TooltipService:RenderCurrencyTooltip(frame, data)
         end
         local isCofferShard = ns.Utilities and ns.Utilities.IsCofferKeyShardCurrency
             and ns.Utilities:IsCofferKeyShardCurrency(currencyID, info.name)
-        local isWeeklyCap = ns.Utilities and ns.Utilities.IsWeeklyCapCurrency
-            and ns.Utilities:IsWeeklyCapCurrency(currencyID, info.name)
+        local isWeeklyCap = (currencyData and currencyData.isWeeklyOnlyCap)
+            or (ns.Utilities and ns.Utilities.IsWeeklyCapCurrency
+                and ns.Utilities:IsWeeklyCapCurrency(currencyID, info.name))
         local weeklyCapFromAPI = SafeCurrencyTooltipNum(info.maxWeeklyQuantity) or 0
 
-        if hasSeasonProgress or (type(maxQty) == "number" and maxQty > 0) or isCofferShard or isWeeklyCap then
+        if qty == nil then
+            -- Another character that was never read: unknown, not zero.
+            local br, bg, bb = TooltipBrightRGB()
+            frame:AddSpacer(6)
+            frame:AddLine(((ns.L and ns.L["CURRENT_ENTRIES_LABEL"]) or "Current:") .. " \226\128\148", br, bg, bb)
+        elseif hasSeasonProgress or (type(maxQty) == "number" and maxQty > 0) or isCofferShard or isWeeklyCap then
             local fmtNumber = ns.UI_FormatNumber or function(n) return tostring(n or 0) end
             local currentLabel = (ns.L and ns.L["CURRENT_ENTRIES_LABEL"]) or "Current:"
             local seasonLabel = (ns.L and ns.L["SEASON"]) or "Season"
@@ -1722,27 +1733,26 @@ function TooltipService:RenderCurrencyTooltip(frame, data)
                 if wCap <= 0 and type(maxQty) == "number" and maxQty > 0 then
                     wCap = maxQty
                 end
-                local teForWeek = (teNum ~= nil) and teNum or 0
-                local remWeek = math.max(wCap - teForWeek, 0)
+                -- Without the earned amount this is an upper bound: only 0 says something.
+                local remWeek = ns.CurrencyRowState.WeeklyRemaining(wCap, teNum, currencyData and currencyData.holdCap, qty)
                 local br, bg, bb = TooltipBrightRGB()
                 frame:AddLine(string.format("%s %s", currentLabel, fmtNumber(qty)), br, bg, bb)
                 if wCap > 0 then
-                    frame:AddLine(string.format("%s: %s / %s", weeklyLabel, fmtNumber(teForWeek), fmtNumber(wCap)), br, bg, bb, false)
-                    if remWeek > 0 then
-                        frame:AddLine(string.format("%s %s", fmtNumber(remWeek), remainingSuffix), 0.5, 1, 0.5, false)
-                    else
+                    frame:AddLine(string.format("%s: %s / %s", weeklyLabel, teNum and fmtNumber(teNum) or "\226\128\148", fmtNumber(wCap)), br, bg, bb, false)
+                    if remWeek <= 0 then
                         frame:AddLine(cappedText, 1, 0.35, 0.35, false)
+                    elseif teNum then
+                        frame:AddLine(string.format("%s %s", fmtNumber(remWeek), remainingSuffix), 0.5, 1, 0.5, false)
                     end
                 end
             elseif hasSeasonProgress then
-                local teForSeason = (teNum ~= nil) and teNum or 0
-                local remSeason = math.max((seasonMax or 0) - teForSeason, 0)
+                local remSeason = teNum and math.max((seasonMax or 0) - teNum, 0)
                 local br, bg, bb = TooltipBrightRGB()
                 frame:AddLine(string.format("%s %s", currentLabel, fmtNumber(qty)), br, bg, bb)
-                frame:AddLine(string.format("%s: %s / %s", seasonLabel, fmtNumber(teForSeason), fmtNumber(seasonMax or 0)), br, bg, bb, false)
-                if remSeason > 0 then
+                frame:AddLine(string.format("%s: %s / %s", seasonLabel, teNum and fmtNumber(teNum) or "\226\128\148", fmtNumber(seasonMax or 0)), br, bg, bb, false)
+                if remSeason and remSeason > 0 then
                     frame:AddLine(string.format("%s %s", fmtNumber(remSeason), remainingSuffix), 0.5, 1, 0.5, false)
-                else
+                elseif remSeason then
                     frame:AddLine(cappedText, 1, 0.35, 0.35, false)
                 end
             else
@@ -1750,7 +1760,12 @@ function TooltipService:RenderCurrencyTooltip(frame, data)
                 local cap = maxQty
                 local rem = math.max((cap or 0) - (qty or 0), 0)
                 local br, bg, bb = TooltipBrightRGB()
-                frame:AddLine(string.format("%s / %s", fmtNumber(qty), fmtNumber(cap or 0)), br, bg, bb, false)
+                local isApprox = currencyData and currencyData.isApprox
+                frame:AddLine(string.format("%s / %s", isApprox and ns.CurrencyRowState.ApproxText(currencyData)
+                    or fmtNumber(qty), fmtNumber(cap or 0)), br, bg, bb, false)
+                if isApprox then
+                    frame:AddLine(ns.CurrencyRowState.ApproxNote(currencyData), br, bg, bb, false)
+                end
                 if rem > 0 then
                     frame:AddLine(string.format("%s %s", fmtNumber(rem), remainingSuffix), 0.5, 1, 0.5, false)
                 else

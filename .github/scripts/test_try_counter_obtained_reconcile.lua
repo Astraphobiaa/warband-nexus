@@ -6,7 +6,7 @@
     attempts forever after the egg had already been obtained.
 
     Why the latch is the only thing that can stop it: the egg incubates for 7 days, so
-    C_MountJournal keeps reporting the Nether-Warped Drake as uncollected the whole time.
+    C_MountJournal keeps reporting the Nether-Swept Drake as uncollected the whole time.
     IsDropAttemptDone therefore has nothing to go on except the bags and tryCounts.obtained.
 
     Why the latch went missing: it is written only from the live loot routes. Fast auto-loot

@@ -70,6 +70,8 @@ local function LoadFile(rel)
 end
 
 LoadFile("Modules/Constants.lua")
+LoadFile("Modules/CurrencyCacheService_RowState.lua")
+LoadFile("Modules/CurrencyCacheService_Tree.lua")
 LoadFile("Modules/CurrencyCacheService.lua")
 
 local chars = WarbandNexus.db.global.characters

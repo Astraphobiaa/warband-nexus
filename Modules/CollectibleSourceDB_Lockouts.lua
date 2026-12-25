@@ -248,7 +248,7 @@ ns.CollectibleSourceDB_LockoutSources = {
     { sourceType = "lockout_quest", npcID = 193240, questID = 74024 },  -- Riverwalker Tamopo // under DF/Timed Based Rare (daily)
     { sourceType = "lockout_quest", npcID = 193241, questID = 74066 },  -- Lord Epochbrgl (daily)
     { sourceType = "lockout_quest", npcID = 193246, questID = 74013 },  -- Matriarch Remalla // under DF/Timed Based Rare (daily)
-    { sourceType = "lockout_quest", npcID = 193251, questID = 69885 },  -- Gruffy // under DF/Timed Based Rare (daily)
+    { sourceType = "lockout_quest", npcID = 193251, questID = 74001 },  -- Gruffy (daily; 69885 is his one-time quest)
     { sourceType = "lockout_quest", npcID = 193259, questID = 73870 },  -- Blue Terror (daily)
     { sourceType = "lockout_quest", npcID = 193266, questID = 74065 },  -- Lepidoralia the Resplendent (daily)
     { sourceType = "lockout_quest", npcID = 193269, questID = 74002 },  -- Grumbletrunk // under DF/Timed Based Rare (daily)

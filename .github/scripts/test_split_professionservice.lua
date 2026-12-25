@@ -66,7 +66,7 @@ local MOVED = {
     ["Modules/ProfessionService_Login.lua"] = {
         "CollectConcentrationOnLogin", "CollectMidnightKnowledgeOnLogin", "CollectExpansionProfessionsOnLogin",
         "IsExpansionProfessionsPersistedWarm", "IsKnowledgePersistedWarm", "ShouldSkipKnowledgeLoginWarmup",
-        "IsProfessionEquipmentPersistedWarm", "CollectKnowledgeOnLogin",
+        "CollectKnowledgeOnLogin",
     },
     ["Modules/ProfessionService_Queries.lua"] = {
         "GetAllConcentrationData", "GetProjectedConcentration", "GetConcentrationExpiringAlerts",

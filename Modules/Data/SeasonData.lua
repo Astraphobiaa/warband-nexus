@@ -26,17 +26,31 @@ ns.SeasonData = SeasonData
 --   in GearService_UpgradeTracks resolves overlaps in favour of the higher track).
 -- craftedTiers: crafted gear does NOT use the crest track — it recrafts to a tier cap.
 --   Ordered high -> low; GearService walks it top-down.
+--   quality is the base quality of the recipe that accepts the crest: Epic spark recipes (4) take only
+--   Hero / Myth, Rare recipes (3) take only Adventurer / Veteran. No recipe takes the Champion crest
+--   (its ModifiedCraftingCategory is the unused "Test Currency Reagent").
 
 -- weeklyCapPerTier: kept at 100 because that is the crests' MaxQty, but CurrencyTypes.db2
 -- reads MaxEarnablePerWeek = 0 with MaxQtyWorldStateID set (30934 for Myth Mistcrest) - the cap
 -- is a total that Blizzard raises weekly through a world state, not a fixed per-week allowance.
 -- Nothing reads Constants.CREST_UI.WEEKLY_CAP_PER_TIER yet, so this is a note, not a behaviour.
+
+-- Gold for one rank, in copper, per track. ItemExtendedCost.Money of upgrade groups 608-612 (Season 1)
+-- and 614-618 (Season 2), the same in both.
+local STEP_GOLD_COPPER = {
+    Adventurer = 10 * 10000,
+    Veteran    = 20 * 10000,
+    Champion   = 30 * 10000,
+    Hero       = 40 * 10000,
+    Myth       = 50 * 10000,
+}
+
 SeasonData.SEASONS = {
     -- MIDNIGHT SEASON 1 (12.0.x) - Dawncrests
     [1] = {
         label = "Midnight Season 1",
         crestPerLevel = 20,
-        goldPerLevelCopper = 10 * 10000,
+        goldPerLevelCopper = STEP_GOLD_COPPER,
         weeklyCapPerTier = 100,
         crestIDs = {
             Adventurer = 3383,
@@ -60,12 +74,27 @@ SeasonData.SEASONS = {
             Hero       = { 259, 263, 266, 269, 272, 276 },
             Myth       = { 272, 276, 279, 282, 285, 289 },
         },
+        -- Bonus IDs an item link carries at ranks 1..n (ItemBonusListGroupEntry groups 608-612). Ranks past
+        -- the sixth are above the crest cap (Nebulous Voidcore and similar): no further upgrade.
+        trackBonusIDs = {
+            Adventurer = { 12769, 12770, 12771, 12772, 12773, 12774, 12775, 12776 },
+            Veteran    = { 12777, 12778, 12779, 12780, 12781, 12782, 12783, 12784 },
+            Champion   = { 12785, 12786, 12787, 12788, 12789, 12790, 12791, 12792 },
+            Hero       = { 12793, 12794, 12795, 12796, 12797, 12798, 12799, 12800, 13653 },
+            Myth       = { 12801, 12802, 12803, 12804, 12805, 12806, 12807, 12808, 13654 },
+        },
+        -- Bonus IDs crafting reagents leave on the link -> base quality of the recipe that takes them
+        -- (4 = Epic spark recipe, 3 = Rare recipe). 12066 is the season spark (seen on saved links), the
+        -- rest are the crest bonuses (MCRCurrency.ItemBonusTreeID -> ItemBonusTreeNode).
+        craftedBonusIDs = {
+            [12066] = 4, [13621] = 4, [13622] = 4,
+            [13623] = 3, [13620] = 3,
+        },
         craftedTiers = {
-            { crestID = 3347, name = "Myth",       maxIlvl = 285, cost = 80 },
-            { crestID = 3345, name = "Hero",       maxIlvl = 272, cost = 60 },
-            { crestID = 3343, name = "Champion",   maxIlvl = 263, cost = 60 },
-            { crestID = 3341, name = "Veteran",    maxIlvl = 250, cost = 45 },
-            { crestID = 3383, name = "Adventurer", maxIlvl = 237, cost = 30 },
+            { crestID = 3347, name = "Myth",       maxIlvl = 285, cost = 80, quality = 4 },
+            { crestID = 3345, name = "Hero",       maxIlvl = 272, cost = 80, quality = 4 },
+            { crestID = 3341, name = "Veteran",    maxIlvl = 246, cost = 80, quality = 3 },
+            { crestID = 3383, name = "Adventurer", maxIlvl = 233, cost = 80, quality = 3 },
         },
         -- Corrected 2026-08-31 against CurrencyTypes.db2 (wago.tools): 3312 has no row at all,
         -- and 3313 / 3314 are "Raid Renown - Gallagio" tracker rows, not Radiant crest currencies.
@@ -74,38 +103,40 @@ SeasonData.SEASONS = {
             [3378] = { name = "Dawnlight Manaflux", category = "catalyst" },
             [3212] = { name = "Radiant Spark Dust", category = "spark" },
         },
-        -- "Where to farm" tooltip copy. Amount strings mix exact ("10\226\128\14318 / key") and
-        -- qualitative ("varies") because Blizzard does not document per-boss / per-tier amounts.
+        -- "Where to farm" tooltip copy: the activity list in each crest's CurrencyTypes.Description_lang.
         crestSources = {
             [3383] = {
                 "Repeatable Outdoor Events",
                 "Tier 4 Delves",
+                "Prey Hunts (Normal)",
             },
             [3341] = {
-                "Hard-Mode Prey events  (~15 / ~7\226\128\13110 min)",
-                "Heroic Seasonal Dungeons",
-                "Raid Finder bosses",
-                "Delves Tier 5\226\128\1316",
-                "Trovehunter\226\128\153s Bounty (T4\226\128\1315)",
+                "Repeatable Outdoor Events",
+                "Raid Finder Voidspire, The Dreamrift, March On Quel\226\128\153Danas",
+                "Heroic Season Dungeons",
+                "Delves (Tiers 5 to 6)",
+                "Trovehunter\226\128\153s Bounty (Tiers 4 to 5)",
+                "Prey Hunts (Hard)",
             },
             [3343] = {
-                "Mythic 0 Seasonal Dungeons",
-                "Mythic Keystone +2 to +3 (timed)",
-                "Normal Raid bosses",
-                "Delves Tier 7\226\128\13110",
-                "Trovehunter\226\128\153s Bounty (T6\226\128\1317)",
                 "Weekly Outdoor Events",
+                "Normal Voidspire, The Dreamrift, March On Quel\226\128\153Danas",
+                "Mythic Season Dungeons",
+                "Mythic Keystone Dungeons (+2 to +3)",
+                "Delves (Tiers 7 to 10)",
+                "Trovehunter\226\128\153s Bounty (Tiers 6 to 7)",
+                "Prey Hunts (Nightmare)",
             },
             [3345] = {
-                "Mythic Keystone +2 to +6 timed  (10\226\128\13118 / key)",
-                "Heroic Raid bosses",
-                "Delves Tier 11",
-                "Trovehunter\226\128\153s Bounty (T8+)",
+                "Heroic Voidspire, The Dreamrift, March On Quel\226\128\153Danas",
+                "Mythic Keystone Dungeons (+4 to +8)",
+                "Delves (Tier 11)",
+                "Trovehunter\226\128\153s Bounty (Tiers 8 and up)",
+                "Prey Hunts (Nightmare)",
             },
             [3347] = {
-                "Mythic Keystone +7 and higher  (10\226\128\13120 / key)",
-                "Mythic Raid bosses",
-                "T11 Bountiful Gilded Stash  (7 / run, up to 3 / week)",
+                "Mythic Voidspire, The Dreamrift, March On Quel\226\128\153Danas",
+                "Mythic Keystone Dungeons (+9 and up)",
             },
         },
     },
@@ -116,7 +147,7 @@ SeasonData.SEASONS = {
     [2] = {
         label = "Midnight Season 2",
         crestPerLevel = 20,
-        goldPerLevelCopper = 10 * 10000,
+        goldPerLevelCopper = STEP_GOLD_COPPER,
         weeklyCapPerTier = 100,
         -- Currency IDs verified on Wowhead 12.1.0 (currency=3442..3446).
         crestIDs = {
@@ -133,39 +164,41 @@ SeasonData.SEASONS = {
             [3445] = "Hero Mistcrest",
             [3446] = "Myth Mistcrest",
         },
-        -- RESOLVED 2026-08-31 from the client's own CurrencyTypes.db2 (wago.tools), which ends
-        -- the Set A / Set B guessing this table used to carry.
-        --
-        -- Each crest's Description_lang states the track it upgrades: Adventurer 269-282,
-        -- Veteran 282-295, Champion 295-308, Hero 308-321, Myth 321-334.
-        --
-        -- Those endpoints are ranks 2..6, not 1..6. Control: the same field on the Season 1
-        -- Dawncrests reads 224-237 / 237-250 / 250-263 / 263-276 / 276-289, and the verified S1
-        -- table above starts each track one rank lower (Adventurer rank 1 = 220). All five match,
-        -- so the reading is confirmed rather than assumed.
-        --
-        -- That makes Season 2 exactly Season 1 + 45 on every rank - the +45 that method.gg and
-        -- warcraft.wiki.gg reported, not the +39 that used to be here. The rank 1 values
-        -- (265 / 278 / 291 / 304 / 317) are the one derived part: DB2 gives rank 2, and S1's
-        -- verified +4/+3/+3/+3/+4 shape gives the step down to rank 1.
+        -- Item level of ranks 1..6, from the client's own upgrade groups (12.1.7.71586, read 2026-12-25):
+        -- ItemBonusListGroupEntry groups 614-618 -> ItemBonus type 49 -> ItemScalingConfig.ItemLevel.
+        -- Step pattern per track: +3, +3, +4, +3, +3. The crest descriptions in CurrencyTypes name
+        -- ranks 2 and 6 and agree. Saved item links agree as well (rank 1 = 305, rank 4 = 315 on Hero).
+        -- 276 and 289 are also Season 1 Hero / Myth 6/6, so the item level alone does not tell the
+        -- season: trackBonusIDs below does.
         trackIlvls = {
-            Adventurer = { 265, 269, 272, 275, 278, 282 },
-            Veteran    = { 278, 282, 285, 288, 291, 295 },
-            Champion   = { 291, 295, 298, 301, 304, 308 },
-            Hero       = { 304, 308, 311, 314, 317, 321 },
-            Myth       = { 317, 321, 324, 327, 330, 334 },
+            Adventurer = { 266, 269, 272, 276, 279, 282 },
+            Veteran    = { 279, 282, 285, 289, 292, 295 },
+            Champion   = { 292, 295, 298, 302, 305, 308 },
+            Hero       = { 305, 308, 311, 315, 318, 321 },
+            Myth       = { 318, 321, 324, 328, 331, 334 },
         },
-        -- Crafted caps come from the same DB2 descriptions ("sets the item level of the
-        -- resulting item to X-Y based on Quality"); the top of each range is the cap here.
-        -- Champion is the one gap: Blizzard omitted the crafting line from 3444's description,
-        -- so 305 follows the crafted = track - 3 offset the other four all share. VERIFY.
-        -- Recraft costs are still S1 numbers - no S2 source found for those yet.
+        -- Same reading as Season 1, groups 614-618.
+        trackBonusIDs = {
+            Adventurer = { 12817, 12818, 12819, 12820, 12821, 12822, 12823, 12824 },
+            Veteran    = { 12825, 12826, 12827, 12828, 12829, 12830, 12831, 12832 },
+            Champion   = { 12833, 12834, 12835, 12836, 12837, 12838, 12839, 12840 },
+            Hero       = { 12841, 12842, 12843, 12844, 12845, 12846, 12847, 12848 },
+            Myth       = { 12849, 12850, 12851, 12852, 12853, 12854, 12855, 12856, 13848 },
+        },
+        -- 13751 is the season spark. The Veteran crest turns a Rare craft Epic, so the quality on the
+        -- finished item does not tell which recipe made it; the bonus does.
+        craftedBonusIDs = {
+            [13751] = 4, [13835] = 4, [13836] = 4,
+            [13849] = 3, [13850] = 3,
+        },
+        -- Caps are the top of "sets the item level of the resulting item to X-Y based on Quality" in the
+        -- crest descriptions. Costs: ModifiedCraftingSpellSlot.ReagentCount is 80 on every recipe that
+        -- takes a crest (slot 392 for Hero / Myth, 469 and 470 for Adventurer / Veteran).
         craftedTiers = {
-            { crestID = 3446, name = "Myth",       maxIlvl = 331, cost = 80 },
-            { crestID = 3445, name = "Hero",       maxIlvl = 318, cost = 60 },
-            { crestID = 3444, name = "Champion",   maxIlvl = 305, cost = 60 },
-            { crestID = 3443, name = "Veteran",    maxIlvl = 292, cost = 45 },
-            { crestID = 3442, name = "Adventurer", maxIlvl = 279, cost = 30 },
+            { crestID = 3446, name = "Myth",       maxIlvl = 331, cost = 80, quality = 4 },
+            { crestID = 3445, name = "Hero",       maxIlvl = 318, cost = 80, quality = 4 },
+            { crestID = 3443, name = "Veteran",    maxIlvl = 292, cost = 80, quality = 3 },
+            { crestID = 3442, name = "Adventurer", maxIlvl = 279, cost = 80, quality = 3 },
         },
         -- Both verified against CurrencyTypes.db2 on 2026-08-31 (wago.tools).
         -- "Spark of Tides" does not exist - the S2 spark currency is Tidal Spark Dust (3509),
@@ -214,7 +247,7 @@ SeasonData.SEASONS = {
 
 -- Season-independent currencies that stay highlighted across rollovers.
 SeasonData.SHARED_KEY_CURRENCIES = {
-    [3089] = { name = "Coffer Key", category = "delves" },
+    [3028] = { name = "Restored Coffer Key", category = "delves" },
 }
 
 SeasonData.LATEST_SEASON = 2

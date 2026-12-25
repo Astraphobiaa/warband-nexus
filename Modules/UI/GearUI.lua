@@ -773,7 +773,8 @@ end
 
 --- Calculate achievable ilvl range for a crafted item based on player's crest inventory.
 --- Crafted items can be recrafted with crests to jump to higher ilvl tiers.
---- Each tier has its own crest type and cost (e.g. Myth = 80 crests, Hero = 60).
+--- Each tier has its own crest type and cost, and fits only recipes of its quality: Hero / Myth crests go
+--- into Epic spark recipes, Adventurer / Veteran into Rare ones (row.recipeQuality, GearService_ItemSeason).
 --- Also returns the next unaffordable tier info so UI can show what's needed.
 ---@return table|nil { minIlvl, maxIlvl, bestCrestName, bestCrestCost, nextTierName, nextTierCost, nextTierHave, nextTierMaxIlvl } or nil if no crests
 local function GetCraftedIlvlRange(upInfo, currencyAmounts)
@@ -790,12 +791,13 @@ local function GetCraftedIlvlRange(upInfo, currencyAmounts)
     for i = 1, #tiers do
         local tier = tiers[i]
         local have = currencyAmounts[tier.crestID] or 0
-        if have >= tier.cost and tier.maxIlvl > currentIlvl then
+        local fits = tier.quality == upInfo.recipeQuality and tier.maxIlvl > currentIlvl
+        if fits and have >= tier.cost then
             bestMaxIlvl = tier.maxIlvl
             bestCrestName = tier.name
             bestCrestCost = tier.cost
             break
-        elseif tier.maxIlvl > currentIlvl and not nextTierName then
+        elseif fits and not nextTierName then
             nextTierName = tier.name
             nextTierCost = tier.cost
             nextTierHave = have
@@ -839,7 +841,7 @@ local function CalculateAffordableUpgrades(upInfo, currencyAmounts)
     local tiers = TRACK_ILVLS and TRACK_ILVLS[trackName]
     if not tiers then return 0, 0 end
 
-    local goldPerUpgrade = upInfo.moneyCost or (ns.UPGRADE_GOLD_PER_LEVEL_COPPER or 100000)
+    local goldPerUpgrade = upInfo.moneyCost or ns.Gear_GetStepGoldCopper(trackName)
     local crestPerUpgrade = upInfo.crestCost or (ns.UPGRADE_CREST_PER_LEVEL or 20)
     local currencyID = upInfo.currencyID or 0
 
@@ -906,7 +908,8 @@ local function CanAffordImmediateNextStep(upInfo, currencyAmounts)
     local currTier = upInfo.currUpgrade or 0
     local maxTier = upInfo.maxUpgrade or 0
     if currTier >= maxTier then return false end
-    local goldNeed = upInfo.moneyCost or (ns.UPGRADE_GOLD_PER_LEVEL_COPPER or 100000)
+    local goldNeed = upInfo.moneyCost or ns.Gear_GetStepGoldCopper(upInfo.trackName)
+    if not goldNeed then return false end
     if GetGearCurrencyGoldCopper(currencyAmounts) < goldNeed then return false end
     local crestNeed = GetNextStepCrestNeed(upInfo)
     if crestNeed <= 0 then
@@ -2987,7 +2990,9 @@ local function ComputeGearPopulateSignatureCore(self, parts, curBlob, upPieces, 
         if c and c.currencyID ~= nil then
             local id = (type(c.currencyID) == "number") and c.currencyID or tonumber(c.currencyID)
             local amt = (type(c.amount) == "number") and c.amount or tonumber(c.amount)
-            curBlob[#curBlob + 1] = tostring(id or 0) .. ":" .. tostring(amt or 0)
+            -- The panel also prints the earned amount, which moves on its own (weekly reset).
+            local cd = id and id > 0 and self.GetCurrencyData and self:GetCurrencyData(id, canon)
+            curBlob[#curBlob + 1] = tostring(id or 0) .. ":" .. tostring(amt or 0) .. ":" .. tostring(cd and cd.totalEarned or "")
         end
     end
     local up

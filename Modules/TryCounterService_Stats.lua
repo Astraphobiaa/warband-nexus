@@ -56,6 +56,9 @@ end
 -- counts the kills of the week that cannot drop anything, so it seeds a character once and never again;
 -- the loot lane, which knows the lockout, counts from there.
 RT.lootOwnedStatItems = RT.lootOwnedStatItems or {}
+-- [itemID] = true : a container or a world boss without a statistic gives the item too, so the kill
+-- statistics are not all of its attempts.
+RT.liveSourceItems = RT.liveSourceItems or {}
 
 ---"--" on every id: the statistic answered, and the answer is no kill yet.
 local function StatisticsReadNone(statIds)
@@ -156,7 +159,10 @@ function Fns.ApplyTryCountFromStatisticTotals(tcType, tryKey, globalTotal, hadRe
         if killDelta > 0 then WN:SetTryCount(tcType, tryKey, currentCount + killDelta) end
         return killDelta > 0
     end
-    local syncDown = not (drop and RT.lootOwnedStatItems[drop.itemID]) and WN.db.profile.notifications
+    -- Never down for a statistic that misses a difficulty or a source: the live count is the only record of those.
+    local syncDown = not (drop and (RT.lootOwnedStatItems[drop.itemID] or RT.liveSourceItems[drop.itemID]
+            or Fns.IsStatisticBlind(drop)))
+        and WN.db.profile.notifications
         and WN.db.profile.notifications.syncTryCountDownToStatistics == true
     local newCount = syncDown and globalTotal or math.max(globalTotal, currentCount + killDelta)
     if newCount == currentCount then return false end
@@ -186,6 +192,13 @@ function Fns.RebuildMergedStatisticSeedIndex()
     wipe(RT.mergedStatSeedGroupList)
     wipe(RT.statSeedTryKeyPending)
     wipe(RT.lootOwnedStatItems)
+    wipe(RT.liveSourceItems)
+    for _, container in pairs(RT.containerDropDB or {}) do
+        local drops = container.drops or container
+        for i = 1, #drops do
+            if drops[i].itemID then RT.liveSourceItems[drops[i].itemID] = true end
+        end
+    end
     if not RT.npcDropDB then
         RT.statState.indexDirty = false
         if P and P.enabled and P.StopSlice then P:StopSlice(P.CAT.SVC, "TC_RebuildMergedStatIndex") end
@@ -195,7 +208,8 @@ function Fns.RebuildMergedStatisticSeedIndex()
         local hasLockout = RT.lockoutQuestsDB[npcID] ~= nil
         for idx = 1, #npcData do
             local drop = npcData[idx]
-            if type(drop) == "table" and drop.type and drop.itemID and not drop.guaranteed then
+            if type(drop) == "table" and drop.type and drop.itemID and not drop.guaranteed
+                and Fns.IsDropForThisCharacter(drop) then
                 local sids = drop.statisticIds
                 if Fns.DropHasStatisticIds(drop) then
                     -- One source without a lockout is enough to need the statistic.
@@ -221,6 +235,8 @@ function Fns.RebuildMergedStatisticSeedIndex()
                     else
                         RT.statSeedTryKeyPending[#RT.statSeedTryKeyPending + 1] = drop
                     end
+                elseif hasLockout then
+                    RT.liveSourceItems[drop.itemID] = true
                 end
             end
         end

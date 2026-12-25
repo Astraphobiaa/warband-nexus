@@ -1709,8 +1709,7 @@ function WarbandNexus:OnPlayerEnteringWorld(event, isInitialLogin, isReloadingUi
                 if P and P.enabled and lab then P:Stop(lab) end
                 lab = P and P.SliceLabel and P:SliceLabel(P.CAT.SVC, "CollectEquipment")
                 if P and P.enabled and lab then P:Start(lab) end
-                if self and self.CollectEquipmentOnLogin
-                    and not (self.IsProfessionEquipmentPersistedWarm and self:IsProfessionEquipmentPersistedWarm()) then
+                if self and self.CollectEquipmentOnLogin then
                     self:CollectEquipmentOnLogin()
                 end
                 if P and P.enabled and lab then P:Stop(lab) end

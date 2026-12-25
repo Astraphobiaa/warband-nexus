@@ -149,6 +149,7 @@ ns.Utilities.IsModuleEnabled = function() return true end
 LoadFile("Modules/Data/SeasonData.lua")
 LoadFile("Modules/GearService_Slots.lua")
 LoadFile("Modules/GearService_UpgradeTracks.lua")
+LoadFile("Modules/GearService_ItemSeason.lua")
 LoadFile("Modules/GearService.lua")
 LoadFile("Modules/GearService_StorageFind.lua")
 
@@ -230,6 +231,23 @@ do
     msgs = GearMessages()
     assert_eq(#msgs == 1 and HasSlot(msgs[1], 1), true, "swap reports slot 1")
     assert_eq(tipReads, 1, "A2: swap reads one tooltip, for the new link")
+end
+
+print("Phase 5b: the link's upgrade bonus wins over the tooltip and the item level")
+do
+    local saved = equipped[8]
+    -- Season 1 Myth 5/6 (285); the stub tooltip says Hero 3/6.
+    local old = "|cffa335ee|Hitem:6008::::::::90:62::5:1:12805:::::|h[Item6008]|h|r"
+    equipped[8], ilvlByLink[old], equipLocByID[6008] = old, 285, "INVTYPE_FEET"
+    WarbandNexus:ScanEquippedGear(8)
+    assert_eq(Row().slots[8].upgradeTrack, nil, "a Season 1 item stores no current-season track")
+    assert_eq(Row().slots[8].notUpgradeable, true, "and is stored as not upgradeable")
+    local current = "|cffa335ee|Hitem:6009::::::::90:62::5:1:12844:::::|h[Item6009]|h|r"
+    equipped[8], ilvlByLink[current], equipLocByID[6009] = current, 315, "INVTYPE_FEET"
+    WarbandNexus:ScanEquippedGear(8)
+    assert_eq(Row().slots[8].currUpgrade, 4, "Hero 4/6 at 315 is stored with its rank")
+    equipped[8] = saved
+    WarbandNexus:ScanEquippedGear(8)
 end
 
 print("Phase 6 (A3): PLAYER_LOGOUT does no live read")

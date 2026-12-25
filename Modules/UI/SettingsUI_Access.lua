@@ -358,7 +358,7 @@ function M.AppendAccessPanel(ctx)
             VaultDisplayCheckbox("tooltipGildedStash", "CONFIG_VAULT_DISPLAY_STASH", "CONFIG_VAULT_DISPLAY_STASH_DESC",
                 "Gilded Stashes", "Weekly gilded stash claims."),
             VaultDisplayCheckbox("tooltipManaflux", "CONFIG_VAULT_DISPLAY_MANAFLUX", "CONFIG_VAULT_DISPLAY_MANAFLUX_DESC",
-                "Dawnlight Manaflux", "Held manaflux currency."),
+                "Venomblight Manaflux", "Held manaflux currency."),
             VaultDisplayCheckbox("tooltipKeystone", "CONFIG_VAULT_DISPLAY_KEYSTONE", "CONFIG_VAULT_DISPLAY_KEYSTONE_DESC",
                 "Mythic+ keystone", "Owned keystone level and dungeon."),
             VaultDisplayCheckbox("tooltipMythicScore", "CONFIG_VAULT_DISPLAY_MYTHIC_SCORE", "CONFIG_VAULT_DISPLAY_MYTHIC_SCORE_DESC",

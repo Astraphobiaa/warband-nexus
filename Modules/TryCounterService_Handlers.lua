@@ -337,11 +337,12 @@ function WarbandNexus:OnTryCounterEncounterEnd(event, encounterID, encounterName
             if RT.tryCounterNpcEligible[npcID] and RT.npcDropDB[npcID] then
                 -- A boss can hold both kinds: the statistic sync counts one, the lootless miss the other.
                 if Fns.IsRaidOrDungeonInstance() then
+                    Fns.DropStaleReseedMarks(RT.npcDropDB[npcID], safeDiffID)
                     if Fns.NpcEntryHasStatisticIds(RT.npcDropDB[npcID]) then
                         Fns.MarkNpcForRuntimeStatReseed(npcID, safeDiffID)
                         statRefreshScheduled = true
                     end
-                    if not lootlessMissNpcID and Fns.NpcEntryHasStatlessDrop(RT.npcDropDB[npcID]) then
+                    if not lootlessMissNpcID and Fns.NpcEntryHasStatlessDrop(RT.npcDropDB[npcID], safeDiffID) then
                         lootlessMissNpcID = npcID
                     end
                 end

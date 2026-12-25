@@ -915,7 +915,6 @@ function Fns.ProcessMatchedLootSource(self, ctx, allSourceGUIDs, lootRouteSource
     if #trackable == 0 then
         if diffSkipped then
             local itemLink = Fns.GetDropItemLink(diffSkipped.drop)
-            local currentLabel = RT.DIFFICULTY_ID_TO_LABELS[encounterDiffID] or tostring(encounterDiffID or "?")
             local skipDedupKey = (matchedEncounterID and ("diffskip_enc_" .. tostring(matchedEncounterID)))
                 or (matchedNpcID and ("diffskip_npc_" .. tostring(matchedNpcID)))
                 or ("diffskip_item_" .. tostring(diffSkipped.drop and diffSkipped.drop.itemID or 0))
@@ -926,7 +925,7 @@ function Fns.ProcessMatchedLootSource(self, ctx, allSourceGUIDs, lootRouteSource
                 Fns.TryChat(format(
                     "|cff9370DB[WN-Counter]|r |cff888888" ..
                     ((ns.L and ns.L["TRYCOUNTER_DIFFICULTY_SKIP"]) or "Skipped: %s requires %s difficulty (current: %s)"),
-                    itemLink, diffSkipped.required, currentLabel
+                    itemLink, Fns.DescribeDifficultyGate(diffSkipped.drop, encounterDiffID)
                 ))
             end
         end
@@ -1176,7 +1175,7 @@ function WarbandNexus:ProcessContainerLoot(lootRouteSource)
         local trackable = {}
         for i = 1, #drops do
             local drop = drops[i]
-            if not Fns.IsDropSettled(drop) then
+            if Fns.IsDropLootableByPlayer(drop) and not Fns.IsDropSettled(drop) then
                 trackable[#trackable + 1] = drop
             end
         end

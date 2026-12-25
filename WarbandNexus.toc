@@ -103,7 +103,10 @@ Modules\CollectionService_Achievements.lua
 Modules\ReputationScanner.lua
 Modules\ReputationProcessor.lua
 Modules\ReputationCacheService.lua
+Modules\CurrencyCacheService_RowState.lua
+Modules\CurrencyCacheService_Tree.lua
 Modules\CurrencyCacheService.lua
+Modules\CurrencyCacheService_Transfers.lua
 Modules\PvECacheService.lua
 Modules\PvECacheService_MythicPlus.lua
 Modules\PvECacheService_Vault.lua
@@ -147,6 +150,8 @@ Modules\PlansManager.lua
 Modules\AchievementFrameIntegration.lua
 Modules\CollectibleSourceDB_Backfill.lua
 Modules\CollectibleSourceDB_Lockouts.lua
+Modules\CollectibleSourceDB_Verified.lua
+Modules\CollectibleSourceDB_Bosses.lua
 Modules\CollectibleSourceDB_Merge.lua
 Modules\CollectibleSourceDB.lua
 Modules\CollectibleFactionDB.lua
@@ -191,6 +196,7 @@ Modules\GearService_Slots.lua
 # SeasonData fills Constants.CREST_UI and feeds GearService_UpgradeTracks — must load before both
 Modules\Data\SeasonData.lua
 Modules\GearService_UpgradeTracks.lua
+Modules\GearService_ItemSeason.lua
 Modules\GearService.lua
 Modules\GearService_StorageFind.lua
 
@@ -259,6 +265,7 @@ Modules\UI\CharacterTrackingDialog.lua
 Modules\UI\MailDetailsPopup.lua
 Modules\UI\CharactersUI.lua
 Modules\UI\CharactersUI_GoldCards.lua
+Modules\UI\CharactersUI_RowExtras.lua
 Modules\UI\CharactersUI_Row.lua
 Modules\UI\CharactersUI_Dialogs.lua
 Modules\UI\CurrencyUI.lua

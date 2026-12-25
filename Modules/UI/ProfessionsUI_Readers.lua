@@ -94,6 +94,34 @@ function ProfUI.GetCounter(char, slID, key)
     return math.min(current, total), total, entry.stale == true
 end
 
+---@return number|nil time() of the reading behind the First Craft value: bonuses that all have a quest are
+---read with the weekly progress, the others come from the recipe scan, which a login does not repeat
+function ProfUI.GetFirstCraftReadTime(char, slID)
+    local data = ns.ProfessionMidnightData
+    if data and data.firstCraftByQuestOnly[slID] then
+        local progress = ns.GetCharacterWeeklyKnowledge(char, slID)
+        return progress and progress.readAt
+    end
+    local recipes = ProfUI.GetRecipes(char, slID)
+    return recipes and recipes.lastScan
+end
+
+---@return number|nil time() of the last read of the profession's equipment slots, also of empty ones
+function ProfUI.GetEquipmentReadTime(char, profName)
+    local store = type(char.professionEquipment) == "table" and char.professionEquipment or {}
+    local row = store[profName]
+    return store._scannedAt and store._scannedAt[profName] or type(row) == "table" and row.lastUpdate or nil
+end
+
+---@return number|nil time() of the newest reading of the stored cooldowns
+function ProfUI.GetCooldownReadTime(char, slID)
+    local readAt
+    for _, info in pairs(slID and ProfUI.GetLineRow(char.professionCooldowns, slID) or {}) do
+        readAt = max(readAt or 0, tonumber(info.lastUpdate) or 0)
+    end
+    return readAt
+end
+
 ---@return number ready recipes that can be crafted now
 ---@return number total recipes with a stored cooldown
 function ProfUI.GetCooldownCounts(char, slID)

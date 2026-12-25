@@ -524,7 +524,7 @@ do
     check(Grow(drop, function() Kill(1) end), 1, "the first ever kill of a character counts")
 
     -- The boss's chest is looted before the client's statistic has risen: chest and statistic are one kill.
-    local CHEST = 193081
+    local CHEST = 193905
     local azure = DropOf(CHEST, 43952)
     local malygos, malygosEnc
     for enc, npcs in pairs(RT.encounterDB) do

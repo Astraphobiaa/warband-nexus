@@ -395,8 +395,8 @@ local RefreshSavedInstances = function()
         local pass = (diff == 17 and filters.lfr)
             or (diff == 14 and filters.normal)
             or (diff == 15 and filters.heroic)
-            or (diff == 16 and filters.mythic)
-            or (diff ~= 14 and diff ~= 15 and diff ~= 16 and diff ~= 17)
+            or ((diff == 16 or diff == 233) and filters.mythic)  -- 233: Mythic, flexible size
+            or (diff ~= 14 and diff ~= 15 and diff ~= 16 and diff ~= 17 and diff ~= 233)
         if pass then
             filtered[#filtered + 1] = g
         end

@@ -299,6 +299,8 @@ do
     cns.CharacterService = { IsCharacterTracked = function() return true end }
     C_CurrencyInfo = { GetCurrencyInfo = function() return nil end }
     LoadFile("Modules/Constants.lua", cns)
+    LoadFile("Modules/CurrencyCacheService_RowState.lua", cns)
+    LoadFile("Modules/CurrencyCacheService_Tree.lua", cns)
     LoadFile("Modules/CurrencyCacheService.lua", cns)
     local CC = cns.CurrencyCache
     local fullScans, syncs = 0, 0

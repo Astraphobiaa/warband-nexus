@@ -46,6 +46,7 @@
       - yields: optional; for "item" that leads to mount/pet (e.g. egg -> mount)
       - collectedQuestID: optional; quest that flags the drop as learned (drakewatcher manuscripts)
       - covenantID: optional; Shadowlands covenant the drop is limited to (1 Kyrian .. 4 Necrolord)
+      - faction, classID: optional; "Alliance" / "Horde" or a class ID, others never get the drop
       - pickpocket: optional; only pickpocketing gives it, kills are not attempts
       - statisticIds, dropDifficulty, difficultyIDs: per source row or per drop. A row's value is stamped
         on each of its drops while merging; the merged per-NPC array holds none. statisticIds: list every WoW Statistics column that counts
@@ -105,6 +106,15 @@ local _cracklingShard = {
     },
 }
 
+-- 10 / 25 player, Normal and Heroic: the Encounter Journal does not list these mounts for Raid Finder.
+local _legacyRaidNoLFR = { 3, 4, 5, 6 }
+
+-- Vault of Archavon and its anniversary event: AllowableRace gives each faction its own item.
+local _blackWarMammoths = {
+    { type = "mount", itemID = 43959, name = "Reins of the Grand Black War Mammoth", mountID = 286, faction = "Alliance" },
+    { type = "mount", itemID = 44083, name = "Reins of the Grand Black War Mammoth", mountID = 287, faction = "Horde" },
+}
+
 -- Darkflame Cleft final boss (Wick's Lead); npc 210798 journal / 210797 alternate template
 local _wicksLeadDarkness = {
     { type = "mount", itemID = 225548, name = "Wick's Lead" },
@@ -139,6 +149,7 @@ local _quantumCourser = {
           { type = "mount", itemID = 159921, name = "Mummified Raptor Skull" },
           { type = "mount", itemID = 44151, name = "Reins of the Blue Proto-Drake" },
           { type = "mount", itemID = 63040, name = "Reins of the Drake of the North Wind" },
+          { type = "mount", itemID = 133543, name = "Reins of the Infinite Timereaver" },
           { type = "mount", itemID = 32768, name = "Reins of the Raven Lord" },
           { type = "mount", itemID = 63043, name = "Reins of the Vitreous Stone Drake" },
           { type = "mount", itemID = 159842, name = "Sharkbait's Favorite Crackers" },
@@ -233,7 +244,7 @@ local _coiledIsleRareMounts = {
 }
 
 -- MIDNIGHT 12.0 Fishing mount chain:
--- Nether-Warped Egg -> Nether-Warped Drake (mount; item 260916 = "Lost Nether Drake" in-game).
+-- Nether-Warped Egg -> Nether-Swept Drake (mount; item 260916 = "Nether-Swept Drake" in-game).
 -- Drop source: direct fishing loot (bobber/pool) in ALL main Midnight zones.
 -- Verified against community fishing-zone datasets:
 --   Eversong Woods (2395), Harandar (2413), Zul'Aman (2437), Voidstorm (2405), Slayer's Rise (2444).
@@ -257,9 +268,9 @@ local _coiledIsleRareMounts = {
 local _netherWarpedEgg = {
     { type = "item", itemID = 268730, name = "Nether-Warped Egg",
       yields = {
-          { type = "mount", itemID = 260916, name = "Nether-Warped Drake" },
+          { type = "mount", itemID = 260916, name = "Nether-Swept Drake" },
       },
-      tryCountReflectsTo = { type = "mount", itemID = 260916, name = "Nether-Warped Drake" },
+      tryCountReflectsTo = { type = "mount", itemID = 260916, name = "Nether-Swept Drake" },
       -- Oceanic Vortex (Voidstorm fishing pool, Wowhead object=524813): the egg is not on its loot
       -- table, so a vortex cast is not an attempt. Wowhead search listing 2026-10-09; the object page
       -- itself is region-blocked here — confirm the pool's GameObject id from a live loot source GUID.
@@ -459,7 +470,7 @@ ns.CollectibleSourceDB = {
         -- INTENTIONAL DUPLICATE mount itemIDs vs npcs: many raids put loot on a
         -- GameObject chest while the boss NPC row drives statistics/encounter context.
         -- WotLK
-        { sourceType = "object", objectID = 193081,  -- Alexstrasza's Gift (Eye of Eternity - post-Malygos chest)
+        { sourceType = "object", objectID = 193905,  -- Alexstrasza's Gift (Eye of Eternity - post-Malygos chest, 10)
           drops = {
               { type = "mount", itemID = 43952, name = "Reins of the Azure Drake" },
               { type = "mount", itemID = 43953, name = "Reins of the Blue Drake" },
@@ -468,13 +479,14 @@ ns.CollectibleSourceDB = {
         -- Cataclysm
         { sourceType = "object", objectID = 210220,  -- Elementium Fragment (Dragon Soul - post-Deathwing chest)
           drops = {
-              { type = "mount", itemID = 77067, name = "Reins of the Blazing Drake" },
+              { type = "mount", itemID = 77067, name = "Reins of the Blazing Drake", difficultyIDs = _legacyRaidNoLFR },
               { type = "mount", itemID = 77069, name = "Life-Binder's Handmaiden", dropDifficulty = "Heroic" },
           },
         },
         -- MoP
-        { sourceType = "object", objectID = 214424,  -- Cache of Pure Energy (Mogu'shan Vaults - post-Elegon chest)
+        { sourceType = "object", objectID = 214383,  -- Cache of Pure Energy (Mogu'shan Vaults - post-Elegon chest)
           drops = { { type = "mount", itemID = 87777, name = "Reins of the Astral Cloud Serpent" } },
+          difficultyIDs = _legacyRaidNoLFR,
         },
         -- Shadowlands
         { sourceType = "object", objectID = 369898,  -- Domination-Etched Treasure Cache (Sanctum of Domination, post-Sylvanas)
@@ -495,8 +507,8 @@ ns.CollectibleSourceDB = {
         { sourceType = "fishing", mapID = 0,
           drops = { { type = "mount", itemID = 46109, name = "Sea Turtle" } },
         },
-        -- Dalaran Underbelly (WotLK/Legion)
-        { sourceType = "fishing", mapID = 125,
+        -- Dalaran and its sewers (Crystalsong; map 126 is not a child of 125)
+        { sourceType = "fishing", mapIDs = { 125, 126 },
           drops = { { type = "pet", itemID = 43698, name = "Giant Sewer Rat" } },
         },
         -- Argus zones (Legion 7.3) - Pond Nettle (BoE but one-time learn)
@@ -629,8 +641,8 @@ ns.CollectibleSourceDB = {
         { sourceType = "container", containerItemID = 232465,  -- Bronze Goblin Waveshredder container (Undermine)
           drops = { { type = "mount", itemID = 233064, name = "Bronze Goblin Waveshredder" } },
         },
-        { sourceType = "container", containerItemID = 233557,  -- Personalized Goblin S.C.R.A.Per container (Undermine)
-          drops = { { type = "mount", itemID = 229949, name = "Personalized Goblin S.C.R.A.Per" } },
+        { sourceType = "container", containerItemID = 233557,  -- Personalized Goblin S.C.R.A.P.per container (Undermine)
+          drops = { { type = "mount", itemID = 229949, name = "Personalized Goblin S.C.R.A.P.per" } },
         },
         { sourceType = "container", containerItemID = 237132,  -- Bilgewater Bombardier container (Undermine)
           drops = { { type = "mount", itemID = 229957, name = "Bilgewater Bombardier" } },
@@ -647,8 +659,8 @@ ns.CollectibleSourceDB = {
         { sourceType = "container", containerItemID = 245611,  -- Curious Slateback container (Karesh)
           drops = { { type = "mount", itemID = 242734, name = "Curious Slateback" } },
         },
-        { sourceType = "container", containerItemID = 239546,  -- Void-Scarred Lynx container (Hallowfall 11.1.5)
-          drops = { { type = "mount", itemID = 239563, name = "Void-Scarred Lynx" } },
+        { sourceType = "container", containerItemID = 239546,  -- Shadowbound Leash (Void-Scarred Lynx) container (Hallowfall 11.1.5)
+          drops = { { type = "mount", itemID = 239563, name = "Shadowbound Leash" } },
         },
         -- Midnight 12.0 Paragon / Event Caches
         { sourceType = "container", containerItemID = 267299,  -- Slayer's Duellum Trove (Voidstorm paragon cache)
@@ -683,7 +695,7 @@ ns.CollectibleSourceDB = {
         -- Players receive the container once per day via LFG, open from bags → ProcessContainerLoot.
         { sourceType = "container", containerItemID = 54537,  -- Heart-Shaped Box (Love is in the Air)
           drops = {
-              { type = "mount", itemID = 50250,  name = "Big Love Rocket" },
+              { type = "mount", itemID = 50250,  name = "X-45 Heartbreaker" },
               { type = "mount", itemID = 235658, name = "Spring Butterfly" },
           },
         },
@@ -693,24 +705,21 @@ ns.CollectibleSourceDB = {
               { type = "mount", itemID = 247721, name = "The Headless Horseman's Ghoulish Charger" },
           },
         },
-        { sourceType = "container", containerItemID = 54516,  -- Loot-Filled Pumpkin (Hallow's End - legacy item ID)
-          drops = {
-              { type = "mount", itemID = 37012,  name = "The Horseman's Reins" },
-              { type = "mount", itemID = 247721, name = "The Headless Horseman's Ghoulish Charger" },
-          },
+        { sourceType = "container", containerItemID = 54516,  -- Loot-Filled Pumpkin (Hallow's End - legacy item ID, gone before the Ghoulish Charger existed)
+          drops = { { type = "mount", itemID = 37012,  name = "The Horseman's Reins" } },
         },
         { sourceType = "container", containerItemID = 117393,  -- Keg-Shaped Treasure Chest (Brewfest - modern retail)
           drops = {
               { type = "mount", itemID = 37828,  name = "Great Brewfest Kodo" },
               { type = "mount", itemID = 33977,  name = "Swift Brewfest Ram" },
-              { type = "mount", itemID = 248761, name = "Brewfest Barrel Bomber" },
+              { type = "mount", itemID = 248761, name = "Brewfest Bomber" },
           },
         },
         { sourceType = "container", containerItemID = 54535,  -- Keg-Shaped Treasure Chest (Brewfest - legacy item ID)
           drops = {
               { type = "mount", itemID = 37828,  name = "Great Brewfest Kodo" },
               { type = "mount", itemID = 33977,  name = "Swift Brewfest Ram" },
-              { type = "mount", itemID = 248761, name = "Brewfest Barrel Bomber" },
+              { type = "mount", itemID = 248761, name = "Brewfest Bomber" },
           },
         },
         { sourceType = "container", containerItemID = 117394,  -- Satchel of Chilled Goods (Midsummer - Ahune daily)
@@ -730,8 +739,8 @@ ns.CollectibleSourceDB = {
         -- raresOnly=true: tooltip only on rare/elite/worldboss classification
         -- hostileOnly=true: also require UnitCanAttack (excludes Restoration Stones etc. that use Creature tooltip + rare vignette)
         -- Quel'Thalas region (Cerulean Hawkstrider, Cobalt Dragonhawk)
-        { sourceType = "zone_drop", mapIDs = { 2393, 2395, 2424 }, raresOnly = true, hostileOnly = true,
-          drops = _quelThalasRareMounts,  -- Silvermoon, Eversong Woods, Isle of Quel'Danas
+        { sourceType = "zone_drop", mapIDs = { 2393, 2395 }, raresOnly = true, hostileOnly = true,
+          drops = _quelThalasRareMounts,  -- Silvermoon, Eversong Woods (the client text names no other zone)
         },
         -- Harandar (Rootstalker Grimlynx, Vibrant Petalwing)
         { sourceType = "zone_drop", mapIDs = { 2413, 2576 }, raresOnly = true, hostileOnly = true,
@@ -742,8 +751,8 @@ ns.CollectibleSourceDB = {
           drops = _zulAmanRareMounts,  -- Zul'Aman, Atal'Aman
         },
         -- Voidstorm (Augmented Stormray, Sanguine Harrower)
-        { sourceType = "zone_drop", mapIDs = { 2405, 2541 }, raresOnly = true, hostileOnly = true,
-          drops = _voidstormRareMounts,  -- Voidstorm, Arcantina
+        { sourceType = "zone_drop", mapIDs = { 2405 }, raresOnly = true, hostileOnly = true,
+          drops = _voidstormRareMounts,  -- Voidstorm; Slayer's Rise is its child map
         },
         -- MIDNIGHT 12.1 - The Coiled Isle (Topaz Skyfang, Ruby Writhe)
         { sourceType = "zone_drop", mapIDs = { 2512, 2509, 2613, 2642 }, raresOnly = true, hostileOnly = true,
@@ -771,25 +780,17 @@ ns.CollectibleSourceDB = {
         { sourceType = "instance_boss", npcID = 14509, foreverOnly = true,  -- High Priest Thekal (ZG, vanilla)
           drops = { { type = "mount", itemID = 19902, name = "Swift Zulian Tiger" } },
         },
-        -- AQ40 Trash Mobs
-        { sourceType = "npc", npcID = 15246,  -- Qiraji Mindslayer (AQ40)
-          drops = _qirajiCrystals,
-        },
-        { sourceType = "npc", npcID = 15317,  -- Qiraji Champion (AQ40)
-          drops = _qirajiCrystals,
-        },
-        { sourceType = "npc", npcID = 15247,  -- Vekniss Stinger (AQ40)
-          drops = _qirajiCrystals,
-        },
-        { sourceType = "npc", npcID = 15311,  -- Anubisath Sentinel (AQ40)
-          drops = _qirajiCrystals,
-        },
-        { sourceType = "npc", npcID = 15249,  -- Vekniss Wasp (AQ40)
-          drops = _qirajiCrystals,
-        },
-        { sourceType = "npc", npcID = 15310,  -- Vekniss Hive Crawler (AQ40)
-          drops = _qirajiCrystals,
-        },
+        -- AQ40 Trash Mobs (2026-12-25: IDs and names per Rarity; Wowhead lists ten droppers too)
+        { sourceType = "npc", npcID = 15246, drops = _qirajiCrystals },  -- Qiraji Mindslayer
+        { sourceType = "npc", npcID = 15247, drops = _qirajiCrystals },  -- Qiraji Brainwasher
+        { sourceType = "npc", npcID = 15249, drops = _qirajiCrystals },  -- Qiraji Lasher
+        { sourceType = "npc", npcID = 15250, drops = _qirajiCrystals },  -- Qiraji Slayer
+        { sourceType = "npc", npcID = 15252, drops = _qirajiCrystals },  -- Qiraji Champion
+        { sourceType = "npc", npcID = 15262, drops = _qirajiCrystals },  -- Obsidian Eradicator
+        { sourceType = "npc", npcID = 15264, drops = _qirajiCrystals },  -- Anubisath Sentinel
+        { sourceType = "npc", npcID = 15277, drops = _qirajiCrystals },  -- Anubisath Defender
+        { sourceType = "npc", npcID = 15311, drops = _qirajiCrystals },  -- Anubisath Warder
+        { sourceType = "npc", npcID = 15312, drops = _qirajiCrystals },  -- Obsidian Nullifier
 
         -- THE BURNING CRUSADE
         { sourceType = "instance_boss", npcID = 16152,  -- Attumen the Huntsman (Karazhan)
@@ -801,7 +802,8 @@ ns.CollectibleSourceDB = {
         },
         { sourceType = "instance_boss", npcID = 24664,  -- Kael'thas Sunstrider (Magister's Terrace)
           drops = { { type = "mount", itemID = 35513, name = "Swift White Hawkstrider" } },
-          statisticIds = { 1082 },  -- Kael'thas kills (Magister's Terrace); DB2 12.0.1
+          -- Heroic and Timewalking (journal tables 12.1.7, difficulties 2 and 24; both are "Heroic" here).
+          -- No statisticIds: 1082 also counts Normal kills, which cannot drop the mount.
           dropDifficulty = "Heroic",
         },
         { sourceType = "instance_boss", npcID = 23035,  -- Anzu (Sethekk Halls Heroic)
@@ -827,10 +829,9 @@ ns.CollectibleSourceDB = {
         },
         { sourceType = "instance_boss", npcID = 28860,  -- Sartharion (Obsidian Sanctum 3D)
           drops = {
-              { type = "mount", itemID = 43986, name = "Reins of the Black Drake" },
-              { type = "mount", itemID = 43954, name = "Reins of the Twilight Drake" },
+              { type = "mount", itemID = 43986, name = "Reins of the Black Drake", dropDifficulty = "10N", statisticIds = { 1392 } },
+              { type = "mount", itemID = 43954, name = "Reins of the Twilight Drake", dropDifficulty = "25N", statisticIds = { 1393 } },
           },
-          statisticIds = { 1392, 1393 },
         },
         { sourceType = "instance_boss", npcID = 33288,  -- Yogg-Saron (Ulduar 0-Light)
           drops = { { type = "mount", itemID = 45693, name = "Mimiron's Head" } },
@@ -845,33 +846,21 @@ ns.CollectibleSourceDB = {
           statisticIds = { 4688 },
           dropDifficulty = "25H",
         },
-        -- Vault of Archavon bosses (faction-specific item IDs)
+        -- Vault of Archavon bosses (one mammoth per faction)
         { sourceType = "instance_boss", npcID = 31125,  -- Archavon the Stone Watcher
-          drops = {
-              { type = "mount", itemID = 43959, name = "Reins of the Grand Black War Mammoth" },  -- Alliance
-              { type = "mount", itemID = 44083, name = "Reins of the Grand Black War Mammoth" },  -- Horde
-          },
+          drops = _blackWarMammoths,
           statisticIds = { 1753, 1754 },
         },
         { sourceType = "instance_boss", npcID = 33993,  -- Emalon the Storm Watcher
-          drops = {
-              { type = "mount", itemID = 43959, name = "Reins of the Grand Black War Mammoth" },
-              { type = "mount", itemID = 44083, name = "Reins of the Grand Black War Mammoth" },
-          },
+          drops = _blackWarMammoths,
           statisticIds = { 3236, 2870 },
         },
         { sourceType = "instance_boss", npcID = 35013,  -- Koralon the Flame Watcher
-          drops = {
-              { type = "mount", itemID = 43959, name = "Reins of the Grand Black War Mammoth" },
-              { type = "mount", itemID = 44083, name = "Reins of the Grand Black War Mammoth" },
-          },
+          drops = _blackWarMammoths,
           statisticIds = { 4074, 4075 },
         },
         { sourceType = "instance_boss", npcID = 38433,  -- Toravon the Ice Watcher
-          drops = {
-              { type = "mount", itemID = 43959, name = "Reins of the Grand Black War Mammoth" },
-              { type = "mount", itemID = 44083, name = "Reins of the Grand Black War Mammoth" },
-          },
+          drops = _blackWarMammoths,
           statisticIds = { 4657, 4658 },
         },
 
@@ -881,6 +870,7 @@ ns.CollectibleSourceDB = {
         },
         { sourceType = "instance_boss", npcID = 43214,  -- Slabhide (The Stonecore) - ALL DIFFICULTIES
           drops = { { type = "mount", itemID = 63043, name = "Reins of the Vitreous Stone Drake" } },
+          difficultyIDs = { 1, 2, 24 },
         },
         { sourceType = "instance_boss", npcID = 46753,  -- Al'Akir (Throne of the Four Winds)
           drops = { { type = "mount", itemID = 63041, name = "Reins of the Drake of the South Wind" } },
@@ -894,9 +884,10 @@ ns.CollectibleSourceDB = {
           drops = { { type = "mount", itemID = 68824, name = "Swift Zulian Panther" } },
           dropDifficulty = "Heroic",
         },
-        { sourceType = "instance_boss", npcID = 55294,  -- Ultraxion (Dragon Soul) - ALL DIFFICULTIES
+        { sourceType = "instance_boss", npcID = 55294,  -- Ultraxion (Dragon Soul) - all but Raid Finder
           drops = { { type = "mount", itemID = 78919, name = "Experiment 12-B" } },
           statisticIds = { 6161, 6162 },
+          difficultyIDs = _legacyRaidNoLFR,
         },
         { sourceType = "instance_boss", npcID = 52530,  -- Alysrazor (Firelands)
           drops = { { type = "mount", itemID = 71665, name = "Flametalon of Alysrazor" } },
@@ -908,7 +899,7 @@ ns.CollectibleSourceDB = {
         },
         { sourceType = "instance_boss", npcID = 56173,  -- Madness of Deathwing (Dragon Soul)
           drops = {
-              { type = "mount", itemID = 77067, name = "Reins of the Blazing Drake" },
+              { type = "mount", itemID = 77067, name = "Reins of the Blazing Drake", difficultyIDs = _legacyRaidNoLFR },
               { type = "mount", itemID = 77069, name = "Life-Binder's Handmaiden", dropDifficulty = "Heroic",
                 statisticIds = { 6168 } },  -- Heroic kills only; 6167 counts Normal
           },
@@ -950,14 +941,17 @@ ns.CollectibleSourceDB = {
         { sourceType = "instance_boss", npcID = 60410,  -- Elegon (Mogu'shan Vaults)
           drops = { { type = "mount", itemID = 87777, name = "Reins of the Astral Cloud Serpent" } },
           statisticIds = { 6797, 6798, 7924, 7923 },
+          difficultyIDs = _legacyRaidNoLFR,
         },
         { sourceType = "instance_boss", npcID = 68476,  -- Horridon (Throne of Thunder)
           drops = { { type = "mount", itemID = 93666, name = "Spawn of Horridon" } },
           statisticIds = { 8151, 8149, 8152, 8150 },
+          difficultyIDs = _legacyRaidNoLFR,
         },
         { sourceType = "instance_boss", npcID = 69712,  -- Ji-Kun (Throne of Thunder)
           drops = { { type = "mount", itemID = 95059, name = "Clutch of Ji-Kun" } },
           statisticIds = { 8171, 8169, 8172, 8170 },
+          difficultyIDs = _legacyRaidNoLFR,
         },
         { sourceType = "instance_boss", npcID = 71865,  -- Garrosh Hellscream (Siege of Orgrimmar Mythic)
           drops = { { type = "mount", itemID = 104253, name = "Kor'kron Juggernaut" } },
@@ -1014,16 +1008,16 @@ ns.CollectibleSourceDB = {
         -- Battle for Azeroth
         { sourceType = "instance_boss", npcID = 155157,  -- HK-8 (Operation: Mechagon Mythic megadungeon)
           drops = _mechagonPeacekeeper,
-          dropDifficulty = "Mythic",
+          dropDifficulty = "Mythic", difficultyIDs = { 23 },
         },
         { sourceType = "instance_boss", npcID = 150190,  -- HK-8 alternate creature template
           drops = _mechagonPeacekeeper,
-          dropDifficulty = "Mythic",
+          dropDifficulty = "Mythic", difficultyIDs = { 23 },
         },
         { sourceType = "encounter", encounterID = 2291, npcIDs = { 155157, 150190 } },     -- HK-8 Aerial Oppression Unit
         -- Chrono-Lord Deios (Dawn of the Infinite Mythic). 199000: AllTheThings + Rarity, 209892: warcraft.wiki.gg.
-        { sourceType = "instance_boss", npcID = 199000, drops = _quantumCourser, dropDifficulty = "Mythic" },
-        { sourceType = "instance_boss", npcID = 209892, drops = _quantumCourser, dropDifficulty = "Mythic" },
+        { sourceType = "instance_boss", npcID = 199000, drops = _quantumCourser, dropDifficulty = "Mythic", difficultyIDs = { 23 } },
+        { sourceType = "instance_boss", npcID = 209892, drops = _quantumCourser, dropDifficulty = "Mythic", difficultyIDs = { 23 } },
         { sourceType = "encounter", encounterID = 2673, npcIDs = { 199000, 209892 } },
         { sourceType = "instance_boss", npcID = 126983,  -- Harlan Sweete (Freehold Mythic)
           drops = _sharkbaitCrackers,
@@ -1038,7 +1032,7 @@ ns.CollectibleSourceDB = {
         { sourceType = "instance_boss", npcID = 136160,  -- King Dazar (Kings' Rest Mythic)
           drops = _mummifiedRaptor,
           statisticIds = { 12763 },
-          dropDifficulty = "Mythic",
+          dropDifficulty = "Mythic", difficultyIDs = { 23, 8 },  -- client text: also Challenger's Cache
         },
         { sourceType = "encounter", encounterID = 2096, npcIDs = { 126983 } },             -- Harlan Sweete
         { sourceType = "encounter", encounterID = 2123, npcIDs = { 133007 } },             -- Unbound Abomination
@@ -1059,12 +1053,10 @@ ns.CollectibleSourceDB = {
           -- kill. Array form lists both so the [WN-Drops] line can show them and green the one you are
           -- in; M+ resolves to the "Mythic" label via isChallengeMode.
           dropDifficulty = { "Heroic", "Mythic" },
-          -- 15177 "Tazavesh, the Veiled Market" -- a single completion counter; the game does not split
-          -- this dungeon per difficulty the way it does Kel'Thuzad/Sylvanas, which is itself evidence the
-          -- drop is not Mythic-gated. The previous 15168 was a Sanctum of Domination statistic (verified
-          -- in-game: GetStatistic(15168) = "--", 15177 = run count), so the seed was always empty.
+          -- No statisticIds: 15177 is the achievement for finishing the dungeon, not a kill counter. The
+          -- kill statistic 15168 points at this encounter (2442, client tables 12.1.7), but it was "--"
+          -- in-game after finished runs, so every kill is counted live and does not depend on it.
           drops = _cartelGlider,
-          statisticIds = { 15177 },
         },
         { sourceType = "encounter", encounterID = 2442, npcIDs = { 180863 } },             -- So'leah
         { sourceType = "encounter", encounterID = 2429, npcIDs = { 178738 } },             -- The Nine
@@ -1189,24 +1181,25 @@ ns.CollectibleSourceDB = {
         { sourceType = "encounter_name", encounterName = "Zul'jan",       npcIDs = { 259447 } },  -- Altar of Fangs (12.1)
         -- Darkflame Cleft — ENCOUNTER_END encounterName is localized (Midnight 12.0 secret encounterID fallback).
         { sourceType = "encounter_name", encounterName = "The Darkness", npcIDs = { 210798, 210797 } },
-        { sourceType = "encounter_name", encounterName = "Die Dunkelheit", npcIDs = { 210798, 210797 } },
+        { sourceType = "encounter_name", encounterName = "Die Finsternis", npcIDs = { 210798, 210797 } },
         { sourceType = "encounter_name", encounterName = "La Oscuridad", npcIDs = { 210798, 210797 } },
-        { sourceType = "encounter_name", encounterName = "Les Tenebres", npcIDs = { 210798, 210797 } },
         { sourceType = "encounter_name", encounterName = "Les Ténèbres", npcIDs = { 210798, 210797 } },
-        { sourceType = "encounter_name", encounterName = "L'Obscurite", npcIDs = { 210798, 210797 } },
-        { sourceType = "encounter_name", encounterName = "A Escuridao", npcIDs = { 210798, 210797 } },
+        { sourceType = "encounter_name", encounterName = "L'Oscurità", npcIDs = { 210798, 210797 } },
+        { sourceType = "encounter_name", encounterName = "A Escuridão", npcIDs = { 210798, 210797 } },
         { sourceType = "encounter_name", encounterName = "Тьма", npcIDs = { 210798, 210797 } },
         { sourceType = "encounter_name", encounterName = "Karanlık", npcIDs = { 210798, 210797 } },
-        { sourceType = "encounter_name", encounterName = "어둠", npcIDs = { 210798, 210797 } },
-        { sourceType = "encounter_name", encounterName = "黑暗", npcIDs = { 210798, 210797 } },
+        { sourceType = "encounter_name", encounterName = "어둠의 존재", npcIDs = { 210798, 210797 } },
+        { sourceType = "encounter_name", encounterName = "黑暗之主", npcIDs = { 210798, 210797 } },
+        { sourceType = "encounter_name", encounterName = "無邊黑暗", npcIDs = { 210798, 210797 } },
         -- Sanctum of Domination — ENCOUNTER_END encounterName is localized; encounterID may differ in TW/reprints.
         { sourceType = "encounter_name", encounterName = "Sylvanas Windläufer", npcIDs = { 175732 } },
         { sourceType = "encounter_name", encounterName = "Sylvanas Coursevent", npcIDs = { 175732 } },
         { sourceType = "encounter_name", encounterName = "Sylvanas Brisaveloz", npcIDs = { 175732 } },
-        { sourceType = "encounter_name", encounterName = "Sylvanas Correventos", npcIDs = { 175732 } },
+        { sourceType = "encounter_name", encounterName = "Sylvana Correventos", npcIDs = { 175732 } },
+        { sourceType = "encounter_name", encounterName = "Sylvanas Ventolesto", npcIDs = { 175732 } },
         { sourceType = "encounter_name", encounterName = "Сильвана Ветрокрылая", npcIDs = { 175732 } },
         { sourceType = "encounter_name", encounterName = "希尔瓦娜斯·风行者", npcIDs = { 175732 } },
-        { sourceType = "encounter_name", encounterName = "希瓦娜斯·風行者", npcIDs = { 175732 } },
+        { sourceType = "encounter_name", encounterName = "希瓦娜斯‧風行者", npcIDs = { 175732 } },
         { sourceType = "encounter_name", encounterName = "실바나스 윈드러너", npcIDs = { 175732 } },
         { sourceType = "encounter_name", encounterName = "Sylvanas Rüzgarlaşan", npcIDs = { 175732 } },
 
@@ -1427,7 +1420,7 @@ ns.CollectibleSourceDB = {
         -- Dungeon Bosses
         [114262] = { -- Attumen the Huntsman (Return to Karazhan)
             { type = "mount", itemID = 142236, name = "Midnight's Eternal Reins" },
-            dropDifficulty = "Mythic",
+            dropDifficulty = "Mythic", difficultyIDs = { 23 },
         },
 
         -- Argus Rares [Verified]
@@ -1454,21 +1447,21 @@ ns.CollectibleSourceDB = {
         },
 
         -- Raid Bosses [Verified]
-        [105503] = { -- Gul'dan (The Nighthold) - ALL DIFFICULTIES
-            { type = "mount", itemID = 137574, name = "Living Infernal Core",
+        [105503] = { -- Gul'dan (The Nighthold)
+            { type = "mount", itemID = 137574, name = "Living Infernal Core", difficultyIDs = { 14, 15, 16 },
               statisticIds = { 10978, 10979, 10980 } },  -- Gul'dan kills (N, H, M)
             { type = "mount", itemID = 137575, name = "Fiendish Hellfire Core", dropDifficulty = "Mythic",
               statisticIds = { 10980 } },  -- Gul'dan kills (M only); Hellfire is Mythic-only
             -- NOTE: Living Infernal Core drops on N/H/M, Fiendish Hellfire Core is Mythic-only
         },
         [104154] = { -- Gul'dan (The Nighthold - normal form) [Verified]
-            { type = "mount", itemID = 137574, name = "Living Infernal Core",
+            { type = "mount", itemID = 137574, name = "Living Infernal Core", difficultyIDs = { 14, 15, 16 },
               statisticIds = { 10978, 10979, 10980 } },
             { type = "mount", itemID = 137575, name = "Fiendish Hellfire Core", dropDifficulty = "Mythic",
               statisticIds = { 10980 } },
         },
         [111022] = { -- The Demon Within (The Nighthold - Mythic phase) [Verified]
-            { type = "mount", itemID = 137574, name = "Living Infernal Core",
+            { type = "mount", itemID = 137574, name = "Living Infernal Core", difficultyIDs = { 14, 15, 16 },
               statisticIds = { 10978, 10979, 10980 } },
             { type = "mount", itemID = 137575, name = "Fiendish Hellfire Core", dropDifficulty = "Mythic",
               statisticIds = { 10980 } },
@@ -1494,9 +1487,9 @@ ns.CollectibleSourceDB = {
 
         -- World Bosses
         [111573] = { -- Kosumoth the Hungering (Eye of Azshara / Broken Isles)
-            { type = "mount", itemID = 138201, name = "Fathom Dweller" },
-            { type = "pet",   itemID = 140261, name = "Hungering Claw" },
-            -- NOTE: Biweekly world boss; region alternates between mount and pet reward weekly.
+            { type = "mount", itemID = 138201, name = "Fathom Dweller", guaranteed = true },
+            { type = "pet",   itemID = 140261, name = "Hungering Claw", guaranteed = true },
+            -- NOTE: reward of world quest 43798 (mount or pet in turn, for the whole region), not a random drop.
             -- Requires attunement (activate 10 Hungering Orbs hidden across Broken Isles).
             -- Lockout quest 43798 (DANGER: Kosumoth the Hungering); NPC 111573; mount 138201 / pet 140261 (warcraft.wiki.gg).
         },
@@ -1533,10 +1526,8 @@ ns.CollectibleSourceDB = {
 
         -- BfA Zone Drops: Terrified Pack Mule (Drustvar - Hexthralled / Corlain line)
         -- Community baseline + cross-checked "dropped by" lists (duplicate display names = extra creature ids).
-        [129995] = _terrifiedPackMule,  -- Emily Mayville (rare)
-        [130016] = _terrifiedPackMule,  -- Emily Mayville (alt spawn / phase)
         [131519] = _terrifiedPackMule,  -- Hexthralled Falconer
-        [131529] = _terrifiedPackMule,  -- Hexthralled Villager (verify in-game if renamed)
+        [131529] = _terrifiedPackMule,  -- Hexthralled Crossbowman
         [131530] = _terrifiedPackMule,  -- Hexthralled Ravager
         [131534] = _terrifiedPackMule,  -- Hexthralled Guardsman (cursed horse, Corlain)
         [131859] = _terrifiedPackMule,  -- Hexthralled Crossbowman (alt template)
@@ -1555,9 +1546,9 @@ ns.CollectibleSourceDB = {
         [120613] = _bloodfeaster,  -- Blood Troll Warmother
         [122204] = _bloodfeaster,  -- Blood Witch Najima
         [122239] = _bloodfeaster,  -- Blood Priest
+        [122240] = _bloodfeaster,  -- Bloodhunter Cursecarver
         [123071] = _bloodfeaster,  -- Blood Hunter
         [123328] = _bloodfeaster,  -- Warmother Boatema
-        [123437] = _bloodfeaster,  -- Bloodhunter Cursecarver
         [123439] = _bloodfeaster,  -- Bloodhunter War-Witch
         [123441] = _bloodfeaster,  -- Bloodhunter Warmother
         [124547] = _bloodfeaster,  -- Blood Troll Marauder
@@ -1578,9 +1569,6 @@ ns.CollectibleSourceDB = {
         [128770] = _bloodfeaster,  -- Warmother Nagla
         [128773] = _bloodfeaster,  -- Amaki Bloodsinger
         [129723] = _bloodfeaster,  -- Blood Troll (generic Nazmir)
-        [131155] = _bloodfeaster,  -- Nazwathan Guardian
-        [131156] = _bloodfeaster,  -- Nazwathan Hulk
-        [131157] = _bloodfeaster,  -- Nazwathan Blood Bender
         [131658] = _bloodfeaster,  -- Amaki Warrider
         [133063] = _bloodfeaster,  -- Nazmani Blood Witch
         [133077] = _bloodfeaster,  -- Nazmani War Slave
@@ -1633,10 +1621,10 @@ ns.CollectibleSourceDB = {
             { type = "mount", itemID = 163644, name = "Swift Albino Raptor" },
         },
         [142741] = { -- Doomrider Helgrim (Arathi - Alliance)
-            { type = "mount", itemID = 163579, name = "Highland Mustang" },
+            { type = "mount", itemID = 163579, name = "Highland Mustang", faction = "Alliance" },
         },
         [142739] = { -- Knight-Captain Aldrin (Arathi - Horde)
-            { type = "mount", itemID = 163578, name = "Broken Highland Mustang" },
+            { type = "mount", itemID = 163578, name = "Broken Highland Mustang", faction = "Horde" },
         },
 
         -- Warfront: Darkshore
@@ -1740,7 +1728,7 @@ ns.CollectibleSourceDB = {
             { type = "mount", itemID = 180461, name = "Horrid Dredwing" },
         },
         [166679] = { -- Hopecrusher (Revendreth)
-            { type = "mount", itemID = 180581, name = "Hopecrusher Gargon" },
+            { type = "mount", itemID = 180581, name = "Hopecrusher Gargon", covenantID = 2 },
         },
         [160821] = { -- Worldedge Gorger (Revendreth)
             { type = "item", itemID = 180583, name = "Impressionable Gorger Spawn", repeatable = false,
@@ -1754,7 +1742,7 @@ ns.CollectibleSourceDB = {
             { type = "mount", itemID = 182080, name = "Predatory Plagueroc" },
         },
         [162586] = { -- Tahonta (Maldraxxus)
-            { type = "mount", itemID = 182075, name = "Bonehoof Tauralus" },
+            { type = "mount", itemID = 182075, name = "Bonehoof Tauralus", covenantID = 4 },
         },
         [157309] = { -- Violet Mistake (Maldraxxus)
             { type = "mount", itemID = 182079, name = "Slime-Covered Reins of the Hulking Deathroc" },
@@ -1799,7 +1787,7 @@ ns.CollectibleSourceDB = {
             { type = "mount", itemID = 180730, name = "Wild Glimmerfur Prowler" },
         },
         [164112] = { -- Humon'gozz (Ardenweald)
-            { type = "mount", itemID = 182650, name = "Unusual Ally" },
+            { type = "mount", itemID = 182650, name = "Arboreal Gulper" },
         },
 
         -- Bastion
@@ -1942,11 +1930,13 @@ ns.CollectibleSourceDB = {
             dropDifficulty = "Mythic",
             -- NOTE: Mythic-only phoenix mount from Dragonflight final raid
         },
-        [201791] = { -- Scalecommander Sarkareth (Aberrus, the Shadowed Crucible Mythic)
-            { type = "mount", itemID = 205876, name = "Highland Drake: Embodiment of the Hellforged", collectedQuestID = 75967 },
-            statisticIds = { 18227 },  -- Sarkareth kills (Mythic Aberrus); DB2 12.0.1
-            dropDifficulty = "Mythic",
-            -- NOTE: Mythic-only drakewatcher manuscript; encounterID 2685
+        [201791] = { -- Scalecommander Sarkareth (Aberrus, the Shadowed Crucible)
+            { type = "mount", itemID = 205876, name = "Highland Drake: Embodiment of the Hellforged", collectedQuestID = 75967,
+              statisticIds = { 18227 }, dropDifficulty = "Mythic" },  -- Sarkareth kills (Mythic Aberrus); DB2 12.0.1
+            -- Raid Finder / Normal / Heroic drop their own copy of the same manuscript: one shared count.
+            { type = "mount", itemID = 206955, name = "Highland Drake: Embodiment of the Hellforged", collectedQuestID = 75967,
+              statisticIds = { 18187, 18198, 18218 }, difficultyIDs = { 14, 15, 17 },
+              tryCountReflectsTo = { type = "mount", itemID = 205876, name = "Highland Drake: Embodiment of the Hellforged" } },
         },
 
         -- Dungeon Bosses [Verified]
@@ -2130,14 +2120,14 @@ ns.CollectibleSourceDB = {
             { type = "mount", itemID = 262914, name = "Spectral Hawkstrider", repeatable = false },
             statisticIds = { 41295 },  -- The Restless Heart kills (Mythic Windrunner Spire); DB2 12.0.1
             dropDifficulty = "Mythic",
-            difficultyIDs = { 23, 8 },  -- Mythic dungeon + Mythic Keystone (M+); same encounter, no separate M+ entry
+            difficultyIDs = { 23, 8 },  -- client text: boss or Challenger's Cache
         },
         [231865] = { -- Degentrius (Magisters' Terrace) â€” Lucent Hawkstrider â€” encounterID 3074 (npcID 231865)
             -- mountID: journal id (avoids GetMountFromItem when secret in instances); spell fallback still applies
             { type = "mount", itemID = 260231, name = "Lucent Hawkstrider", mountID = 2817, repeatable = false },
             statisticIds = { 61217 },  -- Degentrius kills (Mythic Magisters' Terrace); DB2 12.0.1
             dropDifficulty = "Mythic",
-            difficultyIDs = { 23, 8 },  -- Mythic dungeon + Mythic Keystone (M+)
+            difficultyIDs = { 23, 8 },  -- client text: boss or Challenger's Cache
         },
         [214650] = { -- Midnight Falls encounter (March on Quel'Danas raid, final boss) — encounterID 3183
             -- Seat of the Triumvirate (Legion / M+ rotation) reuses npcID 214650 and boss name L'ura.
@@ -2190,11 +2180,15 @@ ns.CollectibleSourceDB = {
         ["Lord Aurius Rivendare"] = { 10440, 45412 },
         -- AQ40 Trash (Temple of Ahn'Qiraj)
         ["Qiraji Mindslayer"] = { 15246 },
-        ["Qiraji Champion"] = { 15317 },
-        ["Vekniss Stinger"] = { 15247 },
-        ["Anubisath Sentinel"] = { 15311 },
-        ["Vekniss Wasp"] = { 15249 },
-        ["Vekniss Hive Crawler"] = { 15310 },
+        ["Qiraji Brainwasher"] = { 15247 },
+        ["Qiraji Lasher"] = { 15249 },
+        ["Qiraji Slayer"] = { 15250 },
+        ["Qiraji Champion"] = { 15252 },
+        ["Obsidian Eradicator"] = { 15262 },
+        ["Anubisath Sentinel"] = { 15264 },
+        ["Anubisath Defender"] = { 15277 },
+        ["Anubisath Warder"] = { 15311 },
+        ["Obsidian Nullifier"] = { 15312 },
         -- TBC
         ["Attumen the Huntsman"] = { 16152, 114262 },
         ["Kael'thas Sunstrider"] = { 19622, 24664 },
@@ -2251,14 +2245,15 @@ ns.CollectibleSourceDB = {
         ["Leydi Jaina Proudmoore"] = { 165396 },
         ["Lady Jaina Prachtmeer"] = { 165396 },
         ["Dame Jaina Portvaillant"] = { 165396 },
-        ["Lady Jaina Valororgullo"] = { 165396 },
-        ["Lady Jaina Orgulhomar"] = { 165396 },
-        ["Lady Jaina Mareorgoglio"] = { 165396 },
+        ["Lady Jaina Valiente"] = { 165396 },
+        ["Grã-senhora Jaina Proudmore"] = { 165396 },
+        ["Dama Jaina Marefiero"] = { 165396 },
         ["Леди Джайна Праудмур"] = { 165396 },
-        ["吉安娜·普罗德摩尔女士"] = { 165396 },
-        ["珍娜·普羅德摩爾女士"] = { 165396 },
+        ["吉安娜·普罗德摩尔"] = { 165396 },
+        ["珍娜‧普勞德摩爾女士"] = { 165396 },
         ["여군주 제이나 프라우드무어"] = { 165396 },
         ["High Tinker Mekkatorque"] = { 144796 },
+        ["King Mechagon"] = { 150397 },
         ["N'Zoth the Corruptor"] = { 158041 },
         -- Shadowlands
         ["Nalthor the Rimebinder"] = { 162693 },
@@ -2487,7 +2482,7 @@ end
 
 -- Fold in the satellite row lists (earlier in the TOC) before typed-source normalization, so their
 -- rows flow through the same npcs/containers/zones build.
-for _, field in ipairs({ "CollectibleSourceDB_BackfillSources", "CollectibleSourceDB_LockoutSources" }) do
+for _, field in ipairs({ "CollectibleSourceDB_BackfillSources", "CollectibleSourceDB_LockoutSources", "CollectibleSourceDB_VerifiedSources" }) do
     local rows = ns[field]
     if type(rows) == "table" then
         local sources = ns.CollectibleSourceDB.sources
@@ -2589,6 +2584,7 @@ local function MergeLegacyNpcs(db)
     end
 end
 MergeLegacyNpcs(ns.CollectibleSourceDB)
+ns.CollectibleSourceMerge.ApplyBossAliases(ns.CollectibleSourceDB, ns.CollectibleSourceDB_BossNpcAliases)
 
 -- "Contained in : <container>" label. GetItemInfo returns nil until the client has the container cached;
 -- the lazy indexes below used to keep the bare "Contained in" for the whole session. Now an unresolved
@@ -2731,7 +2727,7 @@ end
 
 -- MOUNT SOURCE LOOKUP (for Plans when API returns empty)
 -- Returns display string when mount is in DB (fishing, zone_drop, npc, etc.).
--- Used when C_MountJournal.GetMountInfoExtraByID returns empty (e.g. Nether-Warped Drake).
+-- Used when C_MountJournal.GetMountInfoExtraByID returns empty (e.g. Nether-Swept Drake).
 -- Lazy-builds mountID -> sourceString index via GetMountFromItem(itemID).
 function ns.CollectibleSourceDB.GetSourceStringForMount(mountID)
     if not mountID or type(mountID) ~= "number" then return nil end
@@ -2877,7 +2873,7 @@ ns.CollectibleSourceDB.dropRates = {
     [46109] = 0.00014, -- Sea Turtle (Northrend / Retail Fishing pools)
     [49636] = 0.015, -- Reins of the Onyxian Drake (Onyxia, Onyxia's Lair)
     [43986] = 0.04, -- Reins of the Black Drake (Sartharion 3D 10-man)
-    [50250] = 0.0003, -- Big Love Rocket (Apothecary Hummel, Love is in the Air)
+    [50250] = 0.0003, -- X-45 Heartbreaker (Apothecary Hummel, Love is in the Air)
     [50818] = 0.01, -- Invincible's Reins (The Lich King 25H, Icecrown Citadel)
     -- Cataclysm
     [63040] = 0.01, -- Reins of the Drake of the North Wind (Altairus, Vortex Pinnacle)
@@ -2915,10 +2911,8 @@ ns.CollectibleSourceDB.dropRates = {
     [116786] = 0.03, -- Smoky Direwolf (Garrison Invasion Strongbox)
     [123890] = 0.01, -- Felsteel Annihilator (Archimonde Mythic, Hellfire Citadel)
     -- Legion
-    [137574] = 0.01, -- Living Infernal Core (Gul'dan Mythic, Nighthold)
-    [137575] = 0.01, -- Fiendish Hellfire Core (Gul'dan Normal/Heroic, Nighthold)
-    [138201] = 0.01, -- Fathom Dweller (Kosumoth the Hungering, Eye of Azshara)
-    [140261] = 0.02, -- Hungering Claw (Kosumoth the Hungering)
+    [137574] = 0.01, -- Living Infernal Core (Gul'dan Normal/Heroic/Mythic, Nighthold)
+    [137575] = 0.01, -- Fiendish Hellfire Core (Gul'dan Mythic, Nighthold)
     [142236] = 0.01, -- Midnight's Eternal Reins (Attumen the Huntsman, Return to Karazhan)
     [142552] = 0.2, -- Smoldering Ember Wyrm (Nightbane, Return to Karazhan)
     [143643] = 0.01, -- Abyss Worm (Mistress Sassz'ine, Tomb of Sargeras)
@@ -2949,7 +2943,7 @@ ns.CollectibleSourceDB.dropRates = {
     [160829] = 0.01, -- Underrot Crawg Harness (Unbound Abomination, Underrot)
     [163131] = 0.0002, -- Great Sea Ray (BfA Open Water Fishing)
     [163573] = 0.0003, -- Goldenmane's Reins (Stormsong Valley World Drop BoE)
-    [163574] = 0.0003, -- Chewed-On Reins of the Terrified Pack Mule (Nazmir World Drop BoE)
+    [163574] = 0.0003, -- Chewed-On Reins of the Terrified Pack Mule (Drustvar World Drop BoE)
     [163575] = 0.0003, -- Reins of a Tamed Bloodfeaster (Nazmir World Drop BoE)
     [163576] = 0.0003, -- Captured Dune Scavenger (Vol'dun World Drop BoE)
     [163578] = 0.03, -- Broken Highland Mustang (Knight-Captain Aldrin rare, Arathi Highlands)
@@ -2997,7 +2991,7 @@ ns.CollectibleSourceDB.dropRates = {
     [182084] = 0.02, -- Gorespine (Nerissa Heartless rare, Maldraxxus)
     [182085] = 0.02, -- Blisterback Bloodtusk (Warbringer Mal'Korak rare, Maldraxxus)
     [182589] = 0.02, -- Loyal Gorger (Impressionable Gorger Spawn, Worldedge Gorger)
-    [182650] = 0.02, -- Unusual Ally (Wildseed / Ardenweald rares)
+    [182650] = 0.02, -- Arboreal Gulper (Wildseed / Ardenweald rares)
     [183800] = 0.03, -- Amber Ardenmoth (Wild Hunt Paragon Cache)
     [184062] = 0.02, -- Gnawed Reins of the Battle-Bound Warhound (Theater of Pain rare elites)
     [184160] = 0.03, -- Bulbous Necroray (Oozing Necroray Egg container)
@@ -3048,7 +3042,7 @@ ns.CollectibleSourceDB.dropRates = {
     [229937] = 0.03, -- Blackwater Bonecrusher (Undermine Blackwater Supply container)
     [229941] = 0.01, -- Innovation Investigator (Undermine Dungeon / Gallagio rare)
     [229943] = 0.03, -- Steamwheedle Supplier (Steamwheedle Supply container)
-    [229949] = 0.03, -- Personalized Goblin S.C.R.A.Per (Undermine S.C.R.A.P. container)
+    [229949] = 0.03, -- Personalized Goblin S.C.R.A.P.per (Undermine S.C.R.A.P. container)
     [229951] = 0.03, -- Venture Co-ordinator (Venture Co. Supply container)
     [229952] = 0.01, -- Asset Advocator (Undermine Encounter drop)
     [229953] = 0.03, -- Salvaged Goblin Gazillionaire's Flying Machine (Undermine rare drops)
@@ -3065,35 +3059,35 @@ ns.CollectibleSourceDB.dropRates = {
     [234741] = 0.02, -- Miscellaneous Mechanica (Undermine Quest/Starter item)
     [235658] = 0.01, -- Spring Butterfly (Brightly Colored Egg, Noblegarden)
     [236960] = 0.03, -- Prototype A.S.M.R. (Chrome King Gallywix, Liberation of Undermine)
-    [239563] = 0.03, -- Void-Scarred Lynx (Hallowfall 11.1.5 Supply container)
+    [239563] = 0.03, -- Shadowbound Leash (Hallowfall 11.1.5 Supply container)
     [242734] = 0.03, -- Curious Slateback (Karesh Curious Cache container)
     [246067] = 0.03, -- Pearlescent Krolusk (Karesh World Rare drop)
     [246160] = 0.03, -- Sthaarbs's Last Lunch (Karesh Sthaarbs rare)
     [246590] = 0.5, -- Ashes of Belo'ren (Midnight Falls Mythic raid, ~50% per-player)
     [246735] = 0.01, -- Rootstalker Grimlynx (Zul'Aman / Midnight dungeon drop)
     [247721] = 0.01, -- The Headless Horseman's Ghoulish Charger (Hallow's End modern box)
-    [248761] = 0.015, -- Brewfest Barrel Bomber (Coren Direbrew Keg-Shaped Chest)
+    [248761] = 0.015, -- Brewfest Bomber (Coren Direbrew Keg-Shaped Chest)
     [252012] = 0.01, -- Vibrant Petalwing (Midnight Encounter drop)
-    [257085] = 0.01, -- Augmented Stormray (Midnight Encounter drop)
+    [257085] = 0.0015, -- Augmented Stormray (Voidstorm rares; Wowhead 124 in 86000)
     [257147] = 0.01, -- Cobalt Dragonhawk (Midnight Encounter drop)
     [257152] = 0.01, -- Amani Sharptalon (Midnight Encounter drop)
     [257156] = 0.01, -- Cerulean Hawkstrider (Midnight Encounter drop)
     [257176] = 0.03, -- Duskbrute Harrower (Voidstorm Paragon container)
     [257180] = 0.03, -- Reins of the Contained Stormarion Defender (Stormarion Pinnacle Cache)
     [257200] = 0.01, -- Escaped Witherbark Pango (Midnight Encounter drop)
-    [260231] = 0.03, -- Lucent Hawkstrider (Quel'Thalas Sunstrider rare)
-    [260635] = 0.01, -- Sanguine Harrower (Midnight Encounter drop)
-    [260916] = 0.0001, -- Nether-Warped Drake (Midnight Fishing pools)
-    [262914] = 0.03, -- Spectral Hawkstrider (Ghostlands / Sunwell rare)
+    [260231] = 0.03, -- Lucent Hawkstrider (Degentrius Mythic, Magisters' Terrace)
+    [260635] = 0.0015, -- Sanguine Harrower (Voidstorm rares; Wowhead 137 in 86000)
+    [260916] = 0.0004, -- Nether-Swept Drake (hatches from the egg below: same rate)
+    [262914] = 0.03, -- Spectral Hawkstrider (Restless Heart Mythic, Windrunner Spire)
     [265030] = 0.03, -- Kai (Victorious Stormarion caches)
-    [268730] = 0.01, -- Nether-Warped Egg (Midnight rare drop)
+    [268730] = 0.0004, -- Nether-Warped Egg (Midnight fishing; Rarity lists 1 in 2500)
     [275464] = 0.03, -- Sun Festival's Painted Roc (Sun Festival event container)
     [275658] = 0.5, -- Primeval Skyfriend (Ula'tek Mythic raid, ~50% per-player)
     [275659] = 0.01, -- Hexflame Reaver (Ral'kala public event)
     [276207] = 0.02, -- Preyhunter's Masquerade (Midnight Rare Toy)
     [276234] = 0.03, -- Vibrant Venomfang (Midnight Coiled Isle Pet container)
-    [276549] = 0.01, -- Topaz Skyfang (Coiled Isle daily rares)
-    [276803] = 0.01, -- Ruby Writhe (Coiled Isle daily rares)
+    [276549] = 0.001, -- Topaz Skyfang (Coiled Isle daily rares; Wowhead 49 in 51000)
+    [276803] = 0.001, -- Ruby Writhe (Coiled Isle daily rares; Wowhead 56 in 49000)
     [276804] = 0.008, -- The Writhing Brood (Zul'jan Mythic dungeon)
     [278572] = 0.02, -- Pale Hexscale (Midnight Rare Pet)
     [280305] = 0.02, -- Soulcoil Remnant (Midnight Boss Pet drop)
@@ -3145,6 +3139,11 @@ function ns.CollectibleSourceDB.GetItemIDForMount(mountID)
     end
     return db._mountItemIDByMountID[mountID]
 end
+
+for itemID, rate in pairs(ns.CollectibleSourceDB_VerifiedRates or {}) do
+    ns.CollectibleSourceDB.dropRates[itemID] = rate
+end
+ns.CollectibleSourceDB_VerifiedRates = nil
 
 -- Returns the known per-attempt drop rate for a collectible item, or nil.
 -- @param itemID number collectible itemID

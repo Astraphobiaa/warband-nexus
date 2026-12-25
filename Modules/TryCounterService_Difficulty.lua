@@ -32,6 +32,7 @@ local DIFFICULTY_ID_TO_LABELS = {
     [16]  = "Mythic",   -- Mythic raid
     [23]  = "Mythic",   -- Mythic dungeon
     [8]   = "Mythic",   -- Mythic Keystone
+    [233] = "Mythic",   -- Mythic raid, flexible size (Sporefall, Unbinding of Kith'ix)
     -- Heroic tier
     [15]  = "Heroic",   -- Heroic raid
     [2]   = "Heroic",   -- Heroic dungeon
@@ -288,6 +289,42 @@ function Fns.ResolveEncounterDifficultyForLootGating(inInstance, recentKillDiff,
     return d
 end
 
+---The two difficulty names of the "requires X (current: Y)" lines. A whitelist can be narrower than its
+---label (Mythic, not Mythic Keystone), so it uses the client's own difficulty names for both.
+---@return string required
+---@return string current
+function Fns.DescribeDifficultyGate(drop, encounterDiffID)
+    local current = encounterDiffID
+    if issecretvalue and issecretvalue(current) then current = nil end
+    local ids, gate = drop and drop.difficultyIDs, drop and drop.dropDifficulty
+    if ids and #ids > 0 then
+        local names, seen = {}, {}
+        local function NameOf(id)
+            local ok, name = pcall(GetDifficultyInfo, id)
+            if ok and not (issecretvalue and issecretvalue(name)) and type(name) == "string" and name ~= "" then return name end
+            return DIFFICULTY_ID_TO_LABELS[id] or tostring(id)
+        end
+        for i = 1, #ids do
+            local name = NameOf(ids[i])
+            if not seen[name] then seen[name] = true; names[#names + 1] = name end
+        end
+        return table.concat(names, "/"), current and NameOf(current) or "?"
+    end
+    if type(gate) == "table" then gate = table.concat(gate, "/") end
+    return gate or "?", current and (DIFFICULTY_ID_TO_LABELS[current] or tostring(current)) or "?"
+end
+
+---Does the drop's whitelist hold this difficulty? A drop without one takes every difficulty.
+local function IsDifficultyListed(drop, difficultyID)
+    local ids = drop.difficultyIDs
+    if type(ids) ~= "table" or #ids == 0 then return true end
+    if not difficultyID or (issecretvalue and issecretvalue(difficultyID)) then return false end
+    for i = 1, #ids do
+        if ids[i] == difficultyID then return true end
+    end
+    return false
+end
+
 function Fns.FilterDropsByDifficulty(drops, encounterDiffID)
     local trackable = {}
     local diffSkipped = nil
@@ -295,7 +332,7 @@ function Fns.FilterDropsByDifficulty(drops, encounterDiffID)
     for i = 1, #drops do
         local drop = drops[i]
         local reqDiff = drop.dropDifficulty
-        local reqDiffIDs = drop.difficultyIDs
+        local diffID = encounterDiffID
         local diffOk = true
         if reqDiff then
             if encounterDiffID then
@@ -312,6 +349,7 @@ function Fns.FilterDropsByDifficulty(drops, encounterDiffID)
                 end
                 if inInst and instType == "scenario" and reqDiff == "Mythic" then
                     diffOk = true
+                    diffID = 23 -- what the whitelist below is asked about
                 else
                     diffOk = false
                 end
@@ -323,23 +361,13 @@ function Fns.FilterDropsByDifficulty(drops, encounterDiffID)
         -- AND raid (e.g. Midnight Falls — npcID 214650 in March on Quel'Danas Mythic raid vs the
         -- same npcID appearing in M+ Mythic dungeon contexts); the raid-only
         -- mount must not increment on M+ kills.
-        if diffOk and reqDiffIDs and type(reqDiffIDs) == "table" and #reqDiffIDs > 0 then
-            if not encounterDiffID or (issecretvalue and issecretvalue(encounterDiffID)) then
-                diffOk = false
-            else
-                local match = false
-                for j = 1, #reqDiffIDs do
-                    if reqDiffIDs[j] == encounterDiffID then match = true; break end
-                end
-                diffOk = match
-            end
-        end
+        diffOk = diffOk and IsDifficultyListed(drop, diffID)
         if diffOk then
             if Fns.IsDropLootableByPlayer(drop) and not Fns.IsDropSettled(drop) then
                 trackable[#trackable + 1] = drop
             end
         elseif not diffSkipped and reqDiff ~= "Timewalking" then
-            diffSkipped = { drop = drop, required = reqDiff }
+            diffSkipped = { drop = drop }
         end
     end
 
@@ -556,8 +584,8 @@ function Fns.DebugLogDifficultyFilterEmpty(WN, context, drops, encounterDiffID, 
     if not WN or not Fns.IsTryCounterLootDebugEnabled(WN) then return end
     if trackable and #trackable > 0 then return end
     local label = Fns.ResolveDifficultyLabel(encounterDiffID)
-    local req = diffSkipped and diffSkipped.required or "?"
     local drop = diffSkipped and diffSkipped.drop
+    local req = Fns.DescribeDifficultyGate(drop, encounterDiffID)
     local collected = Fns.IsDropSettled(drop) and "yes" or "no"
     local encStr = (encounterDiffID ~= nil) and tostring(encounterDiffID) or "nil"
     local labelStr = label or "nil"
@@ -588,9 +616,9 @@ function Fns.TryCounterDebugEmitMountProbeLine(WN, encName, ann, drop, effDiff)
     if not WN or not ann or not drop then return end
     local L = ns.L
     local reqDiff = drop.dropDifficulty
-    local reqText = Fns.TryCounterProbeRequirementText(reqDiff)
+    local reqText = Fns.TryCounterProbeRequirementText(reqDiff or (drop.difficultyIDs and Fns.DescribeDifficultyGate(drop, effDiff)))
     local diffUnknown = not effDiff or (issecretvalue and issecretvalue(effDiff))
-    local diffMatches = not diffUnknown
+    local diffMatches = not diffUnknown and IsDifficultyListed(drop, effDiff)
         and (not reqDiff or reqDiff == "All Difficulties" or Fns.DoesDifficultyMatch(effDiff, reqDiff))
     local done = Fns.IsDropSettled(drop)
     local statusText

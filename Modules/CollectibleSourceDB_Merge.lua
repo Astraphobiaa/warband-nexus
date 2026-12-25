@@ -74,4 +74,31 @@ local function MergeDropArray(target, incoming, row)
     end
 end
 
-ns.CollectibleSourceMerge = { MergeDropArray = MergeDropArray }
+---One boss, several creature ids: give every alias the drops of the listed boss and a place in each list
+---that names it, so the encounter, its localized names and the corpse all lead to the same rows.
+---@param db table CollectibleSourceDB after its rows were merged
+---@param aliases table [npcID] = listed npcID
+local function ApplyBossAliases(db, aliases)
+    if type(aliases) ~= "table" then return end
+    for alias, npcID in pairs(aliases) do
+        if db.npcs[npcID] then
+            db.npcs[alias] = db.npcs[alias] or {}
+            MergeDropArray(db.npcs[alias], db.npcs[npcID])
+        end
+    end
+    local extended = {} -- a list can be shared by several names
+    for _, map in ipairs({ db.encounters, db.encounterNames, db.npcNameIndex }) do
+        for _, list in pairs(map) do
+            if not extended[list] then
+                extended[list] = true
+                local listed = {}
+                for i = 1, #list do listed[list[i]] = true end
+                for alias, npcID in pairs(aliases) do
+                    if listed[npcID] and not listed[alias] and db.npcs[alias] then list[#list + 1] = alias end
+                end
+            end
+        end
+    end
+end
+
+ns.CollectibleSourceMerge = { MergeDropArray = MergeDropArray, ApplyBossAliases = ApplyBossAliases }

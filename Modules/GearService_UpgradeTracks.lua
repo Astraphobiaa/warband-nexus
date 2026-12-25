@@ -68,5 +68,5 @@ SeasonData:RegisterRebuild(function(season)
 
     -- Flat cost per upgrade level: N crests + gold.
     ns.UPGRADE_CREST_PER_LEVEL = season.crestPerLevel or 20
-    ns.UPGRADE_GOLD_PER_LEVEL_COPPER = season.goldPerLevelCopper or (10 * 10000)
+    ns.UPGRADE_GOLD_PER_LEVEL_COPPER = season.goldPerLevelCopper
 end)

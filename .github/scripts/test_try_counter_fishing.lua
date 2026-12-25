@@ -40,9 +40,9 @@ local BOBBER_GUID  = "Creature-0-0-0-0-124736-000000000000"   -- shipped known b
 local function Count() return WN:GetTryCount("mount", DRAKE_MOUNT) or 0 end
 
 ---One fishing cast. `catch` is the itemID pulled up; `fastAutoLoot` skips LOOT_OPENED.
-local function Cast(catch, fastAutoLoot)
+local function Cast(catch, fastAutoLoot, mapID)
     stub.Reset()
-    stub.world.mapID = VOIDSTORM
+    stub.world.mapID = mapID or VOIDSTORM
     stub.world.isFishingLoot = true
     stub.world.lootSlots = {
         { hasItem = true, link = "|Hitem:" .. catch .. "::::::::::::::::|h[Catch]|h" },
@@ -64,6 +64,18 @@ local JUNK = 6303
 print("phase 1: zone is trackable and the drop is wired")
 check(Fns.IsInTrackableFishingZone(), "Voidstorm (2405) is a trackable fishing zone")
 check(#Fns.CollectFishingDropsForZone() > 0, "zone yields at least one fishing drop")
+
+print("phase 1b: a cast that rolls six toys prints one line")
+do
+    local AZSUNA, BROKEN_ISLES = 630, 619
+    stub.uiMapParents[AZSUNA] = BROKEN_ISLES
+    local lines, text = Cast(JUNK, false, AZSUNA)
+    check(lines == 1, "Broken Isles cast: one chat line for six crates (got " .. lines .. ")")
+    for _, itemID in ipairs({ 142528, 142529, 142530, 142531, 142532, 143662 }) do
+        check(WN:GetTryCount("toy", itemID) == 1, "crate " .. itemID .. " counted the cast")
+    end
+    check(select(2, text:gsub("|Hitem:", "")) == 6 or select(2, text:gsub(", ", "")) == 5, "the line names all six: " .. text)
+end
 
 print("phase 2: misses count and announce, window and fast-auto-loot alike")
 local n1 = Cast(JUNK, false)
@@ -110,7 +122,8 @@ check(#Fns.FilterFishingDropsForPoolSource(drops, { sourceGUIDs = { VORTEX_GUID 
 
 print("phase 4: a one-time catch keeps its total (v3.5.2)")
 local nCatch, catchText = Cast(EGG_ITEM_ID, false)
-check(nCatch == 1, "catch announces exactly one line (got " .. nCatch .. ")")
+-- The Bubbly Snapling swims in the same water: the catch has its line, the missed pet has its own.
+check(nCatch == 2, "one line for the catch, one for the pet that did not bite (got " .. nCatch .. ")")
 check(catchText:find("4 attempts", 1, true) ~= nil,
       "catch line reports the 4th attempt")
 check(Count() == 4, "one-time catch does NOT zero the counter (got " .. Count() .. ")")

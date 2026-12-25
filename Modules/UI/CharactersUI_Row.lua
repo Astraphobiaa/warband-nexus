@@ -327,6 +327,8 @@ local function ApplyCharacterRowInteriorLayout(row, rowW)
         row._wnRightRail:SetPoint("TOPRIGHT", row, "TOPRIGHT", -R_MARGIN, 0)
     end
 
+    ns.CharactersUI.LayoutRowLocation(row, mythicKeyOffset + mythicKeyW, rowW)
+
     row._wnRowPaintWidth = rowW
     if row._wnGradientRefresh then
         pcall(row._wnGradientRefresh)
@@ -2089,6 +2091,9 @@ function WarbandNexus:DrawCharacterRow(parent, char, index, width, yOffset, isFa
         row.lastSeenText:Show()
     end
     
+    -- Location: tooltip on the name and Last Seen cells, own cell where the row has room
+    ns.CharactersUI.LayoutRowLocation(row, mythicKeyOffset + mythicKeyW, width)
+
     -- COLUMN: Custom section assign (folder) - tracked characters in regular or custom group lists.
     -- Favorites are no longer excluded: they can sit in a section, so they need the assign control
     -- to move or leave it. The listKey gate already keeps this out of the Favorites block.

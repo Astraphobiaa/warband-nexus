@@ -127,6 +127,8 @@ M.world = {
     lootSources = {},      -- per-slot array of GUIDs
     playerGUID = "Player-1-00000001",
     playerName = "Tester",
+    playerFaction = "Alliance",
+    playerClass = { "Warrior", "WARRIOR", 1 },
     ownedMounts = {},
     ownedPets = {},
     ownedToys = {},
@@ -168,6 +170,8 @@ env.UnitGUID = function(unit)
     return nil
 end
 env.UnitName = function() return M.world.playerName end
+env.UnitFactionGroup = function() return M.world.playerFaction, M.world.playerFaction end
+env.UnitClass = function() return unpack(M.world.playerClass) end
 env.UnitExists = function() return false end
 env.InCombatLockdown = function() return false end
 env.IsInGroup = function() return false end

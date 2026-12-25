@@ -170,14 +170,18 @@ local function SemanticColorHex(color)
     return format("|cff%02x%02x%02x", (color[1] or 1) * 255, (color[2] or 1) * 255, (color[3] or 1) * 255)
 end
 
+local EM_DASH = "\226\128\148"
+
 ---Warband transferable row: session amount / warband total (session part may use cap colors).
+---sessionAmount nil = the character was never read.
 --- Defined after ThemeTextHex/SemanticColorHex/COLORS/FormatNumber -- it reads all four.
 local function FormatWarbandAmountSplit(sessionAmount, totalQuantity, maxQuantity)
     local bright = ThemeTextHex("Bright")
     local muted = ThemeTextHex("Muted")
-    local session = sessionAmount or 0
     local total = totalQuantity or 0
     local suffix = muted .. " / " .. bright .. FormatNumber(total) .. "|r"
+    local session = sessionAmount
+    if not session then return muted .. EM_DASH .. "|r" .. suffix end
     if maxQuantity and maxQuantity > 0 then
         local isCapped = session >= maxQuantity
         local color = isCapped and SemanticColorHex(COLORS.red) or SemanticColorHex(COLORS.green)
@@ -434,6 +438,7 @@ local function PopulateCurrencyRowFrame(row, currency, currencyID, rowIndex, row
     -- Amount: Gear-style season/cap line when live DB+API data exists (Dawncrests, Coffer Key Shards, â€¦)
     local amountLine
     local usedSeasonProgressLine = false
+    local isUnread = false
     local curKey = currency.viewCharKey
     if (not curKey) and ns.UI_GetSubsidiaryCharKey then
         curKey = ns.UI_GetSubsidiaryCharKey()
@@ -442,6 +447,7 @@ local function PopulateCurrencyRowFrame(row, currency, currencyID, rowIndex, row
         local totalQ = currency.totalQuantity or 0
         if curKey and WarbandNexus.GetCurrencyData and ns.UI_BindSeasonProgressAmount then
             local cd = WarbandNexus:GetCurrencyData(currencyID, curKey)
+            isUnread = cd == nil
             if cd then
                 ns.UI_BindSeasonProgressAmount(row.amountText, cd, { warbandTotal = totalQ })
                 usedSeasonProgressLine = true
@@ -453,12 +459,16 @@ local function PopulateCurrencyRowFrame(row, currency, currencyID, rowIndex, row
             end
         end
         if not amountLine then
-            amountLine = FormatWarbandAmountSplit(currency.quantity or 0, totalQ, currency.maxQuantity or 0)
+            amountLine = FormatWarbandAmountSplit(not isUnread and (currency.quantity or 0) or nil, totalQ, currency.maxQuantity or 0)
             row.amountText:SetText(amountLine)
         end
     elseif curKey and WarbandNexus.GetCurrencyData and ns.UI_BindSeasonProgressAmount then
         local cd = WarbandNexus:GetCurrencyData(currencyID, curKey)
-        if cd then
+        isUnread = cd == nil
+        if cd and cd.isApprox then
+            amountLine = ThemeTextHex("Bright") .. ns.CurrencyRowState.ApproxText(cd) .. "|r"
+            row.amountText:SetText(amountLine)
+        elseif cd then
             -- Shift-aware: default = current only (cap-colored); Shift = expanded current\194\183earned/cap.
             ns.UI_BindSeasonProgressAmount(row.amountText, cd)
             usedSeasonProgressLine = true
@@ -471,7 +481,8 @@ local function PopulateCurrencyRowFrame(row, currency, currencyID, rowIndex, row
     end
     if not amountLine then
         local maxQuantity = currency.maxQuantity or 0
-        amountLine = FormatCurrencyAmount(currency.quantity or 0, maxQuantity)
+        amountLine = isUnread and (ThemeTextHex("Muted") .. EM_DASH .. "|r")
+            or FormatCurrencyAmount(currency.quantity or 0, maxQuantity)
         row.amountText:SetText(amountLine)
     end
     -- Season/cap lines embed |cff colors; do not dim with SetTextColor or capped red (e.g. 0 / 600) washes out.

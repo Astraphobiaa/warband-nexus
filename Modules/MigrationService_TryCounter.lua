@@ -13,7 +13,7 @@ local MOVED_COUNTS = {
     { from = "mount", keys = { 180583, 182589 }, to = "mount", key = 1391 },  -- quest-started mounts
     { from = "mount", keys = { 187282, 186483 }, to = "mount", key = 1493 },
     { from = "mount", keys = { 187283, 186479 }, to = "mount", key = 803 },
-    { from = "mount", keys = { 208216 }, to = "item", key = 208216 },         -- Quantum Courser: one of 15 mounts
+    { from = "mount", keys = { 208216 }, to = "item", key = 208216 },         -- Quantum Courser: one of 16 mounts
     -- Eggs and shards with a single result now count toward that result.
     { from = "item", keys = { 86547 }, to = "mount", key = 517 },
     { from = "item", keys = { 184104 }, to = "mount", key = 1407 },
@@ -22,9 +22,11 @@ local MOVED_COUNTS = {
     { from = "item", keys = { 166525 }, to = "pet", key = 2563 },
 }
 
--- Removed rows. 210976 / 235823 are boxes that were already counted under their mount.
+-- Removed rows. 210976 / 235823 are boxes that were already counted under their mount. 138201 (mount 838)
+-- and 140261 (pet 1926) stay listed, but they are Kosumoth's world quest reward and have no tries.
 local DROPPED_COUNTS = {
-    mount = { 210976, 235823, 256424, 2749 },
+    mount = { 210976, 235823, 256424, 2749, 138201, 838 },
+    pet = { 140261, 1926 },
     toy = { 129149 },
 }
 
@@ -36,11 +38,16 @@ local UNLATCHED_ITEMS = { 86547, 94295, 153190, 160832, 166525, 184104, 184159, 
 local WRONG_SNAPSHOT_KEYS = { 444, 77069 }
 
 -- Counts seeded from statistics of other kills. `keys`: itemID and mountID / speciesID, a value may sit
--- under any of them.
+-- under any of them. `faction`: only the statistics of characters of the other faction were wrong.
 local WRONG_SEEDS = {
     { bucket = "mount", itemID = 201790, keys = { 201790 }, questID = 72367 },   -- Raszageth's manuscript
     { bucket = "mount", itemID = 133543, keys = { 133543, 781 }, mountID = 781 }, -- Infinite Timereaver: ordinary dungeon kills
     { bucket = "pet", itemID = 142098, keys = { 142098, 1967 }, speciesID = 1967 }, -- Drudge Remains: kills of another raid difficulty
+    { bucket = "mount", itemID = 43986, keys = { 43986, 253 }, mountID = 253 },   -- Black Drake: 25-player kills
+    { bucket = "mount", itemID = 43954, keys = { 43954, 250 }, mountID = 250 },   -- Twilight Drake: 10-player kills
+    { bucket = "pet", itemID = 94125, keys = { 94125, 1177 }, speciesID = 1177 }, -- Living Sandling: Council of Elders kills
+    { bucket = "mount", itemID = 43959, keys = { 43959, 286 }, mountID = 286, faction = "Alliance" }, -- Black War Mammoth
+    { bucket = "mount", itemID = 44083, keys = { 44083, 287 }, mountID = 287, faction = "Horde" },
 }
 
 -- trackDB keys carry the row's type and itemID, so the player's choices follow a corrected row.
@@ -122,17 +129,28 @@ local function IsHuntFinished(seed, obtained)
     return nil
 end
 
+---Did this character's statistics count toward the seed by mistake?
+local function IsSnapshotWrong(g, seed, charKey)
+    if not seed.faction then return true end
+    local row = type(g.characters) == "table" and g.characters[charKey]
+    local faction = type(row) == "table" and row.faction
+    return (faction == "Alliance" or faction == "Horde") and faction ~= seed.faction
+end
+
 ---Sum over the characters of what the statistics gave this seed.
+---@return number seeded
+---@return number wrong the part of it that the seed should not have got
 local function SnapshotTotal(g, seed)
-    local seeded = 0
-    for _, snapshot in pairs(type(g.statisticSnapshots) == "table" and g.statisticSnapshots or {}) do
+    local seeded, wrong = 0, 0
+    for charKey, snapshot in pairs(type(g.statisticSnapshots) == "table" and g.statisticSnapshots or {}) do
         local value = 0
         for _, key in ipairs(seed.keys) do
             value = math.max(value, type(snapshot) == "table" and tonumber(snapshot[key]) or 0)
         end
         seeded = seeded + value
+        if IsSnapshotWrong(g, seed, charKey) then wrong = wrong + value end
     end
-    return seeded
+    return seeded, wrong
 end
 
 ---The stored count as the live code reads it: the largest value under any key.
@@ -147,9 +165,10 @@ end
 ---flags are loaded. Must run before the snapshots are cleared.
 local function NoteWronglySeededCount(g, bucket, seed, obtained)
     local count = StoredCount(bucket, seed)
-    if count == 0 or count > SnapshotTotal(g, seed) or obtained[seed.itemID] == true then return end
+    local seeded, wrong = SnapshotTotal(g, seed)
+    if count == 0 or count > seeded or wrong == 0 or obtained[seed.itemID] == true then return end
     g.tryCounterWrongSeedPending = g.tryCounterWrongSeedPending or {}
-    g.tryCounterWrongSeedPending[seed.itemID] = count
+    g.tryCounterWrongSeedPending[seed.itemID] = math.min(count, wrong)
 end
 
 ---After login: take the noted counts back, except the frozen number of a finished hunt. What the client
@@ -174,7 +193,7 @@ function MigrationService:ResolveWrongTryCounterSeeds(db)
             local count = StoredCount(bucket, seed)
             -- A smaller count was reset or typed in meanwhile.
             if not finished and count >= wrong then
-                local right = math.max(count - wrong, SnapshotTotal(g, seed))
+                local right = math.max(count - wrong, (SnapshotTotal(g, seed)))
                 for _, key in ipairs(seed.keys) do
                     if bucket[key] then bucket[key] = right > 0 and right or nil end
                 end
@@ -232,11 +251,6 @@ end
 ---Untracked drops ("npc:<id>:<itemID>") stay untracked under their corrected item and NPC ids.
 local function MigrateDisabledKeys(disabled)
     if type(disabled) ~= "table" then return end
-    -- The Quantum Courser row now sits on both NPC ids of Chrono-Lord Deios.
-    if disabled["npc:198933:208216"] then
-        disabled["npc:199000:208216"], disabled["npc:209892:208216"] = true, true
-        disabled["npc:198933:208216"] = nil
-    end
     local renamed = {}
     for key in pairs(disabled) do
         local source, itemID = tostring(key):match("^(%a+:%d+):(%d+)$")
@@ -244,6 +258,24 @@ local function MigrateDisabledKeys(disabled)
         if newItemID then renamed[key] = source .. ":" .. newItemID end
     end
     for old, new in pairs(renamed) do RenameKey(disabled, old, new) end
+
+    -- Settings untracks an item on all its NPCs and objects at once; sources added since follow.
+    local off = {}
+    for key in pairs(disabled) do
+        local itemID = tostring(key):match("^npc:%d+:(%d+)$") or tostring(key):match("^object:%d+:(%d+)$")
+        if itemID then off[tonumber(itemID)] = true end
+    end
+    local db = ns.CollectibleSourceDB or {}
+    for prefix, lists in pairs({ npc = { db.npcs, db.rares }, object = { db.objects } }) do
+        for _, list in pairs(lists) do
+            for sourceID, drops in pairs(list) do
+                for i = 1, #drops do
+                    if off[drops[i].itemID] then disabled[prefix .. ":" .. sourceID .. ":" .. drops[i].itemID] = true end
+                end
+            end
+        end
+    end
+    disabled["npc:198933:208216"] = nil -- the Quantum Courser's row has moved to Chrono-Lord Deios
 end
 
 ---2026-12-25: the source DB got corrected item ids and types; counts follow their row.
@@ -279,11 +311,13 @@ function MigrationService:MigrateTryCounterDataV2(db)
     end
 
     if type(g.statisticSnapshots) == "table" then
-        for _, snapshot in pairs(g.statisticSnapshots) do
+        for charKey, snapshot in pairs(g.statisticSnapshots) do
             if type(snapshot) == "table" then
                 for _, key in ipairs(WRONG_SNAPSHOT_KEYS) do snapshot[key] = nil end
                 for _, seed in ipairs(WRONG_SEEDS) do
-                    for _, key in ipairs(seed.keys) do snapshot[key] = nil end
+                    if IsSnapshotWrong(g, seed, charKey) then
+                        for _, key in ipairs(seed.keys) do snapshot[key] = nil end
+                    end
                 end
             end
         end

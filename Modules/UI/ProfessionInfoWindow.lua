@@ -371,7 +371,7 @@ local function AddProgressBar(scrollChild, yOffset, current, maximum, barColor, 
 end
 
 -- Create a tab header bar with badge
-local function AddTabHeader(scrollChild, yOffset, tabName, isUnlocked, spentRanks, totalRanks, allocatedNodes, totalNodes)
+local function AddTabHeader(scrollChild, yOffset, tab, isUnlocked, spentRanks, totalRanks, allocatedNodes, totalNodes)
     local barX = PADDING + 10
     local barWidth = CONTENT_WIDTH - 10
 
@@ -393,7 +393,7 @@ local function AddTabHeader(scrollChild, yOffset, tabName, isUnlocked, spentRank
     name:SetWidth(barWidth * 0.5)
     name:SetJustifyH("LEFT")
     name:SetWordWrap(false)
-    name:SetText(ColorText(tabName, isUnlocked and RoleColor("Bright") or RoleColor("Dim")))
+    name:SetText(ColorText(tab.name or "?", tab.state == "0" and RoleColor("Dim") or RoleColor("Bright")))
 
     -- Status badge
     local badge = AcquireRegion(scrollChild, "tabBadge", "text", "small")
@@ -408,7 +408,7 @@ local function AddTabHeader(scrollChild, yOffset, tabName, isUnlocked, spentRank
             .. ColorText(" pts", dim)
         badge:SetText(summaryStr)
     else
-        badge:SetText(ColorText((ns.L and ns.L["PROF_INFO_LOCKED"]) or "Locked", RoleColor("Dim")))
+        badge:SetText(ColorText(ns.ProfessionsUI.SpecTabText(tab)))
     end
 
     -- Bottom border
@@ -672,6 +672,13 @@ end
 
 -- POPULATE WINDOW CONTENT
 
+--- Every section is read at another time, so each says how old its own values are.
+local function AddAge(scrollChild, yOffset, timestamp)
+    if type(timestamp) ~= "number" or timestamp <= 0 then return yOffset end
+    return AddLine(scrollChild, yOffset, (ns.L and ns.L["PROF_INFO_LAST_UPDATE"]) or "Last Updated",
+        ColorText(ns.ProfessionsUI.FormatAge(timestamp), RoleColor("Muted")), 10)
+end
+
 local function PopulateContent(scrollChild, charData, charKey, profName, profSlot)
     -- Update content width from current frame size (for resizable window)
     local frame = scrollChild:GetParent() and scrollChild:GetParent():GetParent()
@@ -731,7 +738,19 @@ local function PopulateContent(scrollChild, charData, charKey, profName, profSlo
     local eqData = ResolveProfessionEquipment(charData, profName)
     hasEquipment = eqData and (eqData.tool or eqData.accessory1 or eqData.accessory2) or false
 
-    local hasAnyData = hasExpansions or hasConcentration or hasKnowledge or hasRecipes or hasEquipment or hasCooldowns
+    local progressLine, progress
+    for sli = 1, #relevantSkillLines do
+        local slID = relevantSkillLines[sli]
+        progress = ns.GetCharacterWeeklyKnowledge and ns.GetCharacterWeeklyKnowledge(charData, slID)
+        local _, craftTotal = ProfUI.GetCounter(charData, slID, "firstCraft")
+        if progress or (craftTotal or 0) > 0 then
+            progressLine = slID
+            break
+        end
+    end
+
+    local hasAnyData = hasExpansions or hasConcentration or hasKnowledge or hasRecipes or hasEquipment
+        or hasCooldowns or progressLine ~= nil
 
     if not hasAnyData then
         yOffset = AddEmptyMessage(scrollChild, yOffset,
@@ -748,6 +767,9 @@ local function PopulateContent(scrollChild, charData, charKey, profName, profSlo
             local mx = exp.maxSkillLevel or 0
             local color = ProgressColor(cur, mx)
             yOffset = AddLine(scrollChild, yOffset, exp.name or "?", ValueMax(mx > 0 and cur or nil, mx, color))
+            local buckets = charData.professionData and charData.professionData.bySkillLine
+            local skill = buckets and buckets[exp.skillLineID or 0] and buckets[exp.skillLineID].skill
+            yOffset = AddAge(scrollChild, yOffset, mx > 0 and skill and skill.lastUpdate)
         end
     end
 
@@ -774,6 +796,7 @@ local function PopulateContent(scrollChild, charData, charKey, profName, profSlo
                         yOffset = AddLine(scrollChild, yOffset, (ns.L and ns.L["RECHARGE"]) or "Recharge", ColorText(ts, SemanticYellow()), 10)
                     end
                 end
+                yOffset = AddAge(scrollChild, yOffset, concData.lastUpdate)
             end
         end
     end
@@ -796,6 +819,7 @@ local function PopulateContent(scrollChild, charData, charKey, profName, profSlo
                 if unspent > 0 then
                     yOffset = AddLine(scrollChild, yOffset, (ns.L and ns.L["UNSPENT_POINTS"]) or "Unspent", ColorText(unspent, SemanticYellow()), 10)
                 end
+                yOffset = AddAge(scrollChild, yOffset, kd.lastUpdate)
 
                 -- Specialization Tabs: only tab-level summary (spent/total pts), no inner node list
                 if kd.specTabs and #kd.specTabs > 0 then
@@ -824,7 +848,7 @@ local function PopulateContent(scrollChild, charData, charKey, profName, profSlo
                         end
 
                         -- Tab header bar with summary (e.g. Alchemical Mastery: 15/30 pts)
-                        yOffset = AddTabHeader(scrollChild, yOffset, tab.name or "?",
+                        yOffset = AddTabHeader(scrollChild, yOffset, tab,
                             isUnlocked, spentRanks, totalRanks, allocatedCount, totalNodes)
 
                         yOffset = yOffset + 2
@@ -850,6 +874,7 @@ local function PopulateContent(scrollChild, charData, charKey, profName, profSlo
                 yOffset = AddLine(scrollChild, yOffset, slotLabels[slotKey], iconStr .. ColorText(item.name or "Unknown", RoleColor("Bright")))
             end
         end
+        yOffset = AddAge(scrollChild, yOffset, ProfUI.GetEquipmentReadTime(charData, profName) or eqData.lastUpdate)
     end
 
     if hasRecipes then
@@ -863,6 +888,7 @@ local function PopulateContent(scrollChild, charData, charKey, profName, profSlo
                 local known, total = ProfUI.GetCounter(charData, slID, "recipes")
                 yOffset = AddLine(scrollChild, yOffset, label .. " " .. ((ns.L and ns.L["PROF_INFO_KNOWN"]) or "Known"),
                     ValueMax(known, total, ProgressColor(known, total)))
+                yOffset = AddAge(scrollChild, yOffset, rd.lastScan)
 
                 -- Recipe list (detailed)
                 if rd.recipeList and #rd.recipeList > 0 then
@@ -894,16 +920,6 @@ local function PopulateContent(scrollChild, charData, charKey, profName, profSlo
         end
     end
 
-    local progressLine
-    for sli = 1, #relevantSkillLines do
-        local slID = relevantSkillLines[sli]
-        if ns.GetCharacterWeeklyKnowledge and ns.GetCharacterWeeklyKnowledge(charData, slID)
-            or ProfUI.GetCounter(charData, slID, "firstCraft") then
-            progressLine = slID
-            break
-        end
-    end
-
     if progressLine then
         yOffset = AddSectionHeader(scrollChild, yOffset, (ns.L and ns.L["PROF_INFO_WEEKLY"]) or "Weekly Knowledge Progress")
         local sources = {
@@ -921,8 +937,13 @@ local function PopulateContent(scrollChild, charData, charKey, profName, profSlo
                 -- An outdated reading is dimmed, never shown as complete.
                 local color = stale and RoleColor("Dim") or ProgressColor(current, total)
                 yOffset = AddLine(scrollChild, yOffset, sources[si][2], ValueMax(current, total, color))
+                if si == 1 and current then -- First Craft can be older than the rest of the section
+                    local readAt = ProfUI.GetFirstCraftReadTime(charData, progressLine)
+                    if readAt ~= (progress and progress.readAt) then yOffset = AddAge(scrollChild, yOffset, readAt) end
+                end
             end
         end
+        yOffset = AddAge(scrollChild, yOffset, progress and progress.readAt)
     end
 
     if hasCooldowns then
@@ -938,21 +959,12 @@ local function PopulateContent(scrollChild, charData, charKey, profName, profSlo
                     local statusText = ColorText(text, ready and SemanticGreen() or SemanticYellow())
                     yOffset = AddLine(scrollChild, yOffset, iconStr .. (cd.recipeName or "Unknown"), statusText)
                 end
+                yOffset = AddAge(scrollChild, yOffset, ProfUI.GetCooldownReadTime(charData, slID))
             end
         end
     end
 
-    yOffset = yOffset + SECTION_GAP
-    local lastUpdate = 0
-    if charData.professionData and charData.professionData.lastUpdate then
-        lastUpdate = charData.professionData.lastUpdate
-    end
-    if lastUpdate > 0 then
-        local timeStr = ProfUI.FormatAge(lastUpdate)
-        yOffset = AddLine(scrollChild, yOffset, (ns.L and ns.L["PROF_INFO_LAST_UPDATE"]) or "Last Updated", ColorText(timeStr, RoleColor("Muted")))
-    end
-
-    scrollChild:SetHeight(yOffset + PADDING)
+    scrollChild:SetHeight(yOffset + SECTION_GAP + PADDING)
     local factory = GetFactory()
     local scrollFrame = scrollChild:GetParent()
     if factory and factory.UpdateScrollBarVisibility and scrollFrame then
@@ -1188,11 +1200,10 @@ function WarbandNexus:ShowProfessionInfo(charKey, profName, profSlot)
     frame:Show()
 end
 
-local function RefreshVisibleProfessionInfo(updatedCharKey)
+local function RefreshVisibleProfessionInfo()
     local frame = infoFrame
     if not frame or not frame:IsShown() then return end
     if not frame._charKey or not frame._profName then return end
-    if updatedCharKey and updatedCharKey ~= frame._charKey then return end
     if not WarbandNexus or not WarbandNexus.db or not WarbandNexus.db.global or not WarbandNexus.db.global.characters then return end
 
     local latestCharData = WarbandNexus.db.global.characters[frame._charKey]
@@ -1202,13 +1213,29 @@ local function RefreshVisibleProfessionInfo(updatedCharKey)
     PopulateContent(frame.scrollChild, latestCharData, frame._charKey, frame._profName, frame._profSlot)
 end
 
+local refreshQueued = false
+
+--- A collector burst sends several messages at once: one repaint in the next frame shows them all.
+---@param charKey string|nil the character that changed; nil or "all": every one
+local function QueueRefresh(_, charKey)
+    local frame = infoFrame
+    if refreshQueued or not frame or not frame:IsShown() then return end
+    if charKey and charKey ~= "all" and charKey ~= frame._charKey then return end
+    refreshQueued = true
+    C_Timer.After(0, function()
+        refreshQueued = false
+        RefreshVisibleProfessionInfo()
+    end)
+end
+
 if WarbandNexus and WarbandNexus.RegisterMessage then
-    WarbandNexus.RegisterMessage(ProfessionInfoEvents, E.PROFESSION_EQUIPMENT_UPDATED, function(_, charKey)
-        RefreshVisibleProfessionInfo(charKey)
-    end)
-    WarbandNexus.RegisterMessage(ProfessionInfoEvents, E.PROFESSION_DATA_UPDATED, function(_, charKey)
-        RefreshVisibleProfessionInfo(charKey)
-    end)
+    local dataMessages = { E.PROFESSION_EQUIPMENT_UPDATED, E.PROFESSION_DATA_UPDATED, E.RECIPE_DATA_UPDATED,
+        E.KNOWLEDGE_UPDATED, E.CONCENTRATION_UPDATED, E.PROFESSION_COOLDOWNS_UPDATED }
+    for i = 1, #dataMessages do
+        WarbandNexus.RegisterMessage(ProfessionInfoEvents, dataMessages[i], QueueRefresh)
+    end
+    -- Weekly counters of every character start again; the messages above only name the logged-in one.
+    WarbandNexus.RegisterMessage(ProfessionInfoEvents, E.WEEKLY_RESET_OCCURRED, function() QueueRefresh() end)
     WarbandNexus.RegisterMessage(ProfessionInfoEvents, E.FONT_CHANGED, function()
         if ns.ProfessionInfoWindow and ns.ProfessionInfoWindow.RefreshTheme then
             ns.ProfessionInfoWindow.RefreshTheme()
@@ -1236,5 +1263,5 @@ function ns.ProfessionInfoWindow.RefreshTheme()
     if frame.titleText then
         ns.UI_SetTextColorRole(frame.titleText, "Bright")
     end
-    RefreshVisibleProfessionInfo(nil)
+    RefreshVisibleProfessionInfo()
 end

@@ -928,7 +928,7 @@ function Fns.IndexDrop(drop)
         else
             dropDifficultyIndex[itemKey] = false -- multiple gates; GetDropDifficulty returns nil
         end
-    elseif Fns.DropHasStatisticIds(drop) then
+    elseif Fns.DropHasStatisticIds(drop) and not drop.difficultyIDs then
         local existing = dropDifficultyIndex[itemKey]
         if existing == nil then
             dropDifficultyIndex[itemKey] = "All Difficulties"
@@ -3045,6 +3045,8 @@ function Fns.EmitTryCounterIncrementAnnounce(incrementAnnounce, immediate)
     if not incrementAnnounce or not next(incrementAnnounce) then return end
     local queuedAt = GetTime()
     local function emitFn()
+        -- One line per count, not per drop: a Broken Isles cast rolls six toys, a delve trunk six pets.
+        local linksByCount, counts = {}, {}
         for key, info in pairs(incrementAnnounce) do
             local link = info.drop and Fns.GetDropItemLink(info.drop)
             local count = info.finalCount or info.added
@@ -3053,13 +3055,23 @@ function Fns.EmitTryCounterIncrementAnnounce(incrementAnnounce, immediate)
                 -- Found while this line waited: "294 attempts" after "You got it after 295" is stale.
                 Fns.TryCounterAnnounceDebug("line dropped: found after it was queued")
             elseif link and count and count > 0 then
-                local tmpl = (ns.L and ns.L["TRYCOUNTER_INCREMENT_CHAT"]) or "%d attempts for %s"
-                Fns.TryCounterAnnounceDebug("emit line (count=%s)", tostring(count))
-                Fns.TryChat("|cff9370DB[WN-Counter]|r |cffffffff" .. format(tmpl, count, link) .. "|r")
+                if not linksByCount[count] then
+                    linksByCount[count] = {}
+                    counts[#counts + 1] = count
+                end
+                table.insert(linksByCount[count], link)
             else
                 Fns.TryCounterAnnounceDebug("line dropped: link=%s count=%s",
                     tostring(link ~= nil), tostring(count))
             end
+        end
+        table.sort(counts)
+        local tmpl = (ns.L and ns.L["TRYCOUNTER_INCREMENT_CHAT"]) or "%d attempts for %s"
+        for i = 1, #counts do
+            local links = linksByCount[counts[i]]
+            table.sort(links)
+            Fns.TryCounterAnnounceDebug("emit line (count=%s)", tostring(counts[i]))
+            Fns.TryChat("|cff9370DB[WN-Counter]|r |cffffffff" .. format(tmpl, counts[i], table.concat(links, ", ")) .. "|r")
         end
     end
     if immediate and not Fns.IsLootSessionActiveForIncrementAnnounce() then
@@ -3469,7 +3481,7 @@ function WarbandNexus:InitializeTryCounter()
     -- flips between sessions starts a fresh bucket at 0 and the displayed count STALLS until it
     -- overtakes the old one. This queue used to walk npcDropDB alone, and only entries carrying
     -- statisticIds, so fishing / container / object drops (and plain rares) were never warmed:
-    -- Nether-Warped Drake is a fishing drop and hit the cold path every time.
+    -- Nether-Swept Drake is a fishing drop and hit the cold path every time.
     -- Delayed 5s (absolute ~T+6.5s). Time-budgeted to prevent frame spikes.
     C_Timer.After(5, function()
         local RESOLVE_BUDGET_MS = 3

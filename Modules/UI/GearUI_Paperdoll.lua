@@ -1237,12 +1237,9 @@ function PD.BuildGearPaperCrestRows(currencies, charKey, isCurrentChar)
     local MS1 = ns.Constants and ns.Constants.DAWNCREST_UI
     local ordered = MS1 and MS1.COLUMN_IDS
     local labelKeys = MS1 and MS1.PVE_LABEL_KEYS
-    local function resolveCrestIcon(currencyID)
-        if WarbandNexus and WarbandNexus.GetCurrencyData then
-            local cd = WarbandNexus:GetCurrencyData(currencyID, charKey)
-            if cd and (cd.icon or cd.iconFileID) then
-                return cd.icon or cd.iconFileID
-            end
+    local function resolveCrestIcon(currencyID, cd)
+        if cd and (cd.icon or cd.iconFileID) then
+            return cd.icon or cd.iconFileID
         end
         if C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo then
             local ok, info = pcall(C_CurrencyInfo.GetCurrencyInfo, currencyID)
@@ -1253,21 +1250,22 @@ function PD.BuildGearPaperCrestRows(currencies, charKey, isCurrentChar)
         return 134400
     end
     local function mergeRow(currencyID, base)
+        -- Same source as the PvE cell and the Currency tab. totalEarned / seasonMax are what the progress
+        -- line shows for shards (earned this week) and crests (earned this season).
+        local cd = WarbandNexus and WarbandNexus.GetCurrencyData and WarbandNexus:GetCurrencyData(currencyID, charKey)
         local row = {
             currencyID = currencyID,
             amount = base and tonumber(base.amount) or 0,
             name = base and base.name,
-            icon = resolveCrestIcon(currencyID),
+            icon = resolveCrestIcon(currencyID, cd),
             maxQuantity = base and base.maxQuantity,
+            totalEarned = cd and cd.totalEarned,
+            seasonMax = cd and cd.seasonMax,
         }
-        if isCurrentChar and WarbandNexus and WarbandNexus.GetCurrencyData then
-            local cd = WarbandNexus:GetCurrencyData(currencyID, charKey)
-            if cd then
-                row.amount = cd.quantity or row.amount
-                if cd.name and cd.name ~= "" then row.name = cd.name end
-                if cd.icon or cd.iconFileID then row.icon = cd.icon or cd.iconFileID end
-                row.maxQuantity = cd.maxQuantity
-            end
+        if isCurrentChar and cd then
+            row.amount = cd.quantity or row.amount
+            if cd.name and cd.name ~= "" then row.name = cd.name end
+            row.maxQuantity = cd.maxQuantity
         end
         if labelKeys and labelKeys[currencyID] and ns.L and ns.L[labelKeys[currencyID]] then
             row.displayName = ns.L[labelKeys[currencyID]]
@@ -1287,6 +1285,23 @@ function PD.BuildGearPaperCrestRows(currencies, charKey, isCurrentChar)
         mergeRow(id, base)
     end
     return rows, goldCurrency
+end
+
+--- Amount text of one crest / shard row: the same progress line as the PvE cell.
+---@param row table from PD.BuildGearPaperCrestRows
+---@return string
+function PD.FormatCrestRowAmount(row)
+    local held = tonumber(row.amount) or 0
+    if not ns.UI_FormatSeasonProgressCurrencyLine then return tostring(held) end
+    return ns.UI_FormatSeasonProgressCurrencyLine({
+        currencyID = row.currencyID,
+        quantity = held,
+        maxQuantity = tonumber(row.maxQuantity) or 0,
+        totalEarned = row.totalEarned,
+        seasonMax = row.seasonMax,
+        name = row.name,
+        icon = row.icon,
+    })
 end
 
 local function GearSlotHideLegacyIncreaseLabels(btn)
@@ -1714,7 +1729,8 @@ function PD.FormatSlotUpgradeCurrencySuffix(up, currencyAmounts)
         end
         return suffix
     end
-    local goldNeed = up.moneyCost or (ns.UPGRADE_GOLD_PER_LEVEL_COPPER or 100000)
+    local goldNeed = up.moneyCost or ns.Gear_GetStepGoldCopper(up.trackName)
+    if not goldNeed then return nil end
     local goldCopper = (ns.GearUI_GetGearCurrencyGoldCopper and ns.GearUI_GetGearCurrencyGoldCopper(currencyAmounts))
         or ((currencyAmounts and currencyAmounts[0]) or 0) * 10000
     local haveGold = math.floor(goldCopper / 10000)
@@ -2907,19 +2923,7 @@ function PD.PaintGearPaperBottomBand(bottomHost, paperColW, bandH, charData, isC
                 displayCrestName = rawCrestName
             end
         end
-        local qty = tonumber(cur.amount) or 0
-        local maxQ = tonumber(cur.maxQuantity) or 0
-        local cd = {
-            currencyID = cur.currencyID,
-            quantity = qty,
-            maxQuantity = maxQ,
-            name = cur.name,
-            icon = cur.icon,
-        }
-        local amountStr = tostring(qty)
-        if ns.UI_FormatSeasonProgressCurrencyLine then
-            amountStr = ns.UI_FormatSeasonProgressCurrencyLine(cd) or amountStr
-        end
+        local amountStr = PD.FormatCrestRowAmount(cur)
         local target, c = NextCurrencyTarget()
         if c then
             cellY[c] = PD.PaintGearPaperBandRow(target, cellY[c] or -subHdr, crestRowH, currPad, valColW, displayCrestName or "", amountStr, iconFileID)

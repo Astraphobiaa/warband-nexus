@@ -335,22 +335,20 @@ function M.GetVoidcoreData(charKey)
     }
 end
 
---- Get catalyst Manaflux data for a character { quantity }
+--- Get catalyst Manaflux data for a character { quantity, isApprox, readAt }
+--- isApprox: the character is offline and its charges may have grown since the last read.
 function M.GetManafluxData(charKey)
     if not WarbandNexus or not WarbandNexus.GetCurrencyData then return nil end
     local mfId = (M.GetManafluxID and M.GetManafluxID()) or MANAFLUX_ID or 3465
     local ok, cd = pcall(WarbandNexus.GetCurrencyData, WarbandNexus, mfId, charKey)
     if not ok or not cd then
-        local all = WarbandNexus.GetAllCurrencyData and WarbandNexus:GetAllCurrencyData(charKey)
-        local stored = all and all[mfId]
-        if type(stored) == "table" then stored = stored.quantity end
-        local quantity = tonumber(stored)
-        if quantity == nil then return nil end
-        return { quantity = quantity, totalEarned = 0 }
+        return nil
     end
     return {
         quantity = tonumber(cd.quantity) or 0,
         totalEarned = tonumber(cd.totalEarned) or 0,
+        isApprox = cd.isApprox,
+        readAt = cd.readAt,
     }
 end
 

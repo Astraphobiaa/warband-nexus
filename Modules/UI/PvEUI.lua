@@ -2142,7 +2142,10 @@ local function PvEUI_PopulateExpandedCharacterDetail(self, parent, charDetailCon
                 amountText:SetWidth(rowItemW + 8)
                 amountText:SetJustifyH("CENTER")
                 amountText:SetWordWrap(false)
-                if ns.UI_BindSeasonProgressAmount then
+                if not currencyEntry then
+                    if ns.UI_UnbindSeasonProgressAmount then ns.UI_UnbindSeasonProgressAmount(amountText) end
+                    amountText:SetText("\226\128\148") -- never read on this character
+                elseif ns.UI_BindSeasonProgressAmount then
                     -- Current/Weekly toolbar + Shift invert (see FormatHelpers).
                     ns.UI_BindSeasonProgressAmount(amountText, currencyEntry, { pveDisplayMode = true })
                 elseif ns.UI_FormatSeasonProgressCurrencyLine then

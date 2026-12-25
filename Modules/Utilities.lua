@@ -1162,12 +1162,12 @@ end
 --- Season-split Dawncrests: on-hand / season max; cap color from totalEarned vs seasonMax.
 --- Coffer Key Shards: weekly earned / weekly max (inventory in parentheses); cap color from weekly earn vs cap.
 --- Weekly-only cap (no seasonMax): Current / weekly cap with qty vs maxQuantity.
----@param cd table|nil WarbandNexus:GetCurrencyData result
+---@param cd table|nil WarbandNexus:GetCurrencyData result; nil = the character was never read
 ---@return string
 function Utilities.FormatCurrencySeasonProgressLine(cd)
     local fmtNum = ns.UI_FormatNumber or function(n) return tostring(n or 0) end
     if not cd then
-        return SeasonMutedHex() .. "0|r"
+        return SeasonMutedHex() .. EM_DASH_CUR .. "|r"
     end
     local qty = tonumber(cd.quantity) or 0
     local maxQ = tonumber(cd.maxQuantity) or 0
@@ -1183,7 +1183,7 @@ function Utilities.FormatCurrencySeasonProgressLine(cd)
             else
                 numColor = SeasonWhiteHex()
             end
-            return numColor .. fmtNum(teNum or 0) .. "|r " .. CC_MUTED .. "/ " .. fmtNum(maxQ)
+            return numColor .. (teNum and fmtNum(teNum) or EM_DASH_CUR) .. "|r " .. CC_MUTED .. "/ " .. fmtNum(maxQ)
                 .. "|r " .. CC_MUTED .. "(" .. SeasonWhiteHex() .. fmtNum(qty) .. CC_MUTED .. ")|r"
         end
         if qty > 0 then
@@ -1201,7 +1201,7 @@ function Utilities.FormatCurrencySeasonProgressLine(cd)
             else
                 numColor = SeasonWhiteHex()
             end
-            return numColor .. fmtNum(teNum or 0) .. "|r " .. CC_MUTED .. "/ " .. fmtNum(maxQ) .. "|r"
+            return numColor .. (teNum and fmtNum(teNum) or EM_DASH_CUR) .. "|r " .. CC_MUTED .. "/ " .. fmtNum(maxQ) .. "|r"
         end
         if qty > 0 then
             return SeasonWhiteHex() .. fmtNum(qty) .. "|r"

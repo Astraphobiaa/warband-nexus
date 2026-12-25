@@ -186,7 +186,6 @@ end
 -- Collector burst: coalesce WN_* emits during RunAllProfessionCollectors / light craft paths.
 local collectorBurstDepth = 0
 local collectorNotifyPending = {}
-local collectorUiNotifySuppressed = false
 local LIGHT_LIST_COLLECTOR_MIN_INTERVAL = 1.0
 local lastLightListCollectorAt = 0
 
@@ -237,13 +236,6 @@ local function EndCollectorBurst(forceProfessionNotify)
 
     if forceProfessionNotify then
         collectorNotifyPending.profession = charKey
-    end
-
-    if collectorUiNotifySuppressed then
-        for k in pairs(collectorNotifyPending) do
-            collectorNotifyPending[k] = nil
-        end
-        return
     end
 
     local notifyOrder = {
@@ -728,6 +720,8 @@ end
     Each profession has its own dedicated equipment slots returned by C_TradeSkillUI.GetProfessionSlots(Enum.Profession).
 
     Storage: charData.professionEquipment[professionName] = { tool?, accessory1?, accessory2?, lastUpdate }
+             charData.professionEquipment._scannedAt[professionName] = time() of the last read, also
+             when nothing was equipped (such a read leaves no row).
     Legacy:  if professionEquipment has .tool (flat table), UI treats it as fallback for any profession.
 ]]
 
@@ -777,10 +771,9 @@ local function CollectEquipmentFromSlots(slotIDs)
         local itemID = GetInventoryItemID("player", slotID)
         if itemID then
             local itemLink = GetInventoryItemLink("player", slotID)
+            if issecretvalue and issecretvalue(itemLink) then itemLink = nil end
             local icon = GetInventoryItemTexture and GetInventoryItemTexture("player", slotID) or nil
-            local itemName = (itemLink and type(itemLink) == "string" and not (issecretvalue and issecretvalue(itemLink)))
-                and itemLink:match("%[(.-)%]")
-                or nil
+            local itemName = type(itemLink) == "string" and itemLink:match("%[(.-)%]") or nil
             equipment[key] = {
                 itemID = itemID, itemLink = itemLink, icon = icon,
                 name = itemName or ("Item " .. itemID),
@@ -813,22 +806,31 @@ end
 
 local EQUIPMENT_SLOT_KEYS = { "tool", "accessory1", "accessory2" }
 
+--- Quality, stats and enchant of a crafted tool are only in the link: the itemID stays the same.
 local function EquipmentSlotsEqual(a, b)
     if not a and not b then return true end
     if not a or not b then return false end
     for i = 1, #EQUIPMENT_SLOT_KEYS do
         local k = EQUIPMENT_SLOT_KEYS[i]
-        local ida = a[k] and a[k].itemID
-        local idb = b[k] and b[k].itemID
-        if ida ~= idb then return false end
+        local itemA, itemB = a[k] or {}, b[k] or {}
+        if itemA.itemID ~= itemB.itemID or itemA.itemLink ~= itemB.itemLink then return false end
     end
     return true
 end
 
--- Persist equipment only when equipped item IDs changed; returns true when stored.
+-- Persist equipment only when an equipped item changed; returns true when stored.
 local function StoreEquipmentIfChanged(charData, profName, equipment)
     local key = NormalizeProfessionNameForEquipment(profName) or profName
-    local prev = charData.professionEquipment and charData.professionEquipment[key]
+    local store = charData.professionEquipment
+    store._scannedAt = store._scannedAt or {}
+    store._scannedAt[key] = time()
+    local prev = store[key]
+    for i = 1, #EQUIPMENT_SLOT_KEYS do
+        local old, new = prev and prev[EQUIPMENT_SLOT_KEYS[i]], equipment and equipment[EQUIPMENT_SLOT_KEYS[i]]
+        if old and new and old.itemID == new.itemID and not new.itemLink then
+            new.itemLink, new.name = old.itemLink, old.name -- no link from the client is no news
+        end
+    end
     if EquipmentSlotsEqual(prev, equipment) then
         return false
     end
@@ -884,8 +886,9 @@ end
     Collect equipment for ALL player professions.
     Uses C_TradeSkillUI.GetProfessionSlots per profession — the game tells us
     which inventory slots belong to which profession. No hardcoded assumptions.
+    atLogin: empty slots only count once the client answers for some slot at all.
 ]]
-local function CollectEquipmentByDetection()
+local function CollectEquipmentByDetection(atLogin)
     if not WarbandNexus or not WarbandNexus.db then return end
     local charKey = ResolveTrackedCharactersTableKey()
     if not charKey then return end
@@ -893,6 +896,11 @@ local function CollectEquipmentByDetection()
     if not charData then return end
 
     EnsureEquipmentTable(charData)
+
+    local emptyIsNews = not atLogin
+    for slotID = 1, atLogin and 30 or 0 do
+        if GetInventoryItemID("player", slotID) then emptyIsNews = true break end
+    end
 
     local prof1, prof2, _, fish, cook = GetProfessions()
     local profIndicesAll = { prof1, prof2, cook, fish }
@@ -905,7 +913,7 @@ local function CollectEquipmentByDetection()
                 local slotIDs = GetProfessionSlotIDs(profName, skillLine)
                 if slotIDs then
                     local equipment = CollectEquipmentFromSlots(slotIDs)
-                    if StoreEquipmentIfChanged(charData, profName, equipment) then
+                    if (equipment or emptyIsNews) and StoreEquipmentIfChanged(charData, profName, equipment) then
                         anyEquipmentChanged = true
                     end
                 end
@@ -935,19 +943,15 @@ function WarbandNexus:OnEquipmentChanged(slot)
 end
 
 --[[
-    On login: detect profession equipment using GetSkillLineForGear API.
-    Stores equipment per-profession without needing to open the profession window.
+    On every login: read the equipped profession items of all professions, without the profession
+    window. Stored rows say nothing about gear that changed while the addon or this module was off.
 ]]
 function WarbandNexus:CollectEquipmentOnLogin()
     if not ns.Utilities:IsModuleEnabled("professions") then return end
     if not IsCurrentCharacterTracked() then return end
-    if self.IsProfessionEquipmentPersistedWarm and self:IsProfessionEquipmentPersistedWarm() then
-        return
-    end
     C_Timer.After(2, function()
         if not WarbandNexus or not IsCurrentCharacterTracked() then return end
-        pcall(CollectEquipmentDataForCurrentProfession)
-        pcall(CollectEquipmentByDetection)
+        pcall(CollectEquipmentByDetection, true)
     end)
 end
 
@@ -1785,15 +1789,11 @@ local function RunLightTradeSkillListCollectors()
     ScheduleThrottledRecipeSummaryScan(false)
 end
 
-local function RunAllProfessionCollectors(silentUiNotify, atLogout)
+local function RunAllProfessionCollectors(atLogout)
     recipeSummaryScanPending = false
     recipeSummaryScanScheduled = false
     lastRecipeSummaryScanAt = GetTime()
     if not WarbandNexus then return end
-    local prevSuppress = collectorUiNotifySuppressed
-    if silentUiNotify then
-        collectorUiNotifySuppressed = true
-    end
     BeginCollectorBurst()
     -- Readings that carry a time are not taken during PLAYER_LOGOUT teardown: such an answer cannot be
     -- trusted. ConfirmReadingsAtLogout handles what is still known to be true.
@@ -1802,14 +1802,13 @@ local function RunAllProfessionCollectors(silentUiNotify, atLogout)
         pcall(CollectKnowledgeData)
         pcall(PS.CollectCooldownData)
         pcall(PS.CollectCraftingOrdersData)
+        pcall(CollectEquipmentDataForCurrentProfession)
+        pcall(CollectEquipmentByDetection)
     end
     pcall(CollectAllExpansionProfessions, true)
     pcall(CollectRecipeSummaryData)
-    pcall(CollectEquipmentDataForCurrentProfession)
-    pcall(CollectEquipmentByDetection)
     -- Only WN_* when a collector marked dirty — never force PROFESSION_DATA_UPDATED every open.
     EndCollectorBurst(false)
-    collectorUiNotifySuppressed = prevSuppress
 end
 
 local function RunProfessionWindowSyncCollectors()
@@ -1827,7 +1826,7 @@ local function RunProfessionWindowSyncCollectors()
             if not WarbandNexus or not IsCurrentCharacterTracked() then return end
             if not IsProfessionTradeWindowReady() then return end
             if ProfessionWindowCollectorsNeedRetry() then
-                RunAllProfessionCollectors(true)
+                RunAllProfessionCollectors()
             end
         end)
     end
@@ -2136,7 +2135,7 @@ function WarbandNexus:OnProfessionChanged()
         end
         -- Only per-profession rows (a table under a plain name) are judged here. The store also keeps
         -- bookkeeping beside them -- "_legacy" (the flat-format equipment the UI still falls back
-        -- to), "_last" (DataFreshness's warm stamp), a scalar lastUpdate -- none of which is a
+        -- to), "_scannedAt" (read times), older "_last" / scalar lastUpdate stamps -- none of which is a
         -- profession, so "not a current profession" deleted them on every successful read.
         local eqStore = charData.professionEquipment
         if type(eqStore) == "table" then
@@ -2223,7 +2222,7 @@ function WarbandNexus:FlushProfessionOnLogout()
     -- Only flush work a debounce still owed. An open window alone is no reason to re-read every
     -- C_TradeSkillUI collector during PLAYER_LOGOUT teardown; live events already persisted it.
     if tradeSkillListUpdatePending and IsProfessionTradeWindowReady() then
-        RunAllProfessionCollectors(nil, true)
+        RunAllProfessionCollectors(true)
     end
     tradeSkillListUpdatePending = false
 end
@@ -2231,7 +2230,7 @@ end
 -- PERIODIC RECHARGE TIMER (1-minute tick)
 
 --[[
-    Start a 1-minute repeating ticker that refreshes the logged-in profession row estimate.
+    Start a 1-minute repeating ticker that refreshes the concentration estimate of every painted row.
     View-only: no WN_CONCENTRATION_UPDATED (DB unchanged; avoids PopulateContent storms while idle).
 ]]
 local rechargeTickerHandle = nil
@@ -2245,11 +2244,8 @@ function WarbandNexus:StartRechargeTimer()
         if not WarbandNexus then return end
         -- Guard each tick: stop if module was disabled mid-session
         if not ns.Utilities:IsModuleEnabled("professions") then return end
-        
-        local charKey = ResolveTrackedCharactersTableKey()
-        if not charKey then return end
-        if WarbandNexus.TryRefreshProfessionsLoggedInRow then
-            WarbandNexus:TryRefreshProfessionsLoggedInRow(charKey, true)
+        if WarbandNexus.RefreshProfessionsConcentration then
+            WarbandNexus:RefreshProfessionsConcentration()
         end
     end)
     

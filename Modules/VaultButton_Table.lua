@@ -725,12 +725,12 @@ RefreshTable = function()
             VBHideVaultRowCell(row, "_vbVoidcore")
         end
 
-        -- Dawnlight Manaflux
+        -- Catalyst currency; "~6" is computed from an old reading
         if columns.manaflux == true then
             local manafluxFS = VBEnsureVaultRowCell(row, "_vbManaflux")
             VBPlaceVaultRowCell(manafluxFS, row, x, COL_MANAFLUX)
             local mf = e.manaflux
-            manafluxFS:SetText(mf and (goldHex .. (mf.quantity or 0) .. "|r") or DASH)
+            manafluxFS:SetText(mf and (goldHex .. (mf.isApprox and ns.CurrencyRowState.ApproxText(mf) or mf.quantity) .. "|r") or DASH)
             x = x + COL_MANAFLUX
         else
             VBHideVaultRowCell(row, "_vbManaflux")

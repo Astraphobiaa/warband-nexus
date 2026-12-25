@@ -87,7 +87,7 @@ local function CountMisses(self, cItemID, times, label, foundDrop)
     local trackable, before = {}, {}
     for i = 1, #cDrops do
         local drop = cDrops[i]
-        if drop ~= foundDrop and not Fns.IsDropAttemptDone(drop) then
+        if drop ~= foundDrop and Fns.IsDropLootableByPlayer(drop) and not Fns.IsDropAttemptDone(drop) then
             trackable[#trackable + 1] = drop
             local tcType, tryKey = Fns.GetTryCountTypeAndKey(drop)
             before[drop] = tryKey and WarbandNexus:GetTryCount(tcType, tryKey) or 0

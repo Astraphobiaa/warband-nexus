@@ -125,7 +125,7 @@ local function CollectMisses(rec, encDiff)
                 local drop = trackable[i]
                 -- Records exist for instance kills only, where a statistic owns its miss. The live
                 -- instance is not asked: the player may stand outside already.
-                if not seen[drop.itemID] and not Fns.DropHasStatisticIds(drop)
+                if not seen[drop.itemID] and not Fns.StatisticCountsKill(drop, encDiff)
                     and not Fns.ShouldSkipMissIncrementForDrop(drop) and not Fns.IsDropAttemptDone(drop) then
                     seen[drop.itemID] = true
                     missed[#missed + 1] = drop
@@ -203,8 +203,8 @@ end
 function Fns.ScheduleEncounterLootlessMissFallback(npcID, difficultyID, encounterKey, npcIDs)
     npcID = tonumber(npcID)
     if not npcID or not encounterKey or not Fns.IsRaidOrDungeonInstance() then return end
-    if not Fns.NpcEntryHasStatlessDrop(RT.npcDropDB and RT.npcDropDB[npcID]) then return end
     if issecretvalue and issecretvalue(difficultyID) then difficultyID = nil end
+    if not Fns.NpcEntryHasStatlessDrop(RT.npcDropDB and RT.npcDropDB[npcID], difficultyID) then return end
 
     local rec = {
         npcIDs = npcIDs or { npcID },

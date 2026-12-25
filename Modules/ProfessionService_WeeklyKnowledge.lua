@@ -246,7 +246,10 @@ local function AgeProgress(progress)
         end
     end
     local catchUp = progress.catchUp
-    if type(catchUp) == "table" then
+    if type(catchUp) == "table" and (tonumber(catchUp.total) or 0) <= 0 then
+        progress.catchUp = nil -- saved by older versions; see ReadCatchUp
+        changed = true
+    elseif type(catchUp) == "table" then
         -- The cap is shared by all characters and grows; nobody can tell the new one from here.
         local stale = HasWeeklyResetOccurredForTimestamp(catchUp.readAt or lastUpdate) or nil
         if catchUp.stale ~= stale then
@@ -406,8 +409,9 @@ local function ReadFirstCraft(charData, skillLineID, oldEntry, trusted)
     return BuildProgressEntry(current, total, "hardcoded_quest")
 end
 
----@return table|nil entry the live pair with its time, else the stored one
----@return boolean read
+---Every profession has catch-up knowledge, so a maximum of 0 is no value: the client has none (yet).
+---@return table|nil entry the live pair with its time, else the stored one; nil: unknown
+---@return boolean read false when an older pair had to stay, or the client did not answer
 local function ReadCatchUp(source, prev)
     local ok, info
     if not PS.loggingOut and C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo then
@@ -422,8 +426,7 @@ local function ReadCatchUp(source, prev)
     end
     local old = prev and prev.catchUp
     if type(old) ~= "table" or (tonumber(old.total) or 0) <= 0 then
-        if not (quantity and cap) then return nil, false end
-        return BuildProgressEntry(0, 0, "api_currency"), true -- answered: no cap for this character
+        return nil, quantity ~= nil and cap ~= nil
     end
     local entry = BuildProgressEntry(tonumber(old.current), tonumber(old.total), "api_currency")
     entry.readAt = old.readAt or prev.lastUpdate

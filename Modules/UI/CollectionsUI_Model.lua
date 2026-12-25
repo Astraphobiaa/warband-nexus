@@ -1326,6 +1326,53 @@ function M.CreateModelViewer(parent, width, height)
     local DEFAULT_ICON_MOUNT = "Interface\\Icons\\Ability_Mount_RidingHorse"
     local DEFAULT_ICON_PET = "Interface\\Icons\\INV_Box_PetCarrier_01"
 
+    -- Bumped by every source change: a late item name may only repaint the text it was asked for.
+    local sourceToken = 0
+
+    local function ClearSourceLines(firstIndex)
+        for i = firstIndex, #panel.sourceLines do
+            panel.sourceLines[i]:SetText("")
+            panel.sourceLines[i]:Hide()
+        end
+    end
+
+    --- Paint the raw journal source text; returns the anchor below its last line.
+    local function PaintSourceLines(rawSource, goldHex, whiteHex)
+        sourceToken = sourceToken + 1
+        local token = sourceToken
+        local lines, pendingItems = SD.BuildSourceLines(rawSource, goldHex, whiteHex)
+        local lastAnchor, lastPoint, lastY = sourceContainer, "TOPLEFT", 0
+        for i = 1, #lines do
+            local lineFs = panel.sourceLines[i]
+            if not lineFs then
+                lineFs = FontManager:CreateFontString(sourceContainer, "body", "OVERLAY")
+                lineFs:SetJustifyH("LEFT")
+                lineFs:SetWordWrap(true)
+                lineFs:SetNonSpaceWrap(false)
+                lineFs:SetTextColor(brightR, brightG, brightB)
+                panel.sourceLines[i] = lineFs
+            end
+            lineFs:ClearAllPoints()
+            lineFs:SetPoint("TOPLEFT", lastAnchor, lastPoint, 0, lastY)
+            lineFs:SetPoint("TOPRIGHT", sourceContainer, "TOPRIGHT", 0, lastY)
+            lineFs:SetText(lines[i])
+            lineFs:Show()
+            lastAnchor, lastPoint, lastY = lineFs, "BOTTOMLEFT", -TEXT_GAP
+        end
+        ClearSourceLines(#lines + 1)
+
+        for i = 1, #pendingItems do
+            if not (Item and Item.CreateFromItemID) then break end
+            Item:CreateFromItemID(pendingItems[i]):ContinueOnItemLoad(function()
+                if token ~= sourceToken then return end
+                local loaded = SD.BuildSourceLines(rawSource, goldHex, whiteHex)
+                for li = 1, #loaded do panel.sourceLines[li]:SetText(loaded[li]) end
+                panel.UpdateModelFrameSize() -- the name can wrap the line
+            end)
+        end
+        return lastAnchor, lastPoint, lastY
+    end
+
     function panel:SetMountInfo(mountID, name, icon, sourceTextRaw, descriptionFromCache, isCollectedFromCache)
         if not mountID then
             local placeholder = (ns.L and ns.L["SELECT_MOUNT_FROM_LIST"]) or "Select a mount from the list"
@@ -1336,12 +1383,8 @@ function M.CreateModelViewer(parent, width, height)
                 panel.detailIconTexture:SetTexCoord(0.08, 0.92, 0.08, 0.92)
             end
             sourceLabel:SetText("")
-            local mountSrcLines = panel.sourceLines
-            for li = 1, #mountSrcLines do
-                local line = mountSrcLines[li]
-                line:SetText("")
-                line:Hide()
-            end
+            sourceToken = sourceToken + 1
+            ClearSourceLines(1)
             descText:SetText("")
             collectedBadge:SetText("")
             collectedBadge:Hide()
@@ -1386,80 +1429,10 @@ function M.CreateModelViewer(parent, width, height)
             if not source or source == "" then source = extraSrc or "" end
             if not description or description == "" then description = extraDesc or "" end
         end
-        source = source or ""
-        description = description or ""
-        if WarbandNexus.CleanSourceText then
-            source = WarbandNexus:CleanSourceText(source)
-            description = WarbandNexus:CleanSourceText(description)
-        else
-            source = SD.StripWoWFormatCodes(source)
-            description = SD.StripWoWFormatCodes(description)
-        end
-        local rawSource = (source or ""):gsub("^%s+", ""):gsub("%s+$", "")
-        if rawSource == "" or rawSource == "Unknown" then
-            rawSource = (ns.L and ns.L["UNKNOWN_SOURCE"]) or "Unknown source"
-        end
+        description = WarbandNexus:CleanSourceText(description)
         local whiteHex = M.CollectionsBrightHex and M.CollectionsBrightHex() or HEX.bright
-        -- Currency icon on Cost/Amount rows (purchases)
-        local L = ns.L
-        local costKey = (L and L["PARSE_COST"]) or "Cost"
-        local amountKey = (L and L["PARSE_AMOUNT"]) or "Amount"
-        local function isCostOrAmountLine(text)
-            if issecretvalue and issecretvalue(text) then return false end
-            if not text or text == "" then return false end
-            local t = text:gsub("^%s+", "")
-            return t:sub(1, #costKey):lower() == costKey:lower() or t:sub(1, #amountKey):lower() == amountKey:lower()
-        end
-        -- API rows: for "Label: Value", label (Drop, Zone, Location etc.) is yellow, value is white
-        local lines = {}
-        for line in (rawSource .. "\n"):gmatch("([^\n]*)\n") do
-            line = line:gsub("^%s+", ""):gsub("%s+$", "")
-            if line ~= "" then
-                local colonPos = line:find(":", 1, true)
-                if colonPos and colonPos > 1 then
-                    local label = line:sub(1, colonPos - 1):gsub("^%s+", ""):gsub("%s+$", "")
-                    local value = line:sub(colonPos + 1):gsub("^%s+", ""):gsub("%s+$", "")
-                    local suffix = isCostOrAmountLine(line) and (" " .. SD.GetCurrencyIconForCostLine(value)) or ""
-                    lines[#lines + 1] = goldHex .. label .. ": |r" .. whiteHex .. value .. "|r" .. suffix
-                else
-                    local suffix = isCostOrAmountLine(line) and (" " .. SD.GetCurrencyIconForCostLine(line)) or ""
-                    lines[#lines + 1] = whiteHex .. line .. "|r" .. suffix
-                end
-            end
-        end
-        if #lines == 0 then
-            lines[1] = whiteHex .. rawSource .. "|r"
-        end
         sourceLabel:SetText("")
-        local TEXT_GAP_LINE = TEXT_GAP
-        local lastAnchor = sourceContainer
-        local lastPoint = "TOPLEFT"
-        local lastY = 0
-        for i = 1, #lines do
-            local lineFs = panel.sourceLines[i]
-            if not lineFs then
-                lineFs = FontManager:CreateFontString(sourceContainer, "body", "OVERLAY")
-                lineFs:SetPoint("TOPLEFT", sourceContainer, "TOPLEFT", 0, 0)
-                lineFs:SetPoint("TOPRIGHT", sourceContainer, "TOPRIGHT", 0, 0)
-                lineFs:SetJustifyH("LEFT")
-                lineFs:SetWordWrap(true)
-                lineFs:SetNonSpaceWrap(false)
-                lineFs:SetTextColor(brightR, brightG, brightB)
-                panel.sourceLines[i] = lineFs
-            end
-            lineFs:ClearAllPoints()
-            lineFs:SetPoint("TOPLEFT", lastAnchor, lastPoint, 0, lastY)
-            lineFs:SetPoint("TOPRIGHT", sourceContainer, "TOPRIGHT", 0, lastY)
-            lineFs:SetText(lines[i])
-            lineFs:Show()
-            lastAnchor = lineFs
-            lastPoint = "BOTTOMLEFT"
-            lastY = -TEXT_GAP_LINE
-        end
-        for i = #lines + 1, #panel.sourceLines do
-            panel.sourceLines[i]:SetText("")
-            panel.sourceLines[i]:Hide()
-        end
+        local lastAnchor, lastPoint, lastY = PaintSourceLines(source, goldHex, whiteHex)
         local isCollected = isCollectedFromCache
         if isCollected == nil and C_MountJournal and C_MountJournal.GetMountInfoByID then
             local _, _, _, _, _, _, _, _, _, _, collected = C_MountJournal.GetMountInfoByID(mountID)
@@ -1483,7 +1456,7 @@ function M.CreateModelViewer(parent, width, height)
                 panel.obtainedAtLine:Show()
                 anchorBeforeDesc = panel.obtainedAtLine
                 pointBeforeDesc = "BOTTOMLEFT"
-                yBeforeDesc = -TEXT_GAP_LINE
+                yBeforeDesc = -TEXT_GAP
             else
                 panel.obtainedAtLine:Hide()
             end
@@ -1533,12 +1506,8 @@ function M.CreateModelViewer(parent, width, height)
                 panel.detailIconTexture:SetTexCoord(0.08, 0.92, 0.08, 0.92)
             end
             sourceLabel:SetText("")
-            local petSrcLines = panel.sourceLines
-            for li = 1, #petSrcLines do
-                local line = petSrcLines[li]
-                line:SetText("")
-                line:Hide()
-            end
+            sourceToken = sourceToken + 1
+            ClearSourceLines(1)
             descText:SetText("")
             collectedBadge:SetText("")
             collectedBadge:Hide()
@@ -1583,78 +1552,10 @@ function M.CreateModelViewer(parent, width, height)
             if not source or source == "" then source = extraSrc or "" end
             if not description or description == "" then description = extraDesc or "" end
         end
-        source = source or ""
-        description = description or ""
-        if WarbandNexus.CleanSourceText then
-            source = WarbandNexus:CleanSourceText(source)
-            description = WarbandNexus:CleanSourceText(description)
-        else
-            source = SD.StripWoWFormatCodes(source)
-            description = SD.StripWoWFormatCodes(description)
-        end
-        local rawSource = (source or ""):gsub("^%s+", ""):gsub("%s+$", "")
-        if rawSource == "" or rawSource == "Unknown" then
-            rawSource = (ns.L and ns.L["UNKNOWN_SOURCE"]) or "Unknown source"
-        end
+        description = WarbandNexus:CleanSourceText(description)
         local whiteHex = M.CollectionsBrightHex and M.CollectionsBrightHex() or HEX.bright
-        local L = ns.L
-        local costKey = (L and L["PARSE_COST"]) or "Cost"
-        local amountKey = (L and L["PARSE_AMOUNT"]) or "Amount"
-        local function isCostOrAmountLine(text)
-            if issecretvalue and issecretvalue(text) then return false end
-            if not text or text == "" then return false end
-            local t = text:gsub("^%s+", "")
-            return t:sub(1, #costKey):lower() == costKey:lower() or t:sub(1, #amountKey):lower() == amountKey:lower()
-        end
-        local lines = {}
-        for line in (rawSource .. "\n"):gmatch("([^\n]*)\n") do
-            line = line:gsub("^%s+", ""):gsub("%s+$", "")
-            if line ~= "" then
-                local colonPos = line:find(":", 1, true)
-                if colonPos and colonPos > 1 then
-                    local label = line:sub(1, colonPos - 1):gsub("^%s+", ""):gsub("%s+$", "")
-                    local value = line:sub(colonPos + 1):gsub("^%s+", ""):gsub("%s+$", "")
-                    local suffix = isCostOrAmountLine(line) and (" " .. SD.GetCurrencyIconForCostLine(value)) or ""
-                    lines[#lines + 1] = goldHex .. label .. ": |r" .. whiteHex .. value .. "|r" .. suffix
-                else
-                    local suffix = isCostOrAmountLine(line) and (" " .. SD.GetCurrencyIconForCostLine(line)) or ""
-                    lines[#lines + 1] = whiteHex .. line .. "|r" .. suffix
-                end
-            end
-        end
-        if #lines == 0 then
-            lines[1] = whiteHex .. rawSource .. "|r"
-        end
         sourceLabel:SetText("")
-        local TEXT_GAP_LINE = TEXT_GAP
-        local lastAnchor = sourceContainer
-        local lastPoint = "TOPLEFT"
-        local lastY = 0
-        for i = 1, #lines do
-            local lineFs = panel.sourceLines[i]
-            if not lineFs then
-                lineFs = FontManager:CreateFontString(sourceContainer, "body", "OVERLAY")
-                lineFs:SetPoint("TOPLEFT", sourceContainer, "TOPLEFT", 0, 0)
-                lineFs:SetPoint("TOPRIGHT", sourceContainer, "TOPRIGHT", 0, 0)
-                lineFs:SetJustifyH("LEFT")
-                lineFs:SetWordWrap(true)
-                lineFs:SetNonSpaceWrap(false)
-                lineFs:SetTextColor(brightR, brightG, brightB)
-                panel.sourceLines[i] = lineFs
-            end
-            lineFs:ClearAllPoints()
-            lineFs:SetPoint("TOPLEFT", lastAnchor, lastPoint, 0, lastY)
-            lineFs:SetPoint("TOPRIGHT", sourceContainer, "TOPRIGHT", 0, lastY)
-            lineFs:SetText(lines[i])
-            lineFs:Show()
-            lastAnchor = lineFs
-            lastPoint = "BOTTOMLEFT"
-            lastY = -TEXT_GAP_LINE
-        end
-        for i = #lines + 1, #panel.sourceLines do
-            panel.sourceLines[i]:SetText("")
-            panel.sourceLines[i]:Hide()
-        end
+        local lastAnchor, lastPoint, lastY = PaintSourceLines(source, goldHex, whiteHex)
         local petCollected = isCollectedFromCache
         if petCollected == nil then
             petCollected = M.SafeGetPetCollected(speciesID)
@@ -1673,7 +1574,7 @@ function M.CreateModelViewer(parent, width, height)
                 panel.obtainedAtLine:Show()
                 anchorBeforeDescP = panel.obtainedAtLine
                 pointBeforeDescP = "BOTTOMLEFT"
-                yBeforeDescP = -TEXT_GAP_LINE
+                yBeforeDescP = -TEXT_GAP
             else
                 panel.obtainedAtLine:Hide()
             end

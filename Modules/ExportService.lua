@@ -968,13 +968,17 @@ function M.BuildCurrencies(g, guid)
     if not qty then return nil end
     local earned = PerChar(cd.totalEarned, guid) or {}
     local weekly = PerChar(cd.weeklyEarnedThisWeek, guid) or {}
+    local isStale = ns.CurrencyCache and ns.CurrencyCache.IsWeeklyProgressStaleForChar
     local rows = M.Array()
     local ids = NumericKeys(qty)
     for i = 1, #ids do
         local q = Int(MapGet(qty, ids[i]))
         if q then
+            local earnedNow, weeklyNow = Int(MapGet(earned, ids[i])), Int(MapGet(weekly, ids[i]))
+            -- Weekly currencies: both amounts belong to the week they were read in.
+            if weeklyNow and isStale and isStale(cd, guid, ids[i]) then earnedNow, weeklyNow = 0, 0 end
             rows[#rows + 1] = { currency_id = ids[i], quantity = q,
-                total_earned = Int(MapGet(earned, ids[i])), weekly_earned = Int(MapGet(weekly, ids[i])) }
+                total_earned = earnedNow, weekly_earned = weeklyNow }
         end
     end
     return { rows = rows }
@@ -1052,6 +1056,13 @@ function M.BuildGear(g, guid, withItemInfo)
         if s and ids[i] >= 1 and ids[i] <= 19 then
             local enchant, gems, bonuses = M.ParseItemLink(s.itemLink)
             local mark = MapGet(marks, ids[i])
+            if ns.Gear_ApplyLinkTrack then
+                -- The link outranks a track an older scan stored. Corrected on a copy: an export writes nothing.
+                local row = {}
+                for k, v in pairs(s) do row[k] = v end
+                ns.Gear_ApplyLinkTrack(row)
+                s = row
+            end
             rows[#rows + 1] = { slot_id = ids[i], item_id = Int(s.itemID), item_level = Int(s.itemLevel),
                 quality = Int(s.quality), enchant_id = enchant, gem_ids = gems, bonus_ids = bonuses,
                 missing_enchant = (s.isEnchantable and not (s.hasEnchant or enchant)) and 1 or 0,

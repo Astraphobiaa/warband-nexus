@@ -569,6 +569,9 @@ do
     ns.ProfessionsUI = { IsMidnightSkillLineID = function(id) return id == 2906 end, GetSkillLineIDForFilter = function() return 2906 end }
     local readers = io.open(ROOT .. "/Modules/UI/ProfessionsUI_Readers.lua", "rb")
     if readers then readers:close(); LoadFile("Modules/UI/ProfessionsUI_Readers.lua", ns) end
+    ns.FontManager = ns.FontManager or Factory
+    ns.UI_GetCharRowRightRailWidth = ns.UI_GetCharRowRightRailWidth or function() return 220 end
+    LoadFile("Modules/UI/CharactersUI_RowExtras.lua", ns)
     LoadFile("Modules/UI/CharactersUI_Row.lua", ns)
 
     local function makeChar(name, tracked)
@@ -632,6 +635,28 @@ do
     ns.UI_ApplyCharacterRowClassGradientAccent = function(_, classFile) gradCalls = gradCalls + 1 end
     row._wnGradientRefresh()
     assert_eq(gradCalls, 1, "gradient refresh still applies the class accent")
+
+    -- Location (issue 81): always in the name / Last Seen tooltip.
+    ns.UI_ShowTooltip = function(_, data) tips[#tips + 1] = data end
+    ns.CharDisplayName = function(c) return c.name end
+    ns.UI_GetTooltipLabelColor = function() return 1, 0.8, 0 end
+    ns.UI_GetTooltipBodyColor = ns.UI_GetTooltipLabelColor
+    beta.zoneName = "Korthia"
+    paint(beta)
+    for _, field in ipairs({ "_wnNameHover", "_wnLastSeenHover" }) do
+        run(row[field], "OnEnter")
+        local tip = tips[#tips]
+        local line = tip.lines and tip.lines[1]
+        assert_eq(tostring(tip.title) .. "|" .. tostring(line and line.right), "Beta|Korthia",
+            field .. " tells where the character is")
+    end
+    paint(makeChar("Gamma", true))
+    run(row._wnNameHover, "OnEnter")
+    assert_eq(tips[#tips].title .. "|" .. tips[#tips].lines[1].right, "Gamma|--",
+        "the next character painted into the row shows nothing of the one before")
+    for _, c in ipairs({ { -50, 0 }, { 80, 0 }, { 120, 112 }, { 900, 170 } }) do
+        assert_eq(ns.CharactersUI.ComputeRowLocationWidth(c[1]), c[2], ("location cell in %d free pixels"):format(c[1]))
+    end
 
     -- Live-resize relayout: no table per row per step (was `local shown = {}`).
     local Layout = ns.CharactersUI.ApplyCharacterRowInteriorLayout

@@ -198,6 +198,7 @@ ns.UI_BindSeasonProgressAmount = function(fs, entry)
     fs._binding = entry and (tostring(entry.quantity) .. "/" .. tostring(entry.maxQuantity)) or "nil"
     fs:SetText("amt:" .. fs._binding)
 end
+ns.UI_UnbindSeasonProgressAmount = function(fs) fs._binding = nil end
 ns.FontManager = { CreateFontString = function(_, parent, category) return NewFontString(parent, category) end,
     GetFontRole = function(_, r) return r end }
 ns.UI = { Factory = {
@@ -255,6 +256,7 @@ ns.ProfessionsUI = {
     GetSkillLineIDForFilter = function() return 2906 end,
 }
 LoadFile("Modules/UI/ProfessionsUI_Readers.lua")
+LoadFile("Modules/UI/ProfessionsUI_Tooltips.lua")
 
 -- ---------- PvE data ----------
 _G.Enum = { WeeklyRewardChestThresholdType = { Raid = 3, Activities = 1, RankedPvP = 2, World = 6 } }
@@ -445,6 +447,7 @@ WN:ShowProfessionInfo("k1", "Alchemy", { icon = 99 })
 assert_eq(Created() - p0, 0, "re-show with the same data creates nothing")
 local firstSig = Sig(sc)
 
+_G.C_Timer = { After = function(_, fn) fn() end } -- the window repaints in the next frame
 WN.db.global.characters.k1 = ProfChar(true)
 messages["WN_PROFESSION_DATA_UPDATED"](nil, "k1")
 local changedSig = Sig(sc)

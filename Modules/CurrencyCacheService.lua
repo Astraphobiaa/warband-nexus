@@ -11,17 +11,13 @@ local IsDebugModeEnabled = ns.IsDebugModeEnabled
 -- Midnight 12.0+: GUIDs from APIs may be secret — never compare or substring without guarding.
 local issecretvalue = issecretvalue
 
+local RowState = ns.CurrencyRowState
+assert(RowState and ns.CurrencyTree, "CurrencyCacheService.lua: load its _RowState and _Tree files first")
+
 local function IsUsableCurrencyName(name)
     if issecretvalue and issecretvalue(name) then return false end
     if name == nil or name == "" then return false end
     return true
-end
-
-local function CurrencyNameForLogic(currencyID, nameFallback)
-    if IsUsableCurrencyName(nameFallback) then
-        return nameFallback
-    end
-    return ""
 end
 
 ---Tracker / meta rows in the currency list (not player-facing gains).
@@ -93,6 +89,7 @@ local function IsVisibleSetEmpty()
 end
 
 ---Event-path currencies must be player-facing panel rows (FullScan seeds visibleCurrencyIDs from GetCurrencyList).
+---Second return: true when only the missing panel row speaks against it (a currency gained for the first time).
 local function ShouldIgnoreCurrencyEvent(currencyID, currencyData, apiInfo)
     if not currencyID or currencyID == 0 then return true end
     if not apiInfo and C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo then
@@ -109,7 +106,7 @@ local function ShouldIgnoreCurrencyEvent(currencyID, currencyData, apiInfo)
     if apiInfo and not (issecretvalue and issecretvalue(apiInfo.name)) and apiInfo.name then
         if IsTrackerMetaCurrencyName(apiInfo.name) then return true end
     end
-    if not IsVisibleSetEmpty() and not IsCurrencyVisibleKnown(currencyID) then return true end
+    if not IsVisibleSetEmpty() and not IsCurrencyVisibleKnown(currencyID) then return true, true end
     return false
 end
 
@@ -133,6 +130,7 @@ local CurrencyCache = {
     
     -- Queue: FIFO for currency updates (multi-currency loot can fire many events in one frame).
     updateQueue = {},       -- { currencyID, ... } — use table.remove(1); do not leave nil holes (# is undefined with holes)
+    pendingEvents = {},     -- [currencyID] = { abs = newest event quantity, before = stored amount at the first event, change = sum }
     isDraining = false,     -- While true, OnCurrencyUpdate only appends; one drain loop drains until empty
     --- True while a C_Timer.After(0) resume for DrainCurrencyQueue is scheduled (avoids duplicate timers).
     drainResumePending = false,
@@ -149,9 +147,11 @@ local CurrencyCache = {
     -- Flags
     isInitialized = false,
     isScanning = false,
-    initScanPending = false,  -- True while waiting for the initial 5s delayed scan; suppresses event-driven FullScans
+    initScanPending = false,  -- True for the first seconds after login; blocks event-driven FullScans, not single updates
+    loginReadPending = false, -- True until this character's rows were re-read after login; the event queue waits for it
+    newCurrencyGains = {},    -- [currencyID] = gained amount of currencies not in the panel list yet; the next scan resolves it
     -- Login: CURRENCY_DISPLAY_UPDATE spam runs UpdateSingleCurrency before the delayed FullScan seeds SV;
-    -- without this, every ID looks like a fresh gain. Cleared after the first successful PerformFullScan (needsScan path).
+    -- without this, every ID looks like a fresh gain. Cleared when the login read is complete.
     suppressCurrencyGainChatUntilScan = false,
     -- Init/Clear already broadcast LOADING_STARTED; skip duplicate when deferred PerformFullScan runs.
     skipNextCurrencyLoadingStartedBroadcast = false,
@@ -179,9 +179,6 @@ local currencyMetadataCacheOrder = {}     -- Circular buffer eviction order
 local currencyMetadataCacheHead = 1       -- Circular buffer head index
 local CURRENCY_METADATA_CACHE_MAX = 256
 
----Normalize API quantity for currencies that expose "total earned" style values.
----Some capped currencies report (max + current); we want display = current on hand.
-
 ---Coffer Key Shards: known ID first (any client language), English name as fallback.
 local function IsCofferKeyShardByApiInfo(info, currencyID)
     if not info then return false end
@@ -198,6 +195,7 @@ local function IsSeasonProgressSplitCurrency(currencyID, info)
     if not info then return false end
     if info.isHeader then return false end
     if info.useTotalEarnedForMaxQty == true then return true end
+    if RowState.IsWeeklyOnlyCap(info) then return true end
     if IsCofferKeyShardByApiInfo(info, currencyID) then return true end
     if ns.Utilities and ns.Utilities.IsWeeklyCapCurrency and ns.Utilities:IsWeeklyCapCurrency(currencyID, info.name) then
         return true
@@ -239,7 +237,7 @@ local function LegacyEarnedThisWeekFromGlobal(currencyID)
     return SafeCurrencyNumber(earnedThisWeek)
 end
 
---- Progress for Season line + cap color.
+--- Progress for Season line + cap color; nil when the cap limits the held amount (callers then use the quantity).
 --- Coffer Key Shards: Blizzard "Weekly Maximum" uses quantityEarnedThisWeek; totalEarned may be 0, wrong, or secret
 --- while useTotalEarnedForMaxQty is true — must not stop at totalEarned only.
 local function ProgressEarnedFromCurrencyInfo(currencyID, info)
@@ -247,9 +245,8 @@ local function ProgressEarnedFromCurrencyInfo(currencyID, info)
     local te = SafeCurrencyNumber(info.totalEarned)
     local qew = SafeCurrencyNumber(info.quantityEarnedThisWeek)
     local tracked = SafeCurrencyNumber(info.trackedQuantity)
-    local useTotal = info.useTotalEarnedForMaxQty == true
 
-    if IsCofferKeyShardByApiInfo(info, currencyID)
+    if IsCofferKeyShardByApiInfo(info, currencyID) or RowState.IsWeeklyOnlyCap(info)
         or (ns.Utilities and ns.Utilities.IsWeeklyCapCurrency and ns.Utilities:IsWeeklyCapCurrency(currencyID, info.name))
         or (ns.Utilities and ns.Utilities.IsRestoredCofferKeyCurrency and ns.Utilities:IsRestoredCofferKeyCurrency(currencyID, info.name)) then
         -- Do NOT max() across fields: totalEarned can be cumulative (e.g. 1800) while UI cap is weekly/season (600) → bogus "1800/600".
@@ -276,50 +273,8 @@ local function ProgressEarnedFromCurrencyInfo(currencyID, info)
         return nil
     end
 
-    if useTotal and te ~= nil then
-        return te
-    end
-    if info.canEarnPerWeek and qew ~= nil then
-        return qew
-    end
-    local maxW = SafeCurrencyNumber(info.maxWeeklyQuantity) or 0
-    if maxW > 0 and qew ~= nil then
-        return qew
-    end
-    if tracked ~= nil then
-        return tracked
-    end
-    return te
-end
-
----When quantity > maxQuantity we treat as (cap + current) and use quantity - cap.
-local function NormalizeQuantity(rawQuantity, maxQuantity, useTotalEarnedForMaxQty)
-    local quantity = SafeCurrencyNumber(rawQuantity) or 0
-    local cap = SafeCurrencyNumber(maxQuantity) or 0
-    if cap > 0 and quantity > cap then
-        quantity = quantity - cap
-    end
-    if quantity < 0 then
-        quantity = 0
-    end
-    return quantity
-end
-
---- Cap for NormalizeQuantity (strip Blizzard "cap + held" encoding when quantity > cap).
---- Coffer Key Shards: bag quantity is literal; maxWeeklyQuantity is weekly earn cap only —
---- using it as normCap turns e.g. 1625 into 1025 when weekly max is 600.
-local function NormalizationCapFromCurrencyInfo(currencyID, info)
-    if not info then return 0 end
-    local maxQ = SafeCurrencyNumber(info.maxQuantity) or 0
-    local maxWeekly = SafeCurrencyNumber(info.maxWeeklyQuantity) or 0
-    if IsCofferKeyShardByApiInfo(info, currencyID) or (ns.Utilities and ns.Utilities.IsWeeklyCapCurrency and ns.Utilities:IsWeeklyCapCurrency(currencyID, info.name)) then
-        return (maxQ > 0) and maxQ or 0
-    end
-    local normCap = (maxQ > 0) and maxQ or maxWeekly
-    if normCap == 0 and IsSeasonProgressSplitCurrency(currencyID, info) then
-        normCap = 200
-    end
-    return normCap
+    if info.useTotalEarnedForMaxQty == true then return te end
+    return nil
 end
 
 -- DB ACCESS (Direct - No RAM cache)
@@ -334,7 +289,6 @@ local function GetDB()
     if not WarbandNexus.db.global.currencyData then
         WarbandNexus.db.global.currencyData = {
             version = CurrencyCache.version,
-            lastScan = 0,
             currencies = {},
             headers = {},  -- Blizzard currency headers structure
             visibleCurrencyIDs = {},  -- cumulative whitelist for notifications
@@ -442,7 +396,7 @@ local function UsesWeeklyProgressPersistence(currencyID, info)
         info = C_CurrencyInfo.GetCurrencyInfo(currencyID)
     end
     if not info then return false end
-    if IsCofferKeyShardByApiInfo(info, currencyID) then return true end
+    if IsCofferKeyShardByApiInfo(info, currencyID) or RowState.IsWeeklyOnlyCap(info) then return true end
     if ns.Utilities and ns.Utilities.IsWeeklyCapCurrency and ns.Utilities:IsWeeklyCapCurrency(currencyID, info.name) then
         return true
     end
@@ -612,49 +566,65 @@ end
 
 -- ON-DEMAND METADATA RESOLVER (Session RAM only)
 
----Resolve currency metadata from WoW API (cached in session RAM, never persisted).
-local function ResolveCurrencyMetadata(currencyID)
-    if not currencyID or currencyID == 0 then return nil end
-    
-    -- Check RAM cache first
-    local cached = currencyMetadataCache[currencyID]
-    if cached then return cached end
-    
-    -- Fetch from WoW API
-    if not C_CurrencyInfo then return nil end
-    local info = C_CurrencyInfo.GetCurrencyInfo(currencyID)
-    if not info then return nil end
+local CAPS_MAX_AGE = 5  -- seconds; same rhythm as the live re-read in GetCurrencyData
 
+--- Caps move while logged in (crest and Voidcore caps rise at the weekly reset; world-state caps
+--- read 0 until loaded), so unlike the name and icon they are not kept for the session.
+local function ApplyCaps(metadata, info)
+    local currencyID = metadata.currencyID
     local maxQ = SafeCurrencyNumber(info.maxQuantity) or 0
     local maxWeekly = SafeCurrencyNumber(info.maxWeeklyQuantity) or 0
-    -- Dawncrests / Coffer Key Shards: maxQuantity = season cap, maxWeeklyQuantity = weekly cap.
-    -- For display we want the weekly cap; for NormalizeQuantity we need the season cap.
-    local effectiveMax
+    local useTotal = info.useTotalEarnedForMaxQty == true
+    local oldMax = metadata.maxQuantity
+    -- Split currencies compare progress with the weekly cap; the others compare the held amount.
     if IsSeasonProgressSplitCurrency(currencyID, info) and maxWeekly > 0 then
-        effectiveMax = maxWeekly
-    elseif maxQ > 0 then
-        effectiveMax = maxQ
+        metadata.maxQuantity = maxWeekly
     else
-        effectiveMax = maxWeekly
+        metadata.maxQuantity = maxQ
     end
-    local safeDisplayName = IsUsableCurrencyName(info.name) and info.name or ("Currency #" .. tostring(currencyID))
+    metadata.seasonMax = SeasonMaxFromSplitCurrencyInfo(currencyID, info)
+    metadata.holdCap = (not useTotal and maxQ > 0) and maxQ or nil
+    metadata.useTotalEarnedForMaxQty = useTotal
+    metadata.isWeeklyOnlyCap = RowState.IsWeeklyOnlyCap(info)
+    metadata.recharge = RowState.RechargeOf(info)
+    metadata.capsAt = GetTime()
+    if oldMax and oldMax ~= metadata.maxQuantity then
+        ns._currenciesForUICacheInvalidateGen = (ns._currenciesForUICacheInvalidateGen or 0) + 1
+    end
+end
+
+---Resolve currency metadata from WoW API (cached in session RAM, never persisted).
+---@param info table|nil CurrencyInfo just read; refreshes the caps
+---@param freshCaps boolean|nil re-read the caps when they are older than CAPS_MAX_AGE
+local function ResolveCurrencyMetadata(currencyID, info, freshCaps)
+    if not currencyID or currencyID == 0 then return nil end
+
+    local cached = currencyMetadataCache[currencyID]
+    if cached and not info and not (freshCaps and GetTime() - cached.capsAt >= CAPS_MAX_AGE) then
+        return cached
+    end
+    if not info then
+        if not C_CurrencyInfo then return cached end
+        local ok, read = pcall(C_CurrencyInfo.GetCurrencyInfo, currencyID)
+        info = ok and read or nil
+        if not info then return cached end
+    end
+    if cached then
+        ApplyCaps(cached, info)
+        return cached
+    end
+
     local metadata = {
         currencyID = currencyID,
-        name = safeDisplayName,
+        name = IsUsableCurrencyName(info.name) and info.name or ("Currency #" .. tostring(currencyID)),
         icon = info.iconFileID,
         iconFileID = info.iconFileID,
-        maxQuantity = effectiveMax,
-        seasonMax = SeasonMaxFromSplitCurrencyInfo(currencyID, info),
-        maxWeeklyQuantity = maxWeekly,
-        useTotalEarnedForMaxQty = info.useTotalEarnedForMaxQty or false,
         isAccountWide = info.isAccountWide or false,
         isAccountTransferable = info.isAccountTransferable or false,
         description = info.description or "",
         quality = info.quality or 1,
     }
-    metadata.normalizationCap = NormalizationCapFromCurrencyInfo(currencyID, info)
-    metadata.isSeasonProgressSplit = IsSeasonProgressSplitCurrency(currencyID, info)
-    metadata.isCofferKeyShard = IsCofferKeyShardByApiInfo(info, currencyID)
+    ApplyCaps(metadata, info)
 
     -- Circular buffer eviction (O(1) instead of O(n) table.remove)
     if #currencyMetadataCacheOrder >= CURRENCY_METADATA_CACHE_MAX then
@@ -694,120 +664,35 @@ function WarbandNexus:InitializeCurrencyCache()
         return
     end
     
-    -- Load metadata
-    CurrencyCache.lastFullScan = db.lastScan or 0
-
     PruneStaleWeeklyCurrencyProgress(db)
     HealSuspiciousWeeklyCapProgress(db)
     
     -- Get current character subsidiary key (GUID-backed after migration; resolves legacy API key).
     local currentSubsidiaryKey = CurrencySubsidiaryKey(nil)
     
-    -- Scan decision only: avoid summing every currency row across all alts (O(total entries)).
-    local anyCurrencyData = false
-    local currentCharCount = 0
-    for charKey, charCurrencies in pairs(db.currencies) do
-        if type(charCurrencies) == "table" and next(charCurrencies) ~= nil then
-            anyCurrencyData = true
-        end
-        local canonLoop = charKey
-        if ns.Utilities.GetCanonicalCharacterKey then
-            canonLoop = ns.Utilities:GetCanonicalCharacterKey(charKey) or charKey
-        end
-        local isCurrentChar = (canonLoop == currentSubsidiaryKey)
-            or (currentSubsidiaryKey and ns.VaultCharKeysMatch and ns.VaultCharKeysMatch(charKey, currentSubsidiaryKey))
-        if isCurrentChar and type(charCurrencies) == "table" then
-            local count = 0
-            for _ in pairs(charCurrencies) do
-                count = count + 1
-            end
-            currentCharCount = count
-        end
-    end
-    
-    -- Determine if scan is needed
-    local needsScan = false
-    local scanReason = ""
-    
-    if not anyCurrencyData then
-        needsScan = true
-        scanReason = "No data in DB"
-    elseif currentCharCount == 0 then
-        needsScan = true
-        scanReason = "Current character (" .. tostring(currentSubsidiaryKey) .. ") has no data"
-    else
-        -- Check for version mismatch
-        local dbVersion = db.version
-        if dbVersion ~= CurrencyCache.version then
-            needsScan = true
-            scanReason = string.format("Version mismatch (DB: %s, Current: %s)", tostring(dbVersion), tostring(CurrencyCache.version))
-        else
-            local age = time() - CurrencyCache.lastFullScan
-            local MAX_CACHE_AGE = 3600  -- 1 hour (event-driven refresh only after warm persist)
-            if age > MAX_CACHE_AGE then
-                needsScan = true
-                scanReason = string.format("Cache is old (%d seconds)", age)
-            end
-        end
-    end
-
+    -- The list scan (category tree, newly discovered currencies) is slow, so it runs only when this
+    -- character never had one on this client build or its last one is a week old. Every other login
+    -- re-reads this character's rows: transfers, recharges and patch conversions happen while it is offline.
     local DF = ns.DataFreshness
-    if needsScan and DF and DF.IsCurrencyWarm and DF.IsCurrencyWarm(db, CurrencyCache.version, currentSubsidiaryKey) then
-        needsScan = false
-        scanReason = "Persisted warm — event-driven updates only"
-    end
+    local needsScan = not (DF and DF.IsCurrencyWarm and DF.IsCurrencyWarm(db, CurrencyCache.version, currentSubsidiaryKey))
+        or RowState.NeedsListScan(db, currentSubsidiaryKey)
 
-    -- Warmth alone is NOT enough to skip a full scan. db.headers (Blizzard's category tree) is
-    -- written ONLY by PerformFullScan — the event path updates quantities and never the tree.
-    -- So once a character had any currency row, a patch that reshapes Blizzard's categories
-    -- (12.1 added Midnight > Crests and > Professions) would never show up: the panel kept
-    -- rendering last patch's headers indefinitely. Re-scan whenever the client build changed,
-    -- and as a backstop whenever the stored tree is older than a week.
-    if not needsScan then
-        local _, clientBuild = GetBuildInfo()
-        if clientBuild and db.clientBuild ~= clientBuild then
-            needsScan = true
-            scanReason = "Client build changed (" .. tostring(db.clientBuild) .. " -> " .. tostring(clientBuild) .. ")"
-        elseif (db.lastScan or 0) > 0 and (time() - db.lastScan) > (7 * 24 * 60 * 60) then
-            needsScan = true
-            scanReason = "Header tree older than 7 days"
-        end
-    end
+    CurrencyCache.initScanPending = true
+    CurrencyCache.loginReadPending = true
+    -- Block WN-Currency chat until the login read is stored (login fires an event for every currency).
+    CurrencyCache.suppressCurrencyGainChatUntilScan = true
 
-    if not needsScan then
-        if (db.lastScan or 0) <= 0 then
-            db.lastScan = time()
-        end
-        CurrencyCache.lastFullScan = db.lastScan
-        -- Suppress debounced/event FullScans briefly after warm reload (API burst looks like stale cache).
-        CurrencyCache.initScanPending = true
-        C_Timer.After(12, function()
-            if CurrencyCache then
-                CurrencyCache.initScanPending = false
-            end
-        end)
-    end
-    
-    -- Currency data loaded from DB
-    
     if needsScan then
         -- Set loading state for UI
         ns.CurrencyLoadingState.isLoading = true
         ns.CurrencyLoadingState.loadingProgress = 0
         ns.CurrencyLoadingState.currentStage = "Waiting for API..."
         
-        -- Block WN-Currency chat until FullScan writes current API state (avoids login spam from event burst).
-        CurrencyCache.suppressCurrencyGainChatUntilScan = true
-        
         -- Fire loading started event
         if WarbandNexus.SendMessage then
             WarbandNexus:SendMessage(E.CURRENCY_LOADING_STARTED)
         end
         CurrencyCache.skipNextCurrencyLoadingStartedBroadcast = true
-        
-        -- Suppress event-driven FullScans until the init scan completes
-        -- (CURRENCY_DISPLAY_UPDATE fires on login with nil/0 currencyType, triggering redundant scans)
-        CurrencyCache.initScanPending = true
         
         -- Delay scan to ensure API is ready. 1.5s is sufficient for C_CurrencyInfo
         -- (available almost immediately after PLAYER_LOGIN). Previous 5s delay caused
@@ -824,6 +709,16 @@ function WarbandNexus:InitializeCurrencyCache()
             if WarbandNexus.SendMessage then
                 WarbandNexus:SendMessage(E.CURRENCY_CACHE_READY)
             end
+        end)
+        C_Timer.After(1.5, function() CurrencyCache:ReadOwnRows() end)
+        C_Timer.After(12, function()
+            CurrencyCache.initScanPending = false
+            if next(CurrencyCache.newCurrencyGains) then
+                CurrencyCache:RequestBroadScan()
+            elseif CurrencyCache.rereadAfterInit then
+                CurrencyCache:ReadOwnRows()
+            end
+            CurrencyCache.rereadAfterInit = nil
         end)
     end
     
@@ -881,25 +776,12 @@ local function FetchCurrencyFromAPI(currencyID)
     if not currencyID or currencyID == 0 then return nil end
     if not C_CurrencyInfo then return nil end
     
-    local info = C_CurrencyInfo.GetCurrencyInfo(currencyID)
-    if not info then return nil end
+    local ok, info = pcall(C_CurrencyInfo.GetCurrencyInfo, currencyID)
+    if not ok or not info then return nil end
 
-    local maxQ = SafeCurrencyNumber(info.maxQuantity) or 0
-    local maxWeekly = SafeCurrencyNumber(info.maxWeeklyQuantity) or 0
-    local normCap = NormalizationCapFromCurrencyInfo(currencyID, info)
-    local rawQty = SafeCurrencyNumber(info.quantity)
     -- nil/secret quantity = unknown, NOT zero: writers keep the last stored value.
-    local normalizedQuantity = nil
-    if rawQty ~= nil then
-        normalizedQuantity = NormalizeQuantity(rawQty, normCap, info.useTotalEarnedForMaxQty)
-    end
-    -- Display cap: weekly cap for Dawncrests / coffer shards (progress), season cap otherwise.
-    local displayCap
-    if IsSeasonProgressSplitCurrency(currencyID, info) and maxWeekly > 0 then
-        displayCap = maxWeekly
-    else
-        displayCap = normCap
-    end
+    local quantity = SafeCurrencyNumber(info.quantity)
+    if quantity and quantity < 0 then quantity = 0 end
     local sm = SeasonMaxFromSplitCurrencyInfo(currencyID, info)
     local progress = ProgressEarnedFromCurrencyInfo(currencyID, info)
     if type(progress) == "number" and type(sm) == "number" and sm > 0 and progress > sm then
@@ -908,19 +790,53 @@ local function FetchCurrencyFromAPI(currencyID)
     local displayName = IsUsableCurrencyName(info.name) and info.name or ("Currency #" .. tostring(currencyID))
     return {
         currencyID = currencyID,
-        quantity = normalizedQuantity,
+        info = info,
+        quantity = quantity,
         name = displayName,
         isDiscovered = (info.discovered == true),  -- CurrencyInfo field is `discovered` (12.1.5 API doc)
         isAccountWide = info.isAccountWide or false,
         isAccountTransferable = info.isAccountTransferable or false,
-        maxQuantity = displayCap,
-        seasonMax = sm,
         totalEarned = progress,
-        useTotalEarnedForMaxQty = info.useTotalEarnedForMaxQty or false,
     }
 end
 
 -- UPDATE OPERATIONS (Direct DB)
+
+---Write a live reading into a character's rows (the one writer for the logged-in character).
+---@param live table FetchCurrencyFromAPI result
+---@param quantity number|nil amount to store; nil = unreadable, the stored amount stays
+---@return boolean qtyChanged
+---@return boolean progressChanged
+local function StoreLiveRow(db, charKey, currencyID, live, quantity)
+    local info = live.info
+    local rows = db.currencies[charKey]
+    if not rows then
+        rows = {}
+        db.currencies[charKey] = rows
+    end
+    local old = rows[currencyID]
+    if type(old) == "table" then old = old.quantity end
+    local qtyChanged = quantity ~= nil and quantity ~= (old or 0)
+    if quantity ~= nil then
+        rows[currencyID] = quantity
+        RowState.StampRead(db, charKey, currencyID, info)
+    end
+
+    local progressChanged = false
+    local progress = live.totalEarned
+    if type(progress) == "number" and IsSeasonProgressSplitCurrency(currencyID, info) then
+        db.totalEarned = db.totalEarned or {}
+        local earned = db.totalEarned[charKey]
+        if not earned then
+            earned = {}
+            db.totalEarned[charKey] = earned
+        end
+        progressChanged = earned[currencyID] ~= progress
+        earned[currencyID] = progress
+        RecordWeeklyEarnedSnapshot(db, charKey, currencyID, info)
+    end
+    return qtyChanged, progressChanged
+end
 
 --- Dawncrest / useTotalEarnedForMaxQty: Blizzard may fire two updates for one drop (bag qty vs totalEarned).
 --- Same gain amount on alternate "quantity" vs "progress" dispatches within this window = one physical gain.
@@ -962,95 +878,60 @@ local function DispatchCurrencyGainChat(currencyID, currencyData, gainAmount, ga
     return true
 end
 
----Merge API quantity with CURRENCY_DISPLAY_UPDATE payload when the client API is one frame stale
----(multi-currency loot: first ID updates, second still reads old values from GetCurrencyInfo).
-local function MergeCurrencyQuantityWithEventHint(oldQuantity, apiQuantity, eventHint)
-    local n = SafeCurrencyNumber(apiQuantity) or 0
-    if not eventHint then return n, false end
-    local evDelta = SafeCurrencyNumber(eventHint.quantityChange)
-    local evAbs = SafeCurrencyNumber(eventHint.absQuantity)
-    if n ~= oldQuantity then
-        return n, false
-    end
-    if evDelta and evDelta > 0 then
-        return oldQuantity + evDelta, true
-    end
-    if evAbs ~= nil and evAbs ~= oldQuantity then
-        return evAbs, true
-    end
-    return n, false
+---The API amount wins; the event's absolute amount only fills in while the API still returns the
+---stored amount (multi-currency loot: GetCurrencyInfo can lag one frame behind the event).
+local function PickQuantity(stored, apiQuantity, eventQuantity)
+    if apiQuantity ~= nil and apiQuantity ~= stored then return apiQuantity end
+    if eventQuantity ~= nil then return eventQuantity end
+    return apiQuantity
 end
 
 ---Update a single currency in DB for current character.
 ---SV stores only quantity (number). Metadata comes from ResolveCurrencyMetadata on-demand.
-local function UpdateSingleCurrency(currencyID, eventHint)
+local function UpdateSingleCurrency(currencyID)
     if not currencyID or currencyID == 0 then return false end
-    
+    -- One entry per event is queued, but the first one handles them all with the newest amount.
+    local event = CurrencyCache.pendingEvents[currencyID]
+    if not event then return false end
+    CurrencyCache.pendingEvents[currencyID] = nil
+
     local db = GetDB()
     if not db then return false end
     
     local charKey = CurrencySubsidiaryKey(nil)
     if not charKey then return false end
 
-    -- Initialize character entry if needed
-    if not db.currencies[charKey] then
-        db.currencies[charKey] = {}
-    end
-    
-    -- Snapshot old value for gain detection (SV stores plain number)
-    local oldQuantity = db.currencies[charKey][currencyID] or 0
-    -- Stored value may be number or table; extract quantity either way
-    if type(oldQuantity) == "table" then oldQuantity = oldQuantity.quantity or 0 end
-    
-    -- Fetch new data from API
     local currencyData = FetchCurrencyFromAPI(currencyID)
     if not currencyData then
         return false
     end
-
-    local apiInfo = C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo and C_CurrencyInfo.GetCurrencyInfo(currencyID)
-    if ShouldIgnoreCurrencyEvent(currencyID, currencyData, apiInfo) then
+    local apiInfo = currencyData.info
+    local ignore, unlisted = ShouldIgnoreCurrencyEvent(currencyID, currencyData, apiInfo)
+    if ignore then
+        if unlisted then CurrencyCache:RequestNewCurrencyScan(currencyID, event.change) end
         return false
     end
-    
-    local liveQty = currencyData.quantity
-    if liveQty == nil then liveQty = oldQuantity end  -- unreadable: keep the stored value
-    local mergedQty, usedEventHint = MergeCurrencyQuantityWithEventHint(oldQuantity, liveQty, eventHint)
-    local newQuantity = mergedQty
-    if usedEventHint or currencyData.quantity == nil then
-        currencyData.quantity = newQuantity
-    end
+
+    local stored = db.currencies[charKey] and db.currencies[charKey][currencyID]
+    if type(stored) == "table" then stored = stored.quantity end
+    local newQuantity = PickQuantity(stored or 0, currencyData.quantity, event.abs)
+    local oldTe = db.totalEarned and db.totalEarned[charKey] and db.totalEarned[charKey][currencyID]
     local te = currencyData.totalEarned
-    local splitCur = apiInfo and IsSeasonProgressSplitCurrency(currencyID, apiInfo)
-    if not db.totalEarned then db.totalEarned = {} end
-    if not db.totalEarned[charKey] then db.totalEarned[charKey] = {} end
-    local oldTe = db.totalEarned[charKey][currencyID]
-    local teChanged = splitCur and te ~= nil and type(te) == "number" and te ~= oldTe
-    local qtyChanged = (newQuantity ~= oldQuantity)
+    local splitCur = IsSeasonProgressSplitCurrency(currencyID, apiInfo)
+
+    local qtyChanged, teChanged = StoreLiveRow(db, charKey, currencyID, currencyData, newQuantity)
+    if newQuantity == nil then newQuantity = stored or 0 end
+    currencyData.quantity = newQuantity
+    -- A panel may have stored the new amount before this ran; the gain counts from the event's start.
+    local oldQuantity = event.before or stored or 0
 
     -- Weekly progress (totalEarned) can change without bag quantity changing — must not early-out.
-    if not qtyChanged and not teChanged then
+    if not qtyChanged and not teChanged and newQuantity <= oldQuantity then
         return false
-    end
-
-    if qtyChanged then
-        db.currencies[charKey][currencyID] = newQuantity
-    end
-
-    if splitCur and te ~= nil and type(te) == "number" then
-        db.totalEarned[charKey][currencyID] = te
-        if apiInfo then
-            RecordWeeklyEarnedSnapshot(db, charKey, currencyID, apiInfo)
-        else
-            RecordCurrencyProgressWeek(db, charKey, currencyID, nil)
-        end
     end
 
     PruneCurrencyAliasBuckets(db, charKey)
-
-    -- Update scan timestamp
     CurrencyCache.lastUpdate = time()
-    db.lastScan = CurrencyCache.lastUpdate
 
     -- Check for gain and fire lean notification event
     local qGain = (newQuantity > oldQuantity) and (newQuantity - oldQuantity) or 0
@@ -1059,9 +940,7 @@ local function UpdateSingleCurrency(currencyID, eventHint)
     -- Season-progress rows (Dawncrest tiers, etc.): Blizzard often updates totalEarned and bag quantity on separate ticks.
     -- Same tick with both deltas: one "progress" line (matches currency panel). Quantity-only: defer one frame so te can land → fewer bogus "(20)" totals.
     if splitCur and qGain > 0 and pGain > 0 then
-        if not DispatchCurrencyGainChat(currencyID, currencyData, pGain, "progress") then
-            return true
-        end
+        DispatchCurrencyGainChat(currencyID, currencyData, pGain, "progress")
     elseif splitCur and qGain > 0 then
         local snapQ = oldQuantity
         local snapTe = (type(oldTe) == "number") and oldTe or nil
@@ -1090,16 +969,12 @@ local function UpdateSingleCurrency(currencyID, eventHint)
             end
         end)
     elseif splitCur and pGain > 0 then
-        if not DispatchCurrencyGainChat(currencyID, currencyData, pGain, "progress") then
-            return true
-        end
+        DispatchCurrencyGainChat(currencyID, currencyData, pGain, "progress")
     elseif qGain > 0 then
-        if not DispatchCurrencyGainChat(currencyID, currencyData, qGain, "quantity") then
-            return true
-        end
+        DispatchCurrencyGainChat(currencyID, currencyData, qGain, "quantity")
     end
 
-    return true
+    return qtyChanged or teChanged
 end
 
 -- HIERARCHY DETECTION (Collapse/Expand technique)
@@ -1332,72 +1207,11 @@ local function BuildHierarchyFromAPI()
     return roots, currencyDataCollector, apiListed
 end
 
--- HEADER MERGE (accumulate currency IDs across character scans)
-
----Build a flat lookup: headerName → set of currency IDs from a header tree
-local function BuildOldCurrencyLookup(headers)
-    local lookup = {}
-    local hdrs = headers or {}
-    for i = 1, #hdrs do
-        local h = hdrs[i]
-        lookup[h.name] = lookup[h.name] or {}
-        local hcurrencies = h.currencies or {}
-        for j = 1, #hcurrencies do
-            local cid = hcurrencies[j]
-            lookup[h.name][cid] = true
-        end
-        if h.children then
-            local childLookup = BuildOldCurrencyLookup(h.children)
-            for name, ids in pairs(childLookup) do
-                lookup[name] = lookup[name] or {}
-                for cid in pairs(ids) do
-                    lookup[name][cid] = true
-                end
-            end
-        end
-    end
-    return lookup
-end
-
----Merge old currency IDs into a new header tree (preserves IDs from prior scans).
----`apiListed` (optional) is the set Blizzard returned in this scan's flat walk: an old ID is
----only carried over if Blizzard STILL lists it, so retired currencies fall out of the panel on
----their own instead of living forever in SavedVariables. Pass nil to skip the check (used when
----the flat walk came back empty, i.e. the scan cannot be trusted to prune anything).
-local function MergeOldCurrencyIDs(newHeaders, oldLookup, apiListed)
-    for i = 1, #newHeaders do
-        local h = newHeaders[i]
-        local old = oldLookup[h.name]
-        if old then
-            local newSet = {}
-            for j = 1, #h.currencies do
-                local cid = h.currencies[j]
-                newSet[cid] = true
-            end
-            for cid in pairs(old) do
-                if not newSet[cid] then
-                    -- Carry over previously discovered currencies across characters.
-                    -- An alt's apiListed only contains what that alt has unlocked, so
-                    -- we must NOT discard valid currencies discovered by other characters.
-                    local meta = ResolveCurrencyMetadata(cid)
-                    if meta and meta.name and meta.name ~= "" then
-                        table.insert(h.currencies, cid)
-                        newSet[cid] = true
-                        MarkCurrencyVisible(cid)
-                    end
-                end
-            end
-        end
-        if h.children and #h.children > 0 then
-            MergeOldCurrencyIDs(h.children, oldLookup, apiListed)
-        end
-    end
-end
-
 -- FULL SCAN
 
 ---Perform full scan of all currencies (Direct DB architecture).
 ---Builds a proper header tree from Blizzard's API hierarchy (supports Midnight+).
+local MIN_SCAN_INTERVAL = 5
 function CurrencyCache:PerformFullScan(bypassThrottle)
     if ns.Profiler and ns.Profiler.Count then ns.Profiler:Count("CNT/Currency_PerformFullScan") end
     -- Set when the header tree missed listed currencies: write without wiping so the
@@ -1428,7 +1242,6 @@ function CurrencyCache:PerformFullScan(bypassThrottle)
     if not bypassThrottle then
         local now = time()
         local timeSinceLastScan = now - self.lastFullScan
-        local MIN_SCAN_INTERVAL = 5
         if timeSinceLastScan < MIN_SCAN_INTERVAL then
             return
         end
@@ -1506,16 +1319,7 @@ function CurrencyCache:PerformFullScan(bypassThrottle)
     -- sub-header holding the season's crests). Such a tree is lossy, so it must NOT be used to
     -- prune anything, and the scan is retried once the UI settles.
     if apiListed then
-        local placed = {}
-        local function CollectPlaced(nodes)
-            for i = 1, #nodes do
-                local h = nodes[i]
-                local hcur = h.currencies or {}
-                for j = 1, #hcur do placed[hcur[j]] = true end
-                if h.children then CollectPlaced(h.children) end
-            end
-        end
-        CollectPlaced(headerTree)
+        local placed = ns.CurrencyTree.CollectPlaced(headerTree, {})
 
         local missing = 0
         for currencyID in pairs(apiListed) do
@@ -1544,14 +1348,19 @@ function CurrencyCache:PerformFullScan(bypassThrottle)
     -- Merge old currency IDs from prior character scans
     local db = GetDB()
     if db then
-        if db.headers and #db.headers > 0 then
-            local oldLookup = BuildOldCurrencyLookup(db.headers)
-            MergeOldCurrencyIDs(headerTree, oldLookup, apiListed)
-        end
+        -- Keep saved categories of currencies other characters still hold (dropping them put alts'
+        -- Honor or Moxie under "Other").
+        ns.CurrencyTree.MergeSaved(headerTree, db.headers, function(currencyID)
+            local held = false
+            for _, rows in pairs(db.currencies) do
+                if type(rows) == "table" and rows[currencyID] ~= nil then held = true break end
+            end
+            if not held or not ResolveCurrencyMetadata(currencyID) then return false end
+            MarkCurrencyVisible(currencyID)
+            return true
+        end)
         db.headers = headerTree
-        -- Stamp the build this tree came from so the next login can tell it apart from a patch.
-        local _, clientBuild = GetBuildInfo()
-        if clientBuild then db.clientBuild = clientBuild end
+        db.clientBuild, db.lastScan = nil, nil -- account-wide stamps; CurrencyRowState keeps them per character
 
         -- Whitelist accumulates across characters and scans. Only prune IDs that
         -- no longer exist in the game client at all (e.g. removed in a major patch).
@@ -1579,11 +1388,13 @@ function CurrencyCache:PerformFullScan(bypassThrottle)
     -- activity sync'd them while offline. Without this, every login spams the entire delta
     -- as "gains" (see user report: full Dawncrest totals printed on every login).
     -- Subsequent scans (event-driven during play) leave the flag false and emit normally.
-    local wasInitialScan = CurrencyCache.suppressCurrencyGainChatUntilScan
-    self:UpdateAll(currencyDataArray, hierarchyIncomplete)
-    if wasInitialScan then
-        CurrencyCache.suppressCurrencyGainChatUntilScan = false
+    local isComplete = self:UpdateAll(currencyDataArray, hierarchyIncomplete) and not hierarchyIncomplete
+    if isComplete then
+        RowState.StampScan(db, CurrencySubsidiaryKey(nil))
+        RowState.SettleUnlisted(db, CurrencySubsidiaryKey(nil))
     end
+    self:FinishLoginRead()
+    self:AnnounceNewCurrencies(isComplete)
 
     -- Complete
     ns.CurrencyLoadingState.isLoading = false
@@ -1639,23 +1450,16 @@ function CurrencyCache:UpdateAll(currencyDataArray, keepExisting)
     end
     
     -- Write ONLY quantity to SV (lean format)
-    local currencyCount = 0
     if not db.totalEarned then db.totalEarned = {} end
     if not db.totalEarned[currentCharKey] then db.totalEarned[currentCharKey] = {} end
 
     for i = 1, #currencyDataArray do
         local data = currencyDataArray[i]
         if data.currencyID then
-            local qty = data.quantity
-            if qty == nil then qty = (keptQty and keptQty[data.currencyID]) or 0 end
-            db.currencies[currentCharKey][data.currencyID] = qty
-            local teFull = data.totalEarned
-            local rowApi = C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo and C_CurrencyInfo.GetCurrencyInfo(data.currencyID)
-            if teFull ~= nil and type(teFull) == "number" and rowApi and IsSeasonProgressSplitCurrency(data.currencyID, rowApi) then
-                db.totalEarned[currentCharKey][data.currencyID] = teFull
-                RecordWeeklyEarnedSnapshot(db, currentCharKey, data.currencyID, rowApi)
+            StoreLiveRow(db, currentCharKey, data.currencyID, data, data.quantity)
+            if data.quantity == nil and db.currencies[currentCharKey][data.currencyID] == nil then
+                db.currencies[currentCharKey][data.currencyID] = keptQty and keptQty[data.currencyID]
             end
-            currencyCount = currencyCount + 1
         end
     end
 
@@ -1673,7 +1477,6 @@ function CurrencyCache:UpdateAll(currencyDataArray, keepExisting)
     -- Update metadata
     self.lastFullScan = time()
     self.lastUpdate = time()
-    db.lastScan = self.lastFullScan
     db.version = self.version
     
     return true
@@ -1724,7 +1527,10 @@ local function ScheduleDebouncedBroadCurrencyScan()
         return
     end
     if CurrencyCache._broadScanTimer then return end
-    CurrencyCache._broadScanTimer = C_Timer.NewTimer(BROAD_CURRENCY_SCAN_DEBOUNCE_SEC, function()
+    -- A scan inside MIN_SCAN_INTERVAL would be skipped, and the request with it: wait it out.
+    local wait = math.max(BROAD_CURRENCY_SCAN_DEBOUNCE_SEC,
+        MIN_SCAN_INTERVAL - (time() - CurrencyCache.lastFullScan))
+    CurrencyCache._broadScanTimer = C_Timer.NewTimer(wait, function()
         CurrencyCache._broadScanTimer = nil
         if InCombatLockdown and InCombatLockdown() then
             CurrencyCache.pendingPostCombatScan = true
@@ -1736,9 +1542,53 @@ local function ScheduleDebouncedBroadCurrencyScan()
     end)
 end
 
+function CurrencyCache:RequestBroadScan()
+    ScheduleDebouncedBroadCurrencyScan()
+end
+
+-- Hidden bookkeeping currencies also arrive as "unknown"; a list scan can take 100 ms, so all of
+-- them that turn up within this time share one scan.
+local NEW_CURRENCY_SCAN_GAP_SEC = 60
+
+---An event named a currency no scan has listed yet: the list scan decides whether the panel shows it.
+---Asked once per currency and client build; an event without a gain (login echo, spending) never asks.
+function CurrencyCache:RequestNewCurrencyScan(currencyID, gained)
+    local waiting = self.newCurrencyGains[currencyID]
+    if waiting then
+        self.newCurrencyGains[currencyID] = waiting + gained
+        return
+    end
+    local db = GetDB()
+    if gained <= 0 or not db or RowState.IsUnlisted(db, currencyID) then return end
+    self.newCurrencyGains[currencyID] = gained
+    RowState.AskListed(db, CurrencySubsidiaryKey(nil), currencyID)
+    -- During the first seconds after login the end of the init window asks for the scan.
+    if self.initScanPending or self.newCurrencyTimer then return end
+    local wait = (self.newCurrencyScanAt or -NEW_CURRENCY_SCAN_GAP_SEC) + NEW_CURRENCY_SCAN_GAP_SEC - GetTime()
+    self.newCurrencyTimer = C_Timer.NewTimer(math.max(0, wait), function()
+        CurrencyCache.newCurrencyTimer = nil
+        CurrencyCache.newCurrencyScanAt = GetTime()
+        -- Empty when another list scan already resolved them.
+        if next(CurrencyCache.newCurrencyGains) then ScheduleDebouncedBroadCurrencyScan() end
+    end)
+end
+
+---After a list scan: report the gains of currencies that the scan has now listed. Those an incomplete
+---scan did not list wait for its retry.
+function CurrencyCache:AnnounceNewCurrencies(isComplete)
+    for currencyID, gained in pairs(self.newCurrencyGains) do
+        local isListed = IsCurrencyVisibleKnown(currencyID)
+        if isListed or isComplete then self.newCurrencyGains[currencyID] = nil end
+        if isListed then
+            local currencyData = FetchCurrencyFromAPI(currencyID)
+            DispatchCurrencyGainChat(currencyID, currencyData, gained, "quantity")
+        end
+    end
+end
+
 ---Coalesce CURRENCY_DISPLAY_UPDATE enqueues onto the next frame (loot often fires many per tick).
 local function ScheduleCurrencyDrainKick()
-    if CurrencyCache.isDraining or CurrencyCache._currencyDrainKickTimer then
+    if CurrencyCache.isDraining or CurrencyCache._currencyDrainKickTimer or CurrencyCache.loginReadPending then
         return
     end
     CurrencyCache._currencyDrainKickTimer = C_Timer.NewTimer(0, function()
@@ -1761,15 +1611,17 @@ local function flushDrainBroadcastIfNeeded()
     local c = CurrencyCache
     local n = c._drainBcCount or 0
     if n <= 0 then return end
+    local singleId = c._drainBcSingleId
+    -- Reset first: a listener that reads a currency may register the next broadcast.
+    c._drainBcCount = 0
+    c._drainBcSingleId = nil
     if WarbandNexus.SendMessage then
-        if n == 1 and c._drainBcSingleId then
-            WarbandNexus:SendMessage(E.CURRENCY_UPDATED, c._drainBcSingleId)
+        if n == 1 and singleId then
+            WarbandNexus:SendMessage(E.CURRENCY_UPDATED, singleId)
         else
             WarbandNexus:SendMessage(E.CURRENCY_UPDATED)
         end
     end
-    c._drainBcCount = 0
-    c._drainBcSingleId = nil
 end
 
 local function scheduleDrainResume()
@@ -1801,17 +1653,8 @@ DrainCurrencyQueue = function()
         end
         local entry = table.remove(CurrencyCache.updateQueue, 1)
         processedInSlice = processedInSlice + 1
-        if entry == 0 then
-            -- Never PerformFullScan inside the budget loop — one call can exceed 100ms and ignores CURRENCY_DRAIN_BUDGET_MS.
-            ScheduleDebouncedBroadCurrencyScan()
-        elseif type(entry) == "table" and entry.currencyID then
-            if UpdateSingleCurrency(entry.currencyID, entry) then
-                registerDrainBroadcastSuccess(entry.currencyID)
-            end
-        elseif type(entry) == "number" and entry > 0 then
-            if UpdateSingleCurrency(entry) then
-                registerDrainBroadcastSuccess(entry)
-            end
+        if UpdateSingleCurrency(entry) then
+            registerDrainBroadcastSuccess(entry)
         end
     end
 
@@ -1824,13 +1667,78 @@ DrainCurrencyQueue = function()
         CurrencyCache.isDraining = false
         scheduleDrainResume()
     else
-        flushDrainBroadcastIfNeeded()
         CurrencyCache.isDraining = false
+        flushDrainBroadcastIfNeeded()
     end
+end
+
+---The logged-in character's rows are current from here on: chat and the event queue may run.
+function CurrencyCache:FinishLoginRead()
+    self.suppressCurrencyGainChatUntilScan = false
+    if not self.loginReadPending then return end
+    self.loginReadPending = false
+    WarbandNexus:InvalidateCurrenciesForUICache()
+    ScheduleCurrencyDrainKick()
+end
+
+---Re-read every known currency of the logged-in character, in slices of CURRENCY_DRAIN_BUDGET_MS.
+---No list scan: the category tree stays as it is.
+function CurrencyCache:ReadOwnRows()
+    local db = GetDB()
+    local charKey = db and CurrencySubsidiaryKey(nil)
+    if not charKey or self.isReadingOwnRows then return end
+    if DropCurrencyEventWhileGated() then
+        self:FinishLoginRead()
+        return
+    end
+    local okSize, listSize = pcall(C_CurrencyInfo.GetCurrencyListSize)
+    if not okSize or listSize == 0 then
+        C_Timer.After(5, function() CurrencyCache:ReadOwnRows() end)
+        return
+    end
+
+    self.isReadingOwnRows = true
+    local ids, seen = {}, {}
+    local function collect(set)
+        for currencyID in pairs(set or {}) do
+            if not seen[currencyID] then
+                seen[currencyID] = true
+                ids[#ids + 1] = currencyID
+            end
+        end
+    end
+    collect(db.currencies[charKey])
+    collect(db.visibleCurrencyIDs)
+
+    local index, changed = 1, false
+    local function readSlice()
+        local sliceStart = debugprofilestop()
+        while index <= #ids do
+            if debugprofilestop() - sliceStart > CURRENCY_DRAIN_BUDGET_MS then
+                C_Timer.After(0, readSlice)
+                return
+            end
+            local currencyID = ids[index]
+            index = index + 1
+            local live = FetchCurrencyFromAPI(currencyID)
+            local rows = db.currencies[charKey]
+            -- No row and nothing held: not discovered, there is nothing to store.
+            if live and ((rows and rows[currencyID] ~= nil) or (live.quantity or 0) > 0) then
+                local qtyChanged, progressChanged = StoreLiveRow(db, charKey, currencyID, live, live.quantity)
+                changed = changed or qtyChanged or progressChanged
+            end
+        end
+        CurrencyCache.isReadingOwnRows = false
+        PruneCurrencyAliasBuckets(db, charKey)
+        CurrencyCache:FinishLoginRead()
+        if changed then WarbandNexus:SendMessage(E.CURRENCY_UPDATED) end
+    end
+    readSlice()
 end
 
 ---Drain currency queue on PLAYER_LOGOUT (no frame budget; skip UI messages).
 local function DrainCurrencyQueueOnLogout()
+    local listScanPending = CurrencyCache._broadScanTimer ~= nil
     if CurrencyCache._broadScanTimer then
         CurrencyCache._broadScanTimer:Cancel()
         CurrencyCache._broadScanTimer = nil
@@ -1841,26 +1749,18 @@ local function DrainCurrencyQueueOnLogout()
     end
     CurrencyCache.drainResumePending = false
 
-    local needsBroadScan = false
     while CurrencyCache.isDraining do
         CurrencyCache.isDraining = false
     end
     CurrencyCache.isDraining = true
 
     while #CurrencyCache.updateQueue > 0 do
-        local entry = table.remove(CurrencyCache.updateQueue, 1)
-        if entry == 0 then
-            needsBroadScan = true
-        elseif type(entry) == "table" and entry.currencyID then
-            UpdateSingleCurrency(entry.currencyID, entry)
-        elseif type(entry) == "number" and entry > 0 then
-            UpdateSingleCurrency(entry)
-        end
+        UpdateSingleCurrency(table.remove(CurrencyCache.updateQueue, 1))
     end
 
-    if needsBroadScan and CurrencyCache.PerformFullScan
-        and ns.CharacterService and ns.CharacterService:IsCharacterTracked(WarbandNexus) then
-        CurrencyCache:PerformFullScan()
+    -- A list scan that did not run any more: the next login of this character makes up for it.
+    if listScanPending or next(CurrencyCache.newCurrencyGains) then
+        RowState.ForgetScan(GetDB(), CurrencySubsidiaryKey(nil))
     end
 
     CurrencyCache._drainBcCount = 0
@@ -1877,7 +1777,7 @@ end
 
 ---Handle CURRENCY_DISPLAY_UPDATE event (FIFO queue + synchronous drain)
 ---Event payload (Retail): currencyType, quantity, quantityChange, quantityGainSource, destroyReason
----When multiple currencies drop in one moment, GetCurrencyInfo can lag; pass quantity/quantityChange through.
+---quantity is absolute: the newest one per currency replaces the earlier ones (pendingEvents).
 local function OnCurrencyUpdate(currencyType, quantity, quantityChange, quantityGainSource, destroyReason)
     local P = ns.Profiler
     local t0 = (P and P.enabled and P.eventTrace) and debugprofilestop() or nil
@@ -1886,20 +1786,30 @@ local function OnCurrencyUpdate(currencyType, quantity, quantityChange, quantity
         return
     end
 
-    if CurrencyCache.initScanPending then
-        return
-    end
     if DropCurrencyEventWhileGated() then return end
 
     CurrencyCache._lastCurrencyDisplayEventAt = GetTime()
 
     if currencyType and currencyType > 0 then
-        table.insert(CurrencyCache.updateQueue, {
-            currencyID = currencyType,
-            absQuantity = SafeCurrencyNumber(quantity),
-            quantityChange = SafeCurrencyNumber(quantityChange),
-        })
+        table.insert(CurrencyCache.updateQueue, currencyType)
+        local event = CurrencyCache.pendingEvents[currencyType]
+        if not event then
+            event = { change = 0 }
+            CurrencyCache.pendingEvents[currencyType] = event
+            -- Before the login read the stored amount is from the last session, not a gain baseline.
+            if not CurrencyCache.loginReadPending then
+                local db = GetDB()
+                local rows = db and db.currencies[CurrencySubsidiaryKey(nil) or false]
+                local stored = rows and rows[currencyType]
+                event.before = type(stored) == "table" and stored.quantity or stored or 0
+            end
+        end
+        event.abs = SafeCurrencyNumber(quantity)
+        event.change = event.change + (SafeCurrencyNumber(quantityChange) or 0)
         ScheduleCurrencyDrainKick()
+    elseif CurrencyCache.initScanPending then
+        -- Part of the login burst; anything after the login read is picked up by a second one.
+        CurrencyCache.rereadAfterInit = not CurrencyCache.loginReadPending or nil
     else
         -- Nil/invalid type during play: debounced broad scan only (never sync PerformFullScan on loot tick).
         ScheduleDebouncedBroadCurrencyScan()
@@ -1944,28 +1854,19 @@ function WarbandNexus:GetCurrencyData(currencyID, charKey)
     -- Throttled per currency: CURRENCY_DISPLAY_UPDATE pushes real changes into the SV
     -- cache the moment they happen, so this fetch only guards against a missed event —
     -- without the throttle, every UI iteration paid one API call per currency.
-    local liveTotalEarned = nil
-    local liveSeasonMax = nil
-    local liveUseTotalEarned = nil
+    local live = nil
     if isCurrentChar and (not currencyLiveFetchAt[currencyID]
         or (GetTime() - currencyLiveFetchAt[currencyID]) >= 5) then
         currencyLiveFetchAt[currencyID] = GetTime()
-        local liveData = FetchCurrencyFromAPI(currencyID)
-        if liveData and liveData.quantity ~= nil then
-            quantity = liveData.quantity
-            liveTotalEarned = liveData.totalEarned
-            liveSeasonMax = liveData.seasonMax
-            liveUseTotalEarned = liveData.useTotalEarnedForMaxQty
-            if not db.currencies[charKey] then
-                db.currencies[charKey] = {}
-            end
-            db.currencies[charKey][currencyID] = quantity
-            local teSplitInfo = C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo and C_CurrencyInfo.GetCurrencyInfo(currencyID)
-            if liveTotalEarned ~= nil and type(liveTotalEarned) == "number" and teSplitInfo and IsSeasonProgressSplitCurrency(currencyID, teSplitInfo) then
-                if not db.totalEarned then db.totalEarned = {} end
-                if not db.totalEarned[charKey] then db.totalEarned[charKey] = {} end
-                db.totalEarned[charKey][currencyID] = liveTotalEarned
-                RecordWeeklyEarnedSnapshot(db, charKey, currencyID, teSplitInfo)
+        live = FetchCurrencyFromAPI(currencyID)
+        if live and live.quantity ~= nil then
+            quantity = live.quantity
+            local qtyChanged, progressChanged = StoreLiveRow(db, charKey, currencyID, live, quantity)
+            if qtyChanged or progressChanged then
+                -- Runs inside draws: announce on the next frame, together with a queued event of this currency.
+                self:InvalidateCurrenciesForUICache()
+                registerDrainBroadcastSuccess(currencyID)
+                ScheduleCurrencyDrainKick()
             end
         end
     end
@@ -1982,19 +1883,12 @@ function WarbandNexus:GetCurrencyData(currencyID, charKey)
         end
     end
 
-    -- Last resort for current char: SV (e.g. API not ready yet)
-    if quantity == nil and isCurrentChar then
-        local stored = LookupStoredCurrencyValue(db, charKey, currencyID)
-        if stored ~= nil then
-            if type(stored) == "number" then quantity = stored
-            elseif type(stored) == "table" then quantity = stored.quantity or 0 end
-        end
-    end
-    
+    local isUndiscovered = quantity == nil
+    if isUndiscovered then quantity = RowState.MissingAmount(db, charKey) end
     if quantity == nil then return nil end
-    
-    -- Resolve metadata from API (session RAM cache)
-    local metadata = ResolveCurrencyMetadata(currencyID)
+
+    -- Resolve metadata from API (session RAM cache; caps no older than 5 s)
+    local metadata = ResolveCurrencyMetadata(currencyID, live and live.info, true)
     if not metadata then
         -- API not ready yet; return minimal data
         return {
@@ -2012,15 +1906,23 @@ function WarbandNexus:GetCurrencyData(currencyID, charKey)
     end
     
     -- Resolve totalEarned: live value for current char, SV for offline chars
-    local totalEarned = liveTotalEarned
+    local totalEarned = live and live.totalEarned
     if not totalEarned then
         totalEarned = LookupStoredTotalEarned(db, charKey, currencyID)
     end
+    -- Read and not discovered: nothing was earned either. A stored row without the value stays unknown.
+    if totalEarned == nil and isUndiscovered then totalEarned = 0 end
 
-    -- Same rule as Dawncrests: follow API useTotalEarnedForMaxQty (do not force shards — caused wrong "current" vs crest columns).
-    local useEarned = (liveUseTotalEarned == true) or (metadata.useTotalEarnedForMaxQty == true)
+    local isApprox, readAt = false, nil
+    if not isCurrentChar and metadata.recharge then
+        quantity, isApprox, readAt = RowState.Project(db, charKey, currencyID, quantity, metadata.recharge)
+    end
 
-    local seasonMaxOut = liveSeasonMax or metadata.seasonMax
+    local maxQuantity, seasonMaxOut = metadata.maxQuantity, metadata.seasonMax
+    if metadata.isWeeklyOnlyCap and totalEarned == nil then
+        -- Earned this week is unknown: comparing the held amount with an earning cap would read as capped.
+        maxQuantity, seasonMaxOut = 0, nil
+    end
     if type(totalEarned) == "number" and type(seasonMaxOut) == "number" and seasonMaxOut > 0 and totalEarned > seasonMaxOut then
         totalEarned = seasonMaxOut
     end
@@ -2032,10 +1934,14 @@ function WarbandNexus:GetCurrencyData(currencyID, charKey)
         name = metadata.name,
         icon = metadata.icon,
         iconFileID = metadata.iconFileID,
-        maxQuantity = metadata.maxQuantity,
+        maxQuantity = maxQuantity,
         seasonMax = seasonMaxOut,
+        holdCap = metadata.holdCap,
         totalEarned = totalEarned,
-        useTotalEarnedForMaxQty = useEarned,
+        useTotalEarnedForMaxQty = metadata.useTotalEarnedForMaxQty,
+        isWeeklyOnlyCap = metadata.isWeeklyOnlyCap,
+        isApprox = isApprox,
+        readAt = readAt,
         isAccountWide = metadata.isAccountWide,
         isAccountTransferable = metadata.isAccountTransferable,
         description = metadata.description,
@@ -2087,24 +1993,6 @@ local function ResolveCharCurrencyBucket(allCurrencies, rawCharKey, canonicalKey
     return nil
 end
 
----Get all cached currency data for a character (lean format from SV).
----Returns { [currencyID] = quantity } map.
-function WarbandNexus:GetAllCurrencyData(charKey)
-    if not charKey then
-        charKey = CurrencySubsidiaryKey(nil)
-    else
-        charKey = CurrencySubsidiaryKey(charKey)
-    end
-    
-    if not charKey then return {} end
-    
-    local db = GetDB()
-    if not db or not db.currencies then return {} end
-    
-    local bucket = ResolveCharCurrencyBucket(db.currencies, charKey, charKey)
-    return bucket or {}
-end
-
 ---Rebuild merged currency UI read model from AceDB (`db.currencies` / `db.totalEarned`) plus session metadata.
 ---No C_CurrencyInfo in this path: quantities are whatever writers (PerformFullScan, UpdateSingleCurrency) last persisted.
 ---Metadata comes from ResolveCurrencyMetadata (one API hit per cold ID, RAM-cached).
@@ -2149,15 +2037,16 @@ local function RebuildMergedCurrenciesUIReadModel()
     -- Account-wide currencies hold one shared quantity, so every row is a snapshot of it taken
     -- when that character last scanned. The live character's row is the current value; failing
     -- that, the most recently seen character's. (Taking the max across rows kept showing the
-    -- pre-spend amount after spending.)
+    -- pre-spend amount after spending.) Until the login read, the live row is a snapshot of its
+    -- last session and counts like any other.
     local liveKey = CurrencySubsidiaryKey(nil)
     for i = 1, #trackedCharacters do
         local tracked = trackedCharacters[i]
         tracked.bucket = ResolveCharCurrencyBucket(db.currencies, tracked.rawKey, tracked.canonicalKey)
-        if liveKey and (tracked.canonicalKey == liveKey or tracked.rawKey == liveKey) then
-            tracked.recency = math.huge
-        else
-            tracked.recency = tracked.lastSeen or 0
+        tracked.isLive = liveKey and (tracked.canonicalKey == liveKey or tracked.rawKey == liveKey) or false
+        tracked.recency = tracked.lastSeen or 0
+        if tracked.isLive then
+            tracked.recency = CurrencyCache.loginReadPending and 0 or math.huge
         end
     end
 
@@ -2173,6 +2062,7 @@ local function RebuildMergedCurrenciesUIReadModel()
     end
 
     local result = {}
+    local validUntil = math.huge
     for currencyID in pairs(currencyIDSet) do
         local metadata = ResolveCurrencyMetadata(currencyID)
         local entry = {
@@ -2185,37 +2075,33 @@ local function RebuildMergedCurrenciesUIReadModel()
         entry.chars = {}
         local maxQty = 0
         local sharedQty, sharedRecency = nil, nil
-        local splitNormCap = nil
-        if metadata and metadata.isSeasonProgressSplit and not metadata.isCofferKeyShard then
-            local sm = tonumber(metadata.seasonMax) or 0
-            local mw = tonumber(metadata.maxWeeklyQuantity) or 0
-            splitNormCap = (sm > 0) and sm or ((mw > 0) and mw or nil)
-            if not splitNormCap or splitNormCap == 0 then
-                splitNormCap = 200
-            end
-        end
-
         for i = 1, #trackedCharacters do
             local tracked = trackedCharacters[i]
             local rawKey = tracked.rawKey
             local canonicalKey = tracked.canonicalKey
-            local qty = 0
             local currencies = tracked.bucket
             local stored = currencies and currencies[currencyID]
-            if type(stored) == "number" then qty = stored
-            elseif type(stored) == "table" then qty = stored.quantity or 0 end
+            local qty = stored
+            if type(stored) == "table" then qty = stored.quantity or 0 end
+            -- nil = never read; the character then has no entry in `chars`.
+            if qty == nil then qty = RowState.MissingAmount(db, canonicalKey) end
 
-            if splitNormCap and qty > splitNormCap then
-                qty = qty - splitNormCap
-                if qty < 0 then qty = 0 end
+            local isApprox, _, nextTickAt = false, nil, nil
+            if stored ~= nil and not tracked.isLive and metadata and metadata.recharge then
+                qty, isApprox, _, nextTickAt = RowState.Project(db, canonicalKey, currencyID, qty, metadata.recharge)
+                if nextTickAt and nextTickAt < validUntil then validUntil = nextTickAt end
             end
-            if canonicalKey and canonicalKey ~= "" then
-                entry.chars[canonicalKey] = qty
+            local function put(key)
+                if not key or key == "" then return end
+                entry.chars[key] = qty
+                if isApprox then
+                    entry.approx = entry.approx or {}
+                    entry.approx[key] = true
+                end
             end
-            if rawKey and rawKey ~= "" then
-                entry.chars[rawKey] = qty
-            end
-            if qty > maxQty then maxQty = qty end
+            put(canonicalKey)
+            put(rawKey)
+            if (qty or 0) > maxQty then maxQty = qty end
             -- Ties (no lastSeen on either row) keep the larger value, as before.
             if stored ~= nil and (sharedRecency == nil or tracked.recency > sharedRecency
                 or (tracked.recency == sharedRecency and qty > sharedQty)) then
@@ -2227,10 +2113,12 @@ local function RebuildMergedCurrenciesUIReadModel()
     end
 
     CurrencyCache.mergedUIReadModel = result
+    CurrencyCache.mergedUIReadModelUntil = validUntil -- next recharge tick of an offline character
     CurrencyCache.mergedUIReadModelGen = ns._currenciesForUICacheInvalidateGen or 0
 end
 
 ---Get all currencies in UI format: [currencyID] = { name, icon, maxQuantity, chars = { [key] = qty, ... } }.
+---A character without an entry in `chars` was never read. `approx[key]` marks amounts projected from an old read.
 ---Per-character `chars` may list the same quantity under both SV row key (e.g. GUID) and Name-Realm so UI row keys always resolve.
 ---Read-only merged view: rebuilt from AceDB when invalidated; metadata from ResolveCurrencyMetadata (session RAM).
 function WarbandNexus:GetCurrenciesForUI()
@@ -2238,7 +2126,8 @@ function WarbandNexus:GetCurrenciesForUI()
     if not db then return {} end
 
     local gen = ns._currenciesForUICacheInvalidateGen or 0
-    if CurrencyCache.mergedUIReadModel and CurrencyCache.mergedUIReadModelGen == gen then
+    if CurrencyCache.mergedUIReadModel and CurrencyCache.mergedUIReadModelGen == gen
+        and time() < (CurrencyCache.mergedUIReadModelUntil or math.huge) then
         return CurrencyCache.mergedUIReadModel
     end
 
@@ -2300,8 +2189,6 @@ function CurrencyCache:Clear(clearDB)
                 wipe(db.weeklyEarnedThisWeek[currentCharKey])
             end
             
-            -- Reset scan time for current character only
-            db.lastScan = 0
         end
     end
     
@@ -2388,65 +2275,7 @@ function WarbandNexus:RegisterCurrencyCacheEvents()
         end
     end)
     
-    -- TERTIARY: Hook Warband transfers to update offline character immediately
-    -- Since the hook event sometimes triggers before the local client knows the true DB amount 
-    -- or if the user hasn't logged into the character yet, we sync ALL known currencies.
-    if C_CurrencyInfo and C_CurrencyInfo.RequestCurrencyFromAccountCharacter then
-        hooksecurefunc(C_CurrencyInfo, "RequestCurrencyFromAccountCharacter", function(sourceCharacterGUID, currencyID, quantity)
-            if not currencyID or not sourceCharacterGUID or not quantity then return end
-            if issecretvalue and issecretvalue(sourceCharacterGUID) then return end
-            if DropCurrencyEventWhileGated() then return end
-            
-            -- LOCAL PREDICTION: Immediately deduct from our local DB for the source character
-            -- The API is heavily delayed/throttled for offline characters.
-            local db = GetDB()
-            local wDB = WarbandNexus and WarbandNexus.db and WarbandNexus.db.global
-            if db and db.currencies and wDB and wDB.characters then
-                for charKey, charData in pairs(wDB.characters) do
-                    -- Match by GUID only. A name-based fallback existed here, but GUID
-                    -- strings ("Player-####-XXXXXXXX") never contain character names,
-                    -- so it could not match; rows without a stored guid are skipped.
-                    local guidMatch = false
-                    if charData.guid and sourceCharacterGUID then
-                        local cg = charData.guid
-                        if not ((issecretvalue and issecretvalue(cg)) or (issecretvalue and issecretvalue(sourceCharacterGUID))) then
-                            guidMatch = (cg == sourceCharacterGUID)
-                        end
-                    end
-                    if guidMatch then
-                        local storageKey = CurrencySubsidiaryKey(charKey)
-                        if db.currencies[storageKey] and db.currencies[storageKey][currencyID] then
-                            local oldQty = db.currencies[storageKey][currencyID]
-                            local newQty = math.max(0, oldQty - quantity)
-                            db.currencies[storageKey][currencyID] = newQty
-                            
-                            -- Mark this currency as recently transferred to protect against stale API overwrites
-                            CurrencyCache.recentTransfers = CurrencyCache.recentTransfers or {}
-                            CurrencyCache.recentTransfers[storageKey] = CurrencyCache.recentTransfers[storageKey] or {}
-                            CurrencyCache.recentTransfers[storageKey][currencyID] = GetTime()
-                            
-                            if IsDebugModeEnabled and IsDebugModeEnabled() then
-                                ns.DebugPrint(string.format("[WN Hook] Deducted %d of currency %d from %s (%d -> %d)", quantity, currencyID, storageKey, oldQty, newQty))
-                            end
-                            
-                            if WarbandNexus.SendMessage then
-                                WarbandNexus:SendMessage(E.CURRENCY_UPDATED)
-                            end
-                        end
-                        break
-                    end
-                end
-            end
-            
-            -- Ask for a server sync for good measure after a delay
-            C_Timer.After(1.5, function()
-                if CurrencyCache and CurrencyCache.SyncAccountCurrencies then
-                    CurrencyCache:SyncAccountCurrencies(currencyID)
-                end
-            end)
-        end)
-    end
-    
+    if CurrencyCache.RegisterTransferTracking then CurrencyCache:RegisterTransferTracking() end
     -- PLAYER_MONEY: owned by Core.lua / EventManager (OnMoneyChanged)
     -- Do NOT register here — prevents duplicate gold processing
 
@@ -2728,18 +2557,12 @@ function CurrencyCache:PerformActualSync(specificCurrencyID, retryCount)
 
                 -- No API row for this character: keep whatever they persisted themselves.
                 if not isCurrentPlayer and matchedQuantity ~= nil then
-                    local newQuantity = matchedQuantity
-                    local metadata = ResolveCurrencyMetadata(currencyID)
-                    local useTotal = metadata and metadata.useTotalEarnedForMaxQty or false
-                    local okNi, apiNi = pcall(C_CurrencyInfo.GetCurrencyInfo, currencyID)
-                    local normCapSync = (okNi and apiNi) and NormalizationCapFromCurrencyInfo(currencyID, apiNi)
-                        or (metadata and metadata.maxQuantity or 0)
-                    newQuantity = NormalizeQuantity(newQuantity, normCapSync, useTotal)
-                    
+                    local newQuantity = math.max(0, matchedQuantity)
                     local storageKey = CurrencySubsidiaryKey(charKey)
                     -- ONLY update if the quantity differs from what we have
-                    local oldQuantity = db.currencies[storageKey] and db.currencies[storageKey][currencyID] or 0
-                    if oldQuantity ~= newQuantity then
+                    local storedQuantity = db.currencies[storageKey] and db.currencies[storageKey][currencyID]
+                    local oldQuantity = storedQuantity or 0
+                    if storedQuantity ~= newQuantity then
                         -- Protection against stale API data: if we recently locally deducted this currency,
                         -- ignore the API update if it is trying to revert the deduction (i.e. API value > local value)
                         local recentlyTransferred = CurrencyCache.recentTransfers and CurrencyCache.recentTransfers[storageKey] and CurrencyCache.recentTransfers[storageKey][currencyID]
@@ -2771,5 +2594,11 @@ end
 
 -- Export to namespace for UI and other modules
 ns.CurrencyCache = CurrencyCache
--- Weekly-progress staleness decision, exposed for .github/scripts regression tests.
+-- Weekly-progress staleness decision (ExportService, regression tests).
 CurrencyCache.IsWeeklyProgressStaleForChar = IsWeeklyProgressStaleForChar
+-- For CurrencyCacheService_Transfers.lua.
+CurrencyCache.Internal = {
+    GetDB = GetDB,
+    SubsidiaryKey = CurrencySubsidiaryKey,
+    DropEventWhileGated = DropCurrencyEventWhileGated,
+}

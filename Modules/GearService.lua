@@ -202,7 +202,7 @@ local GEAR_CRAFTED_PROBE_CACHE_CAP = 512
 
 -- Session-only: canonical gear row key -> { lastScan = number, upgrades = table } for GetPersistedUpgradeInfo.
 local persistedUpgradeInfoSessionCache = {}
-local PERSISTED_UPGRADE_INFO_LOGIC_VER = 18  -- 17: previous-season gear not upgradeable; 18: noTrack (no upgrade line)
+local PERSISTED_UPGRADE_INFO_LOGIC_VER = 19  -- 18: noTrack (no upgrade line); 19: season / track from the link bonus
 
 -- Session-only: offline-view canonical key -> currency array from GetGearUpgradeCurrenciesFromDB (amounts follow Currency UI snapshot).
 local gearUpgradeCurrencyOfflineCache = {}
@@ -752,6 +752,8 @@ local ILVL_TO_UPGRADE = GT.ILVL_TO_UPGRADE
 local TRACK_NAME_TO_CURRENCY_ID = GT.TRACK_NAME_TO_CURRENCY_ID
 local UPGRADE_CURRENCY_ID_SET_EARLY = GT.UPGRADE_CURRENCY_ID_SET_EARLY
 local CURRENCY_ID_TO_TRACK = GT.CURRENCY_ID_TO_TRACK
+local GetLinkTrack = ns.Gear_GetLinkTrack      -- GearService_ItemSeason.lua
+local ApplyLinkTrack = ns.Gear_ApplyLinkTrack
 
 local function NormalizeUpgradeTrackName(raw)
     if issecretvalue and issecretvalue(raw) then return nil end
@@ -1001,7 +1003,7 @@ end
 local function ResolveNextUpgradeCosts(slot, trackName, hasNext)
     local currencyID = 0
     local crestCost = hasNext and (ns.UPGRADE_CREST_PER_LEVEL or 20) or 0
-    local moneyCost = hasNext and (ns.UPGRADE_GOLD_PER_LEVEL_COPPER or 100000) or 0
+    local moneyCost = hasNext and ns.Gear_GetStepGoldCopper(trackName) or 0
     local isDiscounted = false
     if not hasNext or not slot then
         return currencyID, crestCost, moneyCost, isDiscounted
@@ -1040,9 +1042,8 @@ local function ResolveNextUpgradeCosts(slot, trackName, hasNext)
 end
 
 --- True when `ilvl` is a rank on one of the current season's upgrade tracks (TRACK_ILVLS is refilled
---- in place on a season flip). Previous-season gear sits off these ranks (Midnight S2 starts at 265 and
---- skips 276 / 289) and can no longer be upgraded; its persisted S1 track must not be re-read against
---- the S2 tables ("Veteran 4/6" on an S1 Myth 6/6 289 item). Crafted gear is handled by its own path.
+--- in place on a season flip). Only for items whose link names no upgrade rank: seasons share item levels,
+--- so where the link does name one, GetLinkTrack decides. Crafted gear is handled by its own path.
 local function IsIlvlOnCurrentSeasonTrack(ilvl)
     ilvl = tonumber(ilvl)
     if not ilvl or ilvl <= 0 then return false end
@@ -1053,7 +1054,6 @@ local function IsIlvlOnCurrentSeasonTrack(ilvl)
     end
     return false
 end
-ns.Gear_IsIlvlOnCurrentSeasonTrack = IsIlvlOnCurrentSeasonTrack
 
 local function ResolveSlotUpgradeTrackAndTier(slot)
     if not slot then return nil, nil, nil end
@@ -1064,6 +1064,10 @@ local function ResolveSlotUpgradeTrackAndTier(slot)
     end
     local ilvl = tonumber(slot.itemLevel) or 0
     if ilvl <= 0 then return nil, nil, nil end
+    if not slot.isCrafted then
+        local known, linkTrack, linkCur, linkMax = GetLinkTrack(slot.itemLink)
+        if known then return linkTrack, linkCur, linkMax end
+    end
     -- Off the season's ranks (previous-season gear) or a tooltip without an upgrade line: no track, no tier.
     if not slot.isCrafted and (slot.noUpgradeTrack or not IsIlvlOnCurrentSeasonTrack(ilvl)) then
         return nil, nil, nil
@@ -1108,6 +1112,21 @@ local function ResolveSlotUpgradeTrackAndTier(slot)
 end
 
 ns.Gear_ResolveSlotUpgradeTrackAndTier = ResolveSlotUpgradeTrackAndTier
+
+--- Last step of a slot scan: the link's rank wins over the tooltip / API fields; without one the scanned
+--- rank is reconciled with the item level.
+---@return boolean resolved
+local function FinishScannedTrack(slotEntry, ilvl)
+    if ApplyLinkTrack(slotEntry) then return true end
+    local track = NormalizeUpgradeTrackName(slotEntry.upgradeTrack)
+    if not (track and TRACK_ILVLS[track] and slotEntry.currUpgrade and slotEntry.maxUpgrade) then return false end
+    if ilvl > 0 then
+        slotEntry.upgradeTrack = track
+        slotEntry.currUpgrade, slotEntry.maxUpgrade =
+            ReconcileUpgradeTierForSlot(track, ilvl, slotEntry.currUpgrade, slotEntry.maxUpgrade)
+    end
+    return true
+end
 
 -- Crafted items: recraft with crests to reach higher ilvl tiers.
 -- Crafted gear caps below 6/6 on the top tracks — NOT 6/6 like dropped gear.
@@ -1967,13 +1986,7 @@ function WarbandNexus:OverlayLiveEquippedIlvlOnGearData(gearData)
                 slot.quality = quality
             end
             ScanSlotUpgradeData(slot, slotID)
-            local tn = NormalizeUpgradeTrackName(slot.upgradeTrack)
-            if tn and TRACK_ILVLS[tn] and slot.currUpgrade and slot.maxUpgrade and ilvl > 0 then
-                local tc, tm = ReconcileUpgradeTierForSlot(tn, ilvl, slot.currUpgrade, slot.maxUpgrade)
-                slot.upgradeTrack = tn
-                slot.currUpgrade = tc
-                slot.maxUpgrade = tm
-            end
+            FinishScannedTrack(slot, ilvl)
         end
     end
     return gearData
@@ -2068,13 +2081,7 @@ local function ApplyEquippedGearSlotScan(slotID, baselineGearData, slots, waterm
                 -- skipped the per-slot tooltip read for 16 unchanged slots. The event's slot still
                 -- re-reads. (2026-10-22)
                 ScanSlotUpgradeData(slotEntry, slotID, slotID ~= triggerSlotID)
-                local tn = NormalizeUpgradeTrackName(slotEntry.upgradeTrack)
-                if tn and TRACK_ILVLS[tn] and slotEntry.currUpgrade and slotEntry.maxUpgrade then
-                    local tc, tm = ReconcileUpgradeTierForSlot(tn, ilvl, slotEntry.currUpgrade, slotEntry.maxUpgrade)
-                    slotEntry.upgradeTrack = tn
-                    slotEntry.currUpgrade = tc
-                    slotEntry.maxUpgrade = tm
-                end
+                FinishScannedTrack(slotEntry, ilvl)
             else
                 local equipLoc  = GetEquipLoc(itemLink)
                 local ilvl      = GetEffectiveIlvl(itemLink)
@@ -2118,13 +2125,7 @@ local function ApplyEquippedGearSlotScan(slotID, baselineGearData, slots, waterm
                 end
                 -- Tooltip already read just above for this slot. (2026-10-22)
                 ScanSlotUpgradeData(slotEntry, slotID, true)
-                local tn = NormalizeUpgradeTrackName(slotEntry.upgradeTrack)
-                if tn and TRACK_ILVLS[tn] and slotEntry.currUpgrade and slotEntry.maxUpgrade then
-                    local tc, tm = ReconcileUpgradeTierForSlot(tn, ilvl, slotEntry.currUpgrade, slotEntry.maxUpgrade)
-                    slotEntry.upgradeTrack = tn
-                    slotEntry.currUpgrade = tc
-                    slotEntry.maxUpgrade = tm
-                elseif not slotEntry.upgradeTrack and ilvl > 0 and not slotEntry.isCrafted
+                if not FinishScannedTrack(slotEntry, ilvl) and not slotEntry.upgradeTrack and ilvl > 0 and not slotEntry.isCrafted
                     and not IsIlvlOnCurrentSeasonTrack(ilvl) then
                     -- Off the current season's ranks (was a hard-coded S1 220..289 window that locked
                     -- every S2 item above 289 whose tooltip did not parse).
@@ -2601,7 +2602,10 @@ local function SyncUpgradeEntryFromPersistedSlot(up, slot)
     local trackName = NormalizeUpgradeTrackName(slot.upgradeTrack) or up.trackName
     local tCur, tMax = slot.currUpgrade, slot.maxUpgrade
     local guessed = false
-    if trackName and TRACK_ILVLS[trackName] and tCur and tMax and tMax > 0 then
+    local known, linkTrack, linkCur, linkMax = ApplyLinkTrack(slot)
+    if known then
+        trackName, tCur, tMax = linkTrack, linkCur, linkMax
+    elseif trackName and TRACK_ILVLS[trackName] and tCur and tMax and tMax > 0 then
         tCur, tMax = ReconcileUpgradeTierForSlot(trackName, ilvl, tCur, tMax)
     else
         -- The slot carries no tier. An entry already resolved for this same item level (tooltip /
@@ -2698,7 +2702,11 @@ function WarbandNexus:GetPersistedUpgradeInfo(charKey)
         local currUpgrade = slot.currUpgrade
         local maxUpgrade = slot.maxUpgrade
 
-        if not trackName or not currUpgrade or not maxUpgrade or maxUpgrade == 0 then
+        -- The link names season, track and rank: a wrong track an older scan stored loses (and is corrected).
+        local linkKnown, linkTrack, linkCur, linkMax = ApplyLinkTrack(slot)
+        if linkKnown then
+            trackName, currUpgrade, maxUpgrade = linkTrack, linkCur, linkMax
+        elseif not trackName or not currUpgrade or not maxUpgrade or maxUpgrade == 0 then
             trackName, currUpgrade, maxUpgrade = ResolveSlotUpgradeTrackAndTier(slot)
         elseif trackName and TRACK_ILVLS[trackName] and itemLevel > 0 then
             currUpgrade, maxUpgrade = ReconcileUpgradeTierForSlot(trackName, itemLevel, currUpgrade, maxUpgrade)
@@ -2726,10 +2734,15 @@ function WarbandNexus:GetPersistedUpgradeInfo(charKey)
             slot.isCrafted = true
         end
 
-        -- Previous-season gear: no current-season rank at this ilvl, so it cannot take an upgrade and its
-        -- persisted (old-season) track is not shown. Not written to the slot: a season flip re-decides it.
-        local offSeason = not slot.isCrafted and trackName ~= "Crafted" and itemLevel > 0
-            and (slot.noUpgradeTrack == true or not IsIlvlOnCurrentSeasonTrack(itemLevel))
+        -- Previous-season gear cannot take an upgrade and shows no track. The link says so when it names a
+        -- rank; otherwise the ilvl has to be a rank of this season.
+        local offSeason
+        if linkKnown then
+            offSeason = not trackName
+        else
+            offSeason = not slot.isCrafted and trackName ~= "Crafted" and itemLevel > 0
+                and (slot.noUpgradeTrack == true or not IsIlvlOnCurrentSeasonTrack(itemLevel))
+        end
         if offSeason then
             trackName, currUpgrade, maxUpgrade = nil, 0, 0
         end
@@ -2737,49 +2750,8 @@ function WarbandNexus:GetPersistedUpgradeInfo(charKey)
         -- Crafted first: the Item Upgrade API can report itemUpgradeable=false for crafted gear, which
         -- used to drop it into the lock branch and hide its recraft path.
         if slot.isCrafted or trackName == "Crafted" then
-            -- Crafted items: NO Hero/Myth crest-track upgrades — they recraft with
-            -- crests to jump tiers (separate system). Caps at 285 (Myth), not 289.
-            -- Tier name = the RANGE the ilvl falls in: above the next-lower tier's cap.
-            -- (Comparing against the tier's own cap mislabeled e.g. 280 as Hero.)
-            local craftedTierName = "Crafted"
-            for ci = 1, #CRAFTED_CREST_TIERS do
-                local lowerCap = CRAFTED_CREST_TIERS[ci + 1] and CRAFTED_CREST_TIERS[ci + 1].maxIlvl or 0
-                if itemLevel > lowerCap then
-                    craftedTierName = CRAFTED_CREST_TIERS[ci].name
-                    break
-                end
-            end
-            local craftedCap = CRAFTED_CREST_TIERS[1] and CRAFTED_CREST_TIERS[1].maxIlvl or 0
-            -- Current-season crafted gear carries a trackless "Upgrade Level" line; a read tooltip without
-            -- one is previous-season crafted gear (S1 285 sits inside the S2 crafted range, so the ilvl
-            -- cannot tell). No recraft target for it. VERIFY in-game on an S1 crafted item.
-            local craftedNoRecraft = slot.noUpgradeTrack == true
-            local canUpgrade = (not craftedNoRecraft) and (itemLevel < craftedCap)
-            -- Crafted gear caps at tier 5/6 on EVERY track (285 Myth, 272 Hero, ...),
-            -- not only on Myth; the Blizzard maxUpgrade=6 comes from the dropped track.
-            local craftedMaxTier = maxUpgrade or 0
-            if craftedMaxTier > 5 then
-                craftedMaxTier = 5
-                if currUpgrade and currUpgrade > 5 then
-                    currUpgrade = 5
-                end
-            end
-            upgrades[slotID] = {
-                canUpgrade      = canUpgrade,
-                isCrafted       = true,
-                craftedNoRecraft = craftedNoRecraft or nil,
-                currentIlvl     = itemLevel,
-                nextIlvl        = itemLevel,
-                maxIlvl         = (CRAFTED_CREST_TIERS[1] and CRAFTED_CREST_TIERS[1].maxIlvl) or itemLevel,
-                currUpgrade     = currUpgrade or 0,
-                maxUpgrade      = craftedMaxTier,
-                trackName       = "Crafted",
-                craftedTierName = craftedTierName,
-                currencyID      = 0,
-                crestCost       = 0,
-                moneyCost       = 0,
-                watermarkIlvl   = math.max(watermarks[slotID] or 0, WarbandNexus:GetAccountWatermarkForSlot(slotID)),
-            }
+            upgrades[slotID] = ns.Gear_BuildCraftedUpgradeRow(slot, itemLevel,
+                math.max(watermarks[slotID] or 0, WarbandNexus:GetAccountWatermarkForSlot(slotID)))
         elseif slot.notUpgradeable or offSeason then
             -- Keep the track that was just resolved above. "Maxed out" and "unknown" are
             -- different states: only canUpgrade should gate spending crests, but blanking
@@ -2876,7 +2848,7 @@ local function GetAffordableCountAndNextCrestNeed(upInfo, currencyAmounts)
     local nextIlvl = tiers[currTier + 1]
     local effectiveCrestNeed = (nextIlvl <= wmIlvl) and 0 or (upInfo.crestCost or 20)
 
-    local goldPerUpgrade = upInfo.moneyCost or 100000
+    local goldPerUpgrade = upInfo.moneyCost or ns.Gear_GetStepGoldCopper(upInfo.trackName)
     local crestPerUpgrade = upInfo.crestCost or 20
     local cid = upInfo.currencyID or 0
     local haveGoldCopper = (currencyAmounts and currencyAmounts._goldCopper)
