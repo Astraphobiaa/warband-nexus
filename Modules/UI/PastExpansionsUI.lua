@@ -6,10 +6,10 @@
     and the two are never on the same client.
 
       Title card                    counts, sort and section filter
-      Column header                 icon over label, one column per expansion
+      Column header                 icon over label, one column per feature
       Summary card                  characters per covenant; only once a covenant is recorded
       Sections                      Favorites, custom sections, Characters; the same row strip as PvP and PvE
-      Rows                          progress and the expansion's currency; a click opens the detail lines
+      Rows                          progress and the feature's currency; a click opens the detail lines
 ]]
 local _, ns = ...
 local WarbandNexus = ns.WarbandNexus
@@ -43,7 +43,7 @@ local CHEVRON_SIZE = ns.UI_LAYOUT.SECTION_COLLAPSE_CHEVRON_SIZE or 26
 local CHEVRON_PREFIX = CHEVRON_LEFT + CHEVRON_SIZE + 4
 local SECTION_H = ns.UI_LAYOUT.SECTION_COLLAPSE_HEADER_HEIGHT or 36
 
-local expanded = {}                 -- [charKey] = true; open rows, for this session
+local expanded = {}                 -- [charKey] = open or closed by a click, for this session
 local columnWidths, columnOffsets, dividerXs = {}, {}, {}
 local refreshPending, wakeAt = false, nil
 
@@ -156,9 +156,9 @@ end
 -- Character rows (pooled on the list host)
 
 local function HeadOnClick(head)
-    local key = head:GetParent()._wnCharKey
-    if not key then return end
-    expanded[key] = not expanded[key] or nil
+    local row = head:GetParent()
+    if not row._wnCharKey then return end
+    expanded[row._wnCharKey] = not row._wnOpen
     PastExpansionsUI.RequestRepaint()
 end
 
@@ -213,23 +213,17 @@ local function PlaceCellText(fs, head, i, y, text, role)
     SetInk(fs, role)
 end
 
---- Progress over currency; a cell with only one of them centers it.
+--- Progress, over its currency or detail when there is one.
 local function PaintCell(row, i, cell)
     local slot = row.cells[i]
-    local currency = cell.currency and CurrencyText(cell.currency)
-    local currencyRole = cell.currency and cell.currency.quantity == 0 and "Dim" or "Normal"
-    if cell.main and currency then
-        PlaceCellText(slot.top, row.head, i, 9, cell.main, cell.role)
-        PlaceCellText(slot.bottom, row.head, i, -9, currency, currencyRole)
-    else
-        PlaceCellText(slot.top, row.head, i, 0, cell.main or currency, cell.main and cell.role or currencyRole)
-        PlaceCellText(slot.bottom)
-    end
+    local second = cell.sub or (cell.currency and CurrencyText(cell.currency))
+    PlaceCellText(slot.top, row.head, i, second and 9 or 0, cell.main, cell.role)
+    PlaceCellText(slot.bottom, row.head, i, -9, second, cell.currency and cell.currency.quantity == 0 and "Dim" or "Normal")
 end
 
 local function PopulateRow(row, item)
     local model, head = item.model, row.head
-    row._wnCharKey = model.key
+    row._wnCharKey, row._wnOpen = model.key, model.expanded
     head:SetHeight(LAYOUT.ROW_H)
     ns.UI.Factory:ApplyRowBackground(row, item.rowIdx)
     ns.PvEUI_ApplyCharacterListRowChrome(WarbandNexus, head, model.char, {
@@ -459,7 +453,10 @@ function WarbandNexus:DrawPastExpansionsTab(parent)
     local mf = self.UI.mainFrame
     local metrics = ns.UI_GetMainTabLayoutMetrics(mf)
     local side = metrics.sideMargin
-    local model = VM.Build(function(key) return expanded[key] == true end)
+    local model = VM.Build(function(key, isCurrent)
+        if expanded[key] == nil then return isCurrent end -- the logged-in character starts open
+        return expanded[key]
+    end)
     PaintTitleCard(mf, VM.SubtitleText(model.summary))
 
     local y = ns.UI_LAYOUT.PAGE_STACK.FLUSH

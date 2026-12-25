@@ -145,6 +145,7 @@ local function Load(rel) assert(loadstring(ReadFile(rel), "@" .. rel))("WarbandN
 Load("Modules/PastExpansionsReaders.lua")
 Load("Modules/PastExpansionsService.lua")
 Load("Modules/PastExpansionsViewModel.lua")
+Load("Modules/PastExpansionsViewModel_Details.lua")
 Load("Modules/PastExpansionsViewModel_Roster.lua")
 local VM = ns.PastExpansionsViewModel
 local function P() return row.pastExpansions end
@@ -154,14 +155,14 @@ print("Login")
 WN:InitializePastExpansionsService()
 check(P() == nil and #sent == 0, "a login that answers nothing stores nothing")
 Advance(30)
-check(P() and P().scannedAt ~= nil and Cov() == nil, "after the login reads the row is marked as scanned, without a covenant")
+check(P() and P().scannedAt ~= nil and Cov() == nil and P().noCovenant == true, "after the login reads the row is marked as scanned, without a covenant")
 check(#sent == 1 and sent[1][2].dataType == "pastExpansions", "one message for it", #sent)
 
 print("Covenant")
 S.covenant, S.renown, S.soulbind, S.unlocked = 3, 80, 1, { [1] = true }
 events.SOULBIND_ACTIVATED(nil, 1)
 Advance(2)
-check(Cov().active == 3 and Cov().renown[3] == 80 and Cov().renownMax[3] == 80 and Cov().soulbind == 1, "covenant, Renown, maximum, soulbind")
+check(P().noCovenant == nil and Cov().active == 3 and Cov().renown[3] == 80 and Cov().renownMax[3] == 80 and Cov().soulbind == 1, "covenant, Renown, maximum, soulbind")
 check(Cov().soulbinds[3][1] == true and Cov().soulbinds[3][2] == false, "unlocked and locked soulbinds")
 check(Cov().sanctum[3] == nil, "Sanctum is not read away from it")
 S.inSanctum, S.treeDone = true, 2
@@ -205,6 +206,19 @@ check(Cov().renown[1] == nil and Cov().active == 3, "the old level is not writte
 S.renown, S.soulbind = 42, 7
 Advance(5)
 check(Cov().active == 1 and Cov().renown[1] == 42 and Cov().renown[3] == 80, "both covenants keep their own Renown")
+
+-- Renown of the covenants the character is not in comes from their currencies
+local levels = { [1829] = 41, [1830] = 12, [1831] = 80, [1832] = 0 }
+C_CurrencyInfo = { GetCurrencyInfo = function(id) return { name = "R", iconFileID = id, quantity = levels[id] } end }
+events.SOULBIND_ACTIVATED(nil, 7)
+Advance(2)
+check(Cov().renown[2] == nil, "currencies that disagree with the active Renown are not used", Cov().renown[2])
+levels[1829] = 42
+events.SOULBIND_ACTIVATED(nil, 7)
+Advance(2)
+check(Cov().renown[2] == 12 and Cov().renownMax[2] == 80 and Cov().renown[4] == nil and Cov().renown[1] == 42, "Renown of the other covenants; 0 stays unknown", Cov().renown[2])
+Cov().renown[2] = nil
+C_CurrencyInfo = nil
 
 print("Garrison")
 S.garrisons = { [2] = true, [3] = true }
@@ -295,9 +309,9 @@ print("View model")
 local saved = { C_Covenants, C_Soulbinds, C_Garrison, C_AzeriteItem, C_AzeriteEssence, C_ArtifactUI, C_CovenantSanctumUI }
 C_Covenants, C_Soulbinds, C_Garrison, C_AzeriteItem, C_AzeriteEssence, C_ArtifactUI, C_CovenantSanctumUI = nil, nil, nil, nil, nil, nil, nil
 local m = Offline()
-check(m.cells.shadowlands.main == "Covenant 1 42 / 80", "with no game API only names fall back to ids", m.cells.shadowlands.main)
-check(m.cells.legion.main == "Order Hall 1 / 3", "Legion cell", m.cells.legion.main)
-check(m.cells.bfa.main == "Heart 78", "Battle for Azeroth cell")
+check(m.cells.covenant.main == "Covenant 1" and m.cells.renown.main == "42 / 80" and m.cells.renown.sub == "Soulbind 7", "covenant, Renown and soulbind; with no game API only names fall back to ids", m.cells.covenant.main)
+check(m.cells.orderHall.main == "1 / 3" and m.cells.garrison.main == "Level 3", "order hall and garrison cells", m.cells.orderHall.main)
+check(m.cells.heart.main == "Level 78", "Heart of Azeroth cell")
 local function Line(details, label) for _, d in ipairs(details) do if d.label == label then return d.value end end end
 check(Line(m.details, "Renown") == "Covenant 1 42 / 80  |  Covenant 2 ?  |  Covenant 3 80 / 80  |  Covenant 4 ?", "unread covenants show ?", Line(m.details, "Renown"))
 C_Covenants, C_Soulbinds, C_Garrison, C_AzeriteItem, C_AzeriteEssence, C_ArtifactUI, C_CovenantSanctumUI = unpack(saved)
@@ -310,18 +324,28 @@ gapText = table.concat(VM.CovenantGaps({ active = 1, renown = { [1] = 42 }, reno
     soulbinds = { [3] = { [1] = false }, [1] = { [7] = true } }, sanctum = {} }), ";")
 check(gapText == "Renown 42 / 80", "soulbinds of another covenant are not this covenant's gap", gapText)
 m = VM.BuildRow({}, "X", now, true)
-check(m.cells.shadowlands.main == "?" and m.details[1].value:find("Log in", 1, true), "never recorded shows ?")
+check(m.cells.covenant.main == "Not recorded" and m.cells.renown.main == "Not recorded" and m.details[1].value:find("Log in", 1, true), "never recorded says so")
+check(Line(m.details, "Covenant") == "Not recorded" and Line(m.details, "Garrison") == "Not recorded" and Line(m.details, "Heart of Azeroth") == "Not recorded",
+    "every feature has its line on a character that was never recorded")
 m = VM.BuildRow({ pastExpansions = { scannedAt = 1 } }, "X", now, false)
-check(m.cells.shadowlands.main == "-" and m.details == nil, "recorded without progress shows -")
+check(m.cells.covenant.main == "Not found" and m.cells.heart.main == "Not found" and m.cells.garrison.main == "None" and m.details == nil,
+    "an unanswered read is never called None")
+m = VM.BuildRow({ pastExpansions = { scannedAt = 1, garrison = { [2] = {}, [3] = {} } } }, "X", now, true)
+check(m.cells.garrison.main == "?" and Line(m.details, "Garrison") == "Not found" and Line(m.details, "Order Hall") == "Not found"
+    and Line(m.details, "Missions") == "Not found" and Line(m.details, "Conduits") == "Not found", "an owned garrison with unread parts is not None either")
+m = VM.BuildRow({ pastExpansions = { scannedAt = 1, noCovenant = true, cypher = 1, cypherMax = 6,
+    garrison = { [111] = { level = 1, missions = {}, orders = {} } } } }, "X", now, true)
+check(m.cells.renown.main == "None" and Line(m.details, "Adventures") == "None" and Line(m.details, "Cypher level") == "1 / 6", "a character without a covenant")
+check(Line(m.details, "Covenant") == "None" and Line(m.details, "Renown") == "None" and Line(m.details, "Order Hall") == "None", "and lists every feature")
 
 print("Stored currencies")
 C_CurrencyInfo = { GetCurrencyInfo = function(id) return { name = "Currency " .. id, iconFileID = id } end }
 local stored = { [1813] = 250, [1767] = 0, [1828] = 12, [1220] = 0 }
 m = VM.BuildRow({}, "X", now, true, function(id) return stored[id] end)
-check(m.cells.shadowlands.currency.quantity == 250 and m.cells.shadowlands.currency.icon == 1813 and not m.cells.shadowlands.main,
+check(m.cells.covenant.currency.quantity == 250 and m.cells.covenant.currency.icon == 1813 and m.cells.covenant.main == "Not recorded",
     "a character that never logged in with this version shows its stored currency")
-check(m.cells.legion.currency.quantity == 0, "a stored 0 is shown as 0")
-check(m.cells.bfa.currency == nil and m.cells.bfa.main == "?", "a currency that was never read is not shown as 0")
+check(m.cells.orderHall.currency.quantity == 0, "a stored 0 is shown as 0")
+check(m.cells.heart.currency == nil and m.cells.heart.main == "Not recorded", "a currency that was never read is not shown as 0")
 check(m.cells.ready.main == "Not recorded", "the Ready column says the character is not recorded")
 check(m.details[1].label == "Not recorded" and m.details[1].value:find("Log in", 1, true), "the open row says how to record it")
 local held = Line(m.details, "Currencies")
@@ -329,7 +353,7 @@ check(held and held:find("Currency 1813 250", 1, true) and held:find("Currency 1
     "the open row lists the currencies the character holds", held)
 
 function WN:GetAllCharacters()
-    return { { key = "B", name = "B", pastExpansions = { scannedAt = 1 } }, { key = "A", name = "A", pastExpansions = P() },
+    return { { key = "B", name = "B", pastExpansions = { scannedAt = 1, noCovenant = true } }, { key = "A", name = "A", pastExpansions = P() },
         { key = "C", name = "C" }, { key = "D", name = "D", isTracked = false } }
 end
 function WN:GetCurrencyData(id, key) return key == "C" and id == 1813 and { quantity = 77 } or nil end
@@ -338,7 +362,7 @@ check(#model.rows == 3 and model.rows[1].key == "A" and model.rows[1].details an
 check(model.summary.perCovenant[1] == 1 and model.summary.noCovenant == 1 and model.summary.unread == 1 and model.summary.atMax[3], "summary")
 check(#model.sections == 1 and model.sections[1].id == "regular", "empty sections are left out", #model.sections)
 check(VM.SubtitleText(model.summary):find("2 of 3", 1, true), "the subtitle counts recorded characters", VM.SubtitleText(model.summary))
-check(model.rows[3].key == "C" and model.rows[3].cells.shadowlands.currency.quantity == 77, "amounts come from the stored currencies")
+check(model.rows[3].key == "C" and model.rows[3].cells.covenant.currency.quantity == 77, "amounts come from the stored currencies")
 S.groups, S.assigned, S.favorites = { { id = "g1", name = "Raid" } }, { B = "g1" }, { A = true, B = true }
 local grouped = VM.Build(function() return false end, now).sections
 check(#grouped == 3 and grouped[1].id == "favorites" and grouped[2].name == "Raid" and grouped[3].id == "regular"
@@ -439,8 +463,8 @@ local height = WN:DrawPastExpansionsTab(NewFrame())
 check(#visible == 3 and #headers == 1 and committed == 72, "three rows in one section under the title", #visible)
 check(mainFrame._pastExpansionsStrip.columns == #VM.COLUMNS and mainFrame._pastExpansionsMinScrollWidth > 300, "column header and scroll width")
 check(subtitle.text:find("2 of 3", 1, true), "subtitle", subtitle.text)
-check(visible[1].cells[4].top.text == "Kyrian 42 / 80" and visible[1].head.name == "A", "cells are painted", visible[1].cells[4].top.text)
-check(visible[3].cells[4].top.text:find("77", 1, true) and not visible[3].cells[4].bottom.shown, "a lone currency takes the cell")
+check(visible[1].cells[1].top.text == "Kyrian" and visible[1].cells[2].top.text == "42 / 80" and visible[1].head.name == "A", "cells are painted", visible[1].cells[1].top.text)
+check(visible[3].cells[1].bottom.text:find("77", 1, true) and not visible[3].cells[3].bottom.shown, "the currency is the second line")
 check(#visible[1].lines == 0, "rows start closed")
 n = #sent
 visible[1].head.scripts.OnClick(visible[1].head)
@@ -451,7 +475,7 @@ local open
 for i = 1, 3 do if visible[i]._wnCharKey == "A" then open = visible[i] end end
 check(opened > height and #open.lines > 5 and open.lines[1].group.text == "Shadowlands", "the open row is taller and lists its details", #open.lines)
 open.lines[1].scripts.OnEnter(open.lines[1])
-check(tooltip and tooltip.title == "Renown", "a cut-off line shows its full text in a tooltip")
+check(tooltip and tooltip.title == "Covenant", "a cut-off line shows its full text in a tooltip")
 local before = created
 for _ = 1, 5 do WN:DrawPastExpansionsTab(NewFrame()) end
 check(titleCards == 1, "the title card is kept across repaints", titleCards)
@@ -463,6 +487,14 @@ for i = 1, 3 do
         for _, line in ipairs(visible[i].lines) do check(not line.shown, "a reused row hides the other character's lines") end
     end
 end
+local realKey = ns.CharacterService.IsLoggedInCharacterRow
+ns.CharacterService.IsLoggedInCharacterRow = function(_, _, key) return key == "B" end
+check(WN:DrawPastExpansionsTab(NewFrame()) > height, "the logged-in character starts open")
+for i = 1, 3 do if visible[i]._wnCharKey == "B" then open = visible[i] end end
+open.head.scripts.OnClick(open.head)
+check(WN:DrawPastExpansionsTab(NewFrame()) == height, "and one click closes it")
+ns.CharacterService.IsLoggedInCharacterRow = realKey
+Advance(1)
 headers[1].toggle(false)
 WN:DrawPastExpansionsTab(NewFrame())
 check(#visible == 0 and WN.db.profile.ui.pastExpCharactersExpanded == false, "a closed section hides its rows and is remembered")

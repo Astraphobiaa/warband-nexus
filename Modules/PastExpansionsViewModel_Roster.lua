@@ -71,7 +71,7 @@ function VM.Summarize(rows)
             for id, renown in pairs(c.renown) do
                 if c.renownMax[id] and renown >= c.renownMax[id] then s.atMax[id] = true end
             end
-        elseif rows[i].scanned then
+        elseif rows[i].scanned and data.noCovenant then
             s.noCovenant = s.noCovenant + 1
         end
         if rows[i].scanned then s.recorded = s.recorded + 1 else s.unread = s.unread + 1 end
@@ -103,7 +103,7 @@ function VM.SummaryText(s)
     return table.concat(counts, "  |  "), table.concat(second, "  |  ")
 end
 
---- Everything the tab draws. `isExpanded(key)` is the view's UI state.
+--- Everything the tab draws. `isExpanded(key, isCurrent)` is the view's UI state.
 function VM.Build(isExpanded, now)
     local addon = WarbandNexus
     now = now or GetServerTime()
@@ -114,12 +114,13 @@ function VM.Build(isExpanded, now)
         for k = 1, #section.characters do
             local char = section.characters[k]
             local key = ns.UI_GetCharKey(char)
-            local row = VM.BuildRow(char, key, now, isExpanded(key), function(currencyID)
+            local isCurrent = ns.CharacterService:IsLoggedInCharacterRow(addon, key)
+            local row = VM.BuildRow(char, key, now, isExpanded(key, isCurrent), function(currencyID)
                 local currency = addon:GetCurrencyData(currencyID, key)
                 return currency and tonumber(currency.quantity)
             end)
             row.isFavorite = ns.CharacterService:IsFavoriteCharacter(addon, key)
-            row.isCurrent = ns.CharacterService:IsLoggedInCharacterRow(addon, key)
+            row.isCurrent = isCurrent
             section.rows[k], rows[#rows + 1] = row, row
         end
     end

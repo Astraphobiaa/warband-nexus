@@ -10,6 +10,7 @@
                          soulbind = soulbindID, soulbinds = { [covenantID] = { [soulbindID] = unlocked } },
                          sanctum = { [covenantID] = { [featureType] = { done = n, max = n,
                              research = { { name, endAt } } } } } },
+            noCovenant = true,     -- the client answered that there is none
             conduits = n, cypher = n, cypherMax = n,
             garrison = { [garrisonType] = { level = n, missions = { { id, name, endAt } }, followers = n,
                          followerCap = n, orders = { { name, ready, total, startAt, duration } },
@@ -81,6 +82,9 @@ local function StoreCovenant(data)
         c.active = read.id
         c.renown[read.id] = read.renown or c.renown[read.id]
         c.renownMax[read.id] = read.renownMax or c.renownMax[read.id]
+        for id, other in pairs(read.otherRenown) do
+            c.renown[id], c.renownMax[id] = other.level, other.max or c.renownMax[id]
+        end
         c.soulbind = read.soulbind or c.soulbind
         local binds = c.soulbinds[read.id] or {}
         c.soulbinds[read.id] = binds
@@ -163,6 +167,11 @@ function M.Scan(parts, isFinalLoginScan)
     for part, store in pairs(PARTS) do
         if parts[part] and not (part == "covenant" and covenantHeld) then store(data) end
     end
+    if data.covenant then
+        data.noCovenant = nil
+    elseif (isFinalLoginScan or data.scannedAt) and R.HasNoCovenant() then
+        data.noCovenant = true
+    end
     local firstFinish = isFinalLoginScan and not (old and old.scannedAt)
     local oldStamp = old and old.scannedAt
     data.scannedAt = oldStamp
@@ -230,6 +239,7 @@ function M.MergeRows(winner, loser)
             FillMissing(w.covenant[field], l.covenant[field])
         end
     end
+    if w.covenant then w.noCovenant = nil end
     winner.pastExpansions = w
 end
 

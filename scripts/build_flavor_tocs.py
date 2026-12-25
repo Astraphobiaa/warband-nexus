@@ -83,6 +83,7 @@ RETAIL_ONLY = (
     r"Modules\PastExpansionsReaders.lua",
     r"Modules\PastExpansionsService.lua",
     r"Modules\PastExpansionsViewModel.lua",
+    r"Modules\PastExpansionsViewModel_Details.lua",
     r"Modules\PastExpansionsViewModel_Roster.lua",
     r"Modules\UI\PastExpansionsUI.lua",
 )

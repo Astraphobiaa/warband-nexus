@@ -147,6 +147,37 @@ local function ReadSanctum()
     return out
 end
 
+-- Constants.CurrencyConsts.CURRENCY_ID_RENOWN_KYRIAN .. _NECROLORD by covenant ID.
+local RENOWN_CURRENCY = { [1] = 1829, [2] = 1830, [3] = 1831, [4] = 1832 }
+
+local function MaxRenown(covenantID)
+    local levels = Tbl(Call(C_CovenantSanctumUI, "GetRenownLevels", covenantID))
+    local max
+    for i = 1, #(levels or EMPTY) do
+        local level = Num(levels[i].level)
+        if level and level > (max or 0) then max = level end
+    end
+    return max
+end
+
+local function RenownCurrency(covenantID)
+    local info = Tbl(Call(C_CurrencyInfo, "GetCurrencyInfo", RENOWN_CURRENCY[covenantID]))
+    local quantity = info and Num(info.quantity)
+    return quantity and quantity > 0 and quantity or nil
+end
+
+--- Renown of the covenants the character is not in, as { [covenantID] = { level, max } }. GetRenownLevel only answers for the
+--- active one. The currencies are trusted only while the active covenant's one equals its Renown level.
+local function OtherRenown(activeID, renown)
+    local out = {}
+    if not renown or RenownCurrency(activeID) ~= renown then return out end
+    for id in pairs(RENOWN_CURRENCY) do
+        local level = id ~= activeID and RenownCurrency(id)
+        if level then out[id] = { level = level, max = MaxRenown(id) } end
+    end
+    return out
+end
+
 --- Active covenant with everything that belongs to it. GetActiveCovenantID answers 0 for "none" and also
 --- for a moment at login, so 0 is "unknown" here.
 function R.Covenant()
@@ -155,16 +186,18 @@ function R.Covenant()
     local out = { id = id, soulbinds = {} }
     local renown = Num(Call(C_CovenantSanctumUI, "GetRenownLevel"))
     if renown and renown > 0 then out.renown = renown end
-    local levels = Tbl(Call(C_CovenantSanctumUI, "GetRenownLevels", id))
-    for i = 1, #(levels or EMPTY) do
-        local level = Num(levels[i].level)
-        if level and level > (out.renownMax or 0) then out.renownMax = level end
-    end
+    out.otherRenown = OtherRenown(id, out.renown)
+    out.renownMax = MaxRenown(id)
     ReadSoulbinds(id, out)
     out.sanctum = ReadSanctum()
     -- The covenant changed between the reads: the values above may belong to either one.
     if Num(Call(C_Covenants, "GetActiveCovenantID")) ~= id then return nil end
     return out
+end
+
+--- True when the client answers "no covenant". Only meaningful once the login reads are over.
+function R.HasNoCovenant()
+    return Num(Call(C_Covenants, "GetActiveCovenantID")) == 0
 end
 
 --- Zereth Mortis Cypher equipment level and its maximum.
