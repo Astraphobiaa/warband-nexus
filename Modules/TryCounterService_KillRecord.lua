@@ -89,9 +89,13 @@ end
 
 ---A lane counted this source: the kill has its attempt and its timer stops. Fishing, container and
 ---zone loot has neither id and leaves every boss alone.
-function Fns.MarkBossKillCounted(npcID, objectID)
+---@param sourceGUID string|nil the looted corpse: the record has none when the boss was not targeted
+function Fns.MarkBossKillCounted(npcID, objectID, sourceGUID)
     local rec = FindRecord(npcID, objectID)
     if not rec then return end
+    if npcID and sourceGUID and not rec.corpseGUID and Fns.GetNPCIDFromGUID(sourceGUID) == npcID then
+        rec.corpseGUID = sourceGUID
+    end
     rec.counted = true
     rec.closed = true
 end

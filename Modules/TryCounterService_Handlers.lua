@@ -465,6 +465,7 @@ function WarbandNexus:OnTryCounterLootClosed()
     -- reads this to decide whether deferring to LOOT_CLOSED is still possible (see
     -- ShouldDeferLootOutcomeUntilClose). Fast auto-loot puts both events in one frame.
     RT.lootWindowOpen = false
+    Fns.CloseCountedContainerWindow()
 
     -- Loot session resolver: one attempt decision after looting finishes (slot scan + session obtain marks).
     if RT.pendingLootSessionFinalize then

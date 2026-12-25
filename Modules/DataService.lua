@@ -1893,7 +1893,7 @@ function WarbandNexus:UpdateProfessionData()
             if existingData.firstAid and not newData.firstAid then -- WoW Forever only
                 newData.firstAid = existingData.firstAid
             end
-            if (existingData[1] or existingData[2]) and not (newData[1] or newData[2]) then
+            if (existingData[1] or existingData[2]) and not (newData[1] or newData[2]) and not next(confirmedDrop) then
                 return
             end
         end
@@ -1927,7 +1927,6 @@ function WarbandNexus:UpdateProfessionData()
         if next(confirmedDrop) then
             -- Purge every store HealCharacterProfessions recovers a slot from, or it puts it back.
             for name in pairs(confirmedDrop) do
-                if type(row.professionEquipment) == "table" then row.professionEquipment[name] = nil end
                 ns.ProfessionServiceShared.PurgeDroppedProfession(row, name)
             end
             changed = true

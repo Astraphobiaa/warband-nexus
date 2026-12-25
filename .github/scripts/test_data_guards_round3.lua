@@ -340,6 +340,26 @@ do
         Live("Alchemy") now = now + 70 Live("Alchemy")
         assert_eq(Slots(row), "Alchemy,-", "a real drop is still confirmed" .. mode)
         assert_eq(row.recipes[2918], nil, "and purged")
+
+        -- The client language changed on a character with one profession.
+        LINES.Alchemie = LINES.Alchemy
+        row = Seed({ "Alchemy" })
+        for _ = 1, 3 do Live("Alchemie") now = now + 120 end
+        assert_eq(Slots(row), "Alchemie,-", "one profession under a new name: listed once" .. mode)
+        assert_eq(Kept(row, "Alchemie") and row.recipes[2906].professionName, "Alchemie", "its data moved to the new name")
+        assert_eq(row.professionExpansions.Alchemy or row.professionEquipment.Alchemy, nil, "nothing is left under the old one")
+
+        -- The only profession is unlearned: the reads list secondaries only.
+        row = Seed({ "Alchemy" })
+        local function LiveCookingOnly()
+            WarbandNexus.CollectProfessionData = function() return { cooking = { name = "Cooking", skillLine = 185 } } end
+            WarbandNexus:OnProfessionChanged()
+        end
+        LiveCookingOnly() now = now + 120 LiveCookingOnly()
+        assert_eq(Kept(row, "Alchemy") and Slots(row), "Alchemy,-", "no primary listed for two minutes: nothing is lost" .. mode)
+        now = now + 500 LiveCookingOnly()
+        assert_eq(Slots(row), "-,-", "still none after ten minutes: it is gone")
+        assert_eq(row.recipes[2906] or row.professionEquipment.Alchemy, nil, "with its data")
     end
 
     -- First Aid is a secondary: a read without it must not turn it into a primary.

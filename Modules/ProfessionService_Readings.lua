@@ -313,6 +313,10 @@ local function RenameProfession(charData, oldName, newName, lines)
             store[newName], store[oldName] = new, nil
         end
     end
+    local equipment = charData.professionEquipment
+    if type(equipment) == "table" and equipment[oldName] then
+        equipment[newName], equipment[oldName] = equipment[newName] or equipment[oldName], nil
+    end
 end
 
 ---Remove what a profession the character no longer has left behind. Rows are keyed by skill line, so the
@@ -347,6 +351,7 @@ function PS.PurgeDroppedProfession(charData, profName)
         if type(store) == "table" then store[key] = nil end
     end
     Drop(charData.professionExpansions, profName)
+    Drop(charData.professionEquipment, profName)
     Drop(charData.discoveredSkillLines, profName)
     Drop(charData.concentration, profName)
     Drop(charData.knowledgeData, profName)

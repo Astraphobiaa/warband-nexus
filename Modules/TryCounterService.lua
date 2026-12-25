@@ -2881,7 +2881,8 @@ end
 
 --- A lane committed a miss increment: settle the boss kill it belongs to; block late LOOT_OPENED dupes.
 ---@param objectID number|nil looted chest, which may belong to a boss
-function Fns.NotifyLootTryOutcomeCommitted(sourceKey, npcID, objectID)
+---@param sourceGUID string|nil looted corpse
+function Fns.NotifyLootTryOutcomeCommitted(sourceKey, npcID, objectID, sourceGUID)
     if sourceKey then
         RT.lastLootTryOutcomeCommittedAt = GetTime()
         RT.lastLootTryOutcomeCommittedKey = sourceKey
@@ -2890,7 +2891,7 @@ function Fns.NotifyLootTryOutcomeCommitted(sourceKey, npcID, objectID)
         -- Loot of another boss leaves the cached encounter open (a fishing or container commit has no id).
         local cachedID, ownID = RT.currentEncounterCache.encounterID, npcID and RT.npcIDToEncounterID[npcID]
         if not cachedID or not ownID or cachedID == ownID then RT.currentEncounterCache.consumed = true end
-        Fns.MarkBossKillCounted(npcID, objectID)
+        Fns.MarkBossKillCounted(npcID, objectID, sourceGUID)
     end
 
     Fns.CommitLockoutAttempt(npcID)

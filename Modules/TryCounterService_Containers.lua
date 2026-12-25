@@ -303,9 +303,33 @@ function Fns.ProcessLateContainerFind(self, itemID, now)
     return TakeBackMissForFind(self, itemID, now)
 end
 
+local countedWindowItemID -- container of the open loot window whose attempt a chat line already counted
+
+---Restart the time in which loot lines and unlock events belong to an open that already has its attempt.
+local function KeepContainerOpenCounted(cItemID)
+    V.lastTryCountSourceKey = "container_" .. tostring(cItemID)
+    V.lastTryCountSourceTime = GetTime()
+end
+
+---LOOT_CLOSED.
+function Fns.CloseCountedContainerWindow()
+    if not countedWindowItemID then return end
+    KeepContainerOpenCounted(countedWindowItemID)
+    countedWindowItemID = nil
+end
+
 ---The loot window of an open that a chat line counted: no second attempt, but a find in it counts,
----however late the window is.
+---however late the window is. Lines that follow while it is open or just after it closes belong to it too.
 function Fns.ProcessCountedContainerWindow(self, cItemID, now)
+    KeepContainerOpenCounted(cItemID)
+    if RT.lootWindowOpen then
+        countedWindowItemID = cItemID
+        local counted = containerOpensCounted[cItemID] or 0
+        if counted > 0 and containerOpensSettled[cItemID] == counted then
+            -- The bag check gave up on this open too early: the item leaves when the window closes.
+            containerOpensSettled[cItemID] = counted - 1
+        end
+    end
     if not lastMiss or lastMiss.itemID ~= cItemID then return end
     local drops = {}
     for drop in pairs(lastMiss.added) do drops[#drops + 1] = drop end

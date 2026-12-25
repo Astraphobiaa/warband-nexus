@@ -215,7 +215,7 @@ function Fns.ApplyEarlyLootAttemptIncrement(ctx)
         Fns.MarkLootAttemptCountedForGuids(ctx.dedupGUID, ctx.allSourceGUIDs)
     end
     local committedKey = tryCountSourceKey
-    Fns.NotifyLootTryOutcomeCommitted(committedKey, npcID, ctx.lastMatchedObjectID)
+    Fns.NotifyLootTryOutcomeCommitted(committedKey, npcID, ctx.lastMatchedObjectID, ctx.dedupGUID)
     Fns.MarkLootSourceGuidsProcessed(ctx.dedupGUID, ctx.allSourceGUIDs, nil)
     return true
 end
@@ -549,7 +549,7 @@ function Fns.ApplyNpcLootOutcomes(self, opts)
     Fns.TryCounterLootDebugDropLines(self, "NPC", dropsToIncrement, farmCorpseMult)
     if #dropsToIncrement > 0 then
         Fns.ProcessMissedDrops(dropsToIncrement, { attemptTimes = farmCorpseMult })
-        Fns.NotifyLootTryOutcomeCommitted(tryCountSourceKey, matchedNpcID, lastMatchedObjectID)
+        Fns.NotifyLootTryOutcomeCommitted(tryCountSourceKey, matchedNpcID, lastMatchedObjectID, dedupGUID)
         if Fns.MarkLootAttemptCountedForGuids then
             Fns.MarkLootAttemptCountedForGuids(dedupGUID, allSourceGUIDs)
         end
@@ -830,7 +830,7 @@ function Fns.ApplySlotBossLootOutcomes(self, opts)
     V.lastTryCountSourceKey = slotOutcomeSourceKey
     V.lastTryCountSourceTime = now
     V.lastTryCountLootSourceGUID = allSourceGUIDs[1]
-    Fns.NotifyLootTryOutcomeCommitted(slotOutcomeSourceKey, slotBossNpcID)
+    Fns.NotifyLootTryOutcomeCommitted(slotOutcomeSourceKey, slotBossNpcID, nil, allSourceGUIDs[1])
 end
 
 function Fns.IsLootSessionPendingOrRecent(ttlSec)

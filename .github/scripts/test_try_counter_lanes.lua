@@ -211,6 +211,13 @@ do
         check(Grow(mandokir, function() for _ = 1, 3 do Run(true, loot) end end), 3, "three secret runs, " .. how)
     end
     check(Grow(mandokir, function()
+        ZulGurub()
+        local corpse = Guid(MANDOKIR)
+        UNITS.target, RT.lastLootSourceGUID = nil, nil
+        KillMandokir() stub.Advance(1) Loot({ corpse }) stub.Advance(20)
+        for _ = 1, 3 do Run(true, true) end
+    end), 4, "no target in the first run, then three secret runs: the looted corpse tells them apart")
+    check(Grow(mandokir, function()
         local corpse = Run(true, false)
         Loot({ corpse }) stub.Advance(20)
     end), 1, "a secret run counted without loot, then looted: one attempt")
@@ -768,6 +775,31 @@ do
     check(Fns.IsDropSettled(shown), true, "counted by a money line, found in the later window: it is found")
     check(CountOf(shown), shownBefore, "its miss is taken back")
     check(CountOf(other) - otherBefore, 1, "the other drops keep one attempt")
+
+    -- The same with the item locked in its slot, an unlock event and a trailing loot line.
+    local oldID, oldInfo, locked = C_Container.GetContainerItemID, C_Container.GetContainerItemInfo, true
+    C_Container.GetContainerItemID = function(bag, slot) return bag == 0 and slot == 1 and BOX or nil end
+    C_Container.GetContainerItemInfo = function(bag, slot)
+        return bag == 0 and slot == 1 and { itemID = BOX, isLocked = locked } or nil
+    end
+    for _, hold in ipairs({ 0.5, 3, 8 }) do
+        for _, gone in ipairs({ 0, 0.3 }) do
+            stub.Advance(60)
+            world.bagCounts[BOX], locked = 5, true
+            check(Grow(other, function()
+                Fns.ScheduleContainerOpenAttempt(BOX, 0, 1) stub.Fire("ITEM_LOCK_CHANGED", 0, 1) stub.Advance(0.3)
+                stub.Fire("CHAT_MSG_MONEY", "You loot 3 Copper") stub.Advance(1)
+                world.lootSlots, world.lootSources = { { hasItem = true, link = Link(2589) } }, {}
+                stub.Fire("LOOT_READY", true) stub.Fire("LOOT_OPENED", true, true) stub.Advance(hold)
+                stub.Fire("LOOT_CLOSED")
+                locked = false
+                stub.Fire("ITEM_LOCK_CHANGED", 0, 1) stub.Advance(gone)
+                world.bagCounts[BOX] = 4 stub.Advance(0.05)
+                Chat(2589) stub.Advance(30)
+            end), 1, ("line before a window held %.1f s, item gone %.1f s after it: one attempt"):format(hold, gone))
+        end
+    end
+    C_Container.GetContainerItemID, C_Container.GetContainerItemInfo = oldID, oldInfo
 end
 
 check(#stub.errors, 0, "no runtime errors")

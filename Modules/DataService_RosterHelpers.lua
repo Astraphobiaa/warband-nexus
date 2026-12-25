@@ -400,12 +400,15 @@ end
 --- marks the row (professionReadPartial) and OnProfessionChanged purges nothing by comparing names.
 ---@param row table character row; row.professions is the stored list
 ---@param newData table live list, completed in place
----@return table confirmedDrop [name] = true
+--- A read without any primary needs the longer gap: both professions gone is rarer than a slow client.
+---@return table confirmedDrop [name] = true; also the old name of a profession listed under another one
+--- (changed client language), which PurgeDroppedProfession renames instead of deleting
 local function MergePrimaryProfessions(row, newData, now, sessionStartedAt)
     local confirmedDrop = {}
     row.professionReadPartial = not (newData[1] and newData[2]) or nil
     local stored = type(row.professions) == "table" and row.professions or {}
-    local canJudge = (newData[1] ~= nil or newData[2] ~= nil) and now - (sessionStartedAt or now) >= 30
+    local canJudge = next(newData) ~= nil and now - (sessionStartedAt or now) >= 30
+    local dropAfter = (newData[1] or newData[2]) and 60 or 600
     for i = 1, 2 do
         if newData[i] and not ReadableText(newData[i].name) then canJudge = false end
     end
@@ -416,13 +419,19 @@ local function MergePrimaryProfessions(row, newData, now, sessionStartedAt)
         local old = stored[slot]
         local name = type(old) == "table" and ReadableText(old.name)
         if name then
-            local listed = false
+            local listed, sameName = false, false
             for i = 1, 2 do
-                if newData[i] and ReadableText(newData[i].name) and IsSameProfession(newData[i], old) then listed = true end
+                local liveName = newData[i] and ReadableText(newData[i].name)
+                if liveName and IsSameProfession(newData[i], old) then
+                    listed = true
+                    sameName = sameName or liveName == name
+                end
             end
-            if not listed then
+            if listed then
+                if not sameName then confirmedDrop[name] = true end
+            else
                 local firstSeen = tonumber(pending[name])
-                if canJudge and firstSeen and now - firstSeen >= 60 then
+                if canJudge and firstSeen and now - firstSeen >= dropAfter then
                     confirmedDrop[name] = true
                 else
                     stillPending[name] = firstSeen or canJudge and now or nil
