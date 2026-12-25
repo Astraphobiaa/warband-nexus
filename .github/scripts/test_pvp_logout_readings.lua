@@ -80,6 +80,7 @@ end
 
 -- A login or /reload: the addon starts from its files, only the saved table and the game stay.
 local function StartSession(global)
+    global.companionExportEnabled = true
     stub.Advance(60)                -- timers of the session before are over
     gone = false
     local handlers = {}             -- [event] = { [listener] = fn }

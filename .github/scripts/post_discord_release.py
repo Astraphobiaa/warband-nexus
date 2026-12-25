@@ -65,21 +65,21 @@ CONTENT_LIMIT = 2000
 ANNOUNCE_FOOTER = (
     f"{CF_PROJECT_URL}\n\n"
     f"{WAGO_PROJECT_URL}\n\n"
-    "⚠️ New version will be available in a couple minutes. ⚠️ @everyone"
+    "⚠️ New version will be available in a couple minutes. ⚠️"
 )
 
 
 def build_announcement(version: str, body: str) -> dict:
-    """Announcements-channel post: the release's changelog, then the store links and the
-    @everyone heads-up (CurseForge / Wago still process the upload for a few minutes).
+    """Announcements-channel post: the release's changelog, then the store links and a
+    heads-up (CurseForge / Wago still process the upload for a few minutes).
 
     Plain message text when it fits Discord's 2000-character limit; otherwise the changelog
-    moves into an embed and the text keeps the links + mention (an embed cannot ping).
+    moves into an embed and the text keeps the links.
     """
     title = f"**{PRODUCT_NAME} v{version.lstrip('v')}**"
     text = f"{title}\n\n{body}\n\n{ANNOUNCE_FOOTER}"
-    # Only @everyone may ping: changelog text never mentions roles or users by accident.
-    mentions = {"parse": ["everyone"]}
+    # Nothing may ping: servers that follow the channel had trouble with @everyone (2026-12-24).
+    mentions = {"parse": []}
     if len(text) <= CONTENT_LIMIT:
         return {"content": text, "allowed_mentions": mentions}
     return {
@@ -109,15 +109,10 @@ def post_webhook(url: str, payload: dict) -> None:
 
 def post_announcement(version: str, body: str) -> None:
     """Second post, to the announcements channel. Preferred route: that channel's webhook
-    (DISCORD_ANNOUNCEMENTS_WEBHOOK; a webhook may ping @everyone, no bot needed). Fallback:
+    (DISCORD_ANNOUNCEMENTS_WEBHOOK; no bot needed). Fallback:
     the release bot + DISCORD_ANNOUNCEMENTS_CHANNEL_ID. Skipped when neither is set, so the
-    release-channel post works on its own.
-
-    DISCORD_ANNOUNCE_NO_EVERYONE=1 drops the @everyone ping (manual test runs)."""
+    release-channel post works on its own."""
     payload = build_announcement(version, body)
-    if os.environ.get("DISCORD_ANNOUNCE_NO_EVERYONE", "").strip() in ("1", "true"):
-        payload["content"] = payload["content"].replace(" @everyone", "")
-        payload["allowed_mentions"] = {"parse": []}
     webhook = os.environ.get("DISCORD_ANNOUNCEMENTS_WEBHOOK", "").strip()
     if webhook:
         print(f"Posting release {version} announcement via webhook.")

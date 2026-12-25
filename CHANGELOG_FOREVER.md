@@ -1,15 +1,12 @@
-## v1.2.1 (2026-12-14)
+## v1.3.0 (2026-12-24)
 
-Performance and memory fixes for long play sessions.
+See every character's bag sizes at a glance, plus a bank scan fix.
 
-### Updated
+### Added
 
-- Windows, notifications and tab headers reuse what they already built instead of building new ones each time, so memory use stays flat over long sessions.
-- The Skills, Talents and recipe windows open faster, and the recipe list scrolls faster.
-- The Professions tab redraws faster, and less work runs during combat.
-- The Legacy tab no longer redraws once for every reward name while it loads.
+- Bank tab: new Bag Sizes page that shows each character's bags and bank bags with their sizes.
+- Settings > Easy Access: Button Size makes the Easy Access button smaller or larger.
 
 ### Fixed
 
-- Achievements you earn count right away again in Collections and in the character's achievement points.
-- Fixed a possible error in the Bank Mail tab.
+- Items in your last bank bags are now scanned and show up in the Bank tab.

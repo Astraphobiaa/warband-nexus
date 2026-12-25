@@ -51,6 +51,7 @@ end
 
 -- A login or /reload: only the saved tables stay.
 local function StartSession(global, forever)
+    global.companionExportEnabled = true
     events = {}
     addon = {
         db = { global = global, profile = {}, char = {} },
