@@ -23,7 +23,6 @@ local issecretvalue = issecretvalue
 local COSMIC_MAP_ID = 946
 local JOURNAL_INSTANCE_SCAN_MAX = 2600 -- same bound as TryCounterService_Instance
 local MAX_ENCOUNTERS = 40
-local LINK_HEX = "|cff00ff00" -- the achievement link green the source lines always used
 
 -- Client data, fixed for the session. An empty scan is not kept: the client may still be loading.
 local instancesByName, mapsByName
@@ -198,7 +197,7 @@ end
 ---Link markup for a source value, or nil when nothing can be opened for it.
 function ns.UI_SourceLinkText(ref, value)
     if not ns.UI_ResolveSourceRef(ref) then return nil end
-    return LINK_HEX .. "[" .. tostring(value) .. "]|r"
+    return ns.UI_HEX.green .. "[" .. tostring(value) .. "]|r"
 end
 
 local function OpenInstance(target)

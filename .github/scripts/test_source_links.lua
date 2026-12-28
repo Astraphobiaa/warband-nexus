@@ -42,7 +42,7 @@ end
 _G.EncounterJournal_OpenJournal = function(_, id, enc) opened[#opened + 1] = "journal " .. id .. "/" .. tostring(enc) end
 _G.GetAchievementInfo = function(id) return id, id == 230 and "Battlemaster" or "Glory" end
 
-local ns = { L = {}, UI = {} }
+local ns = { L = {}, UI = {}, UI_HEX = { green = "|cff00ff00" } }
 local WN = {
     CleanSourceText = function(_, t) return (t:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end,
     FindAchievementIDByName = function(_, n) return n == "Glory" and 2136 or nil end,
