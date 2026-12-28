@@ -158,7 +158,11 @@ local ROUTES = {
             end)
         end },
     { name = "lockout quest without loot", drop = RowDrop(RT.npcDropDB[LOCKED], LOCKED_ITEM), lock = QuestFlag, lateFind = true,
-        run = function() UNITS.target = Guid("Creature", LOCKED) QuestFlag(true) end },
+        run = function()
+            UNITS.target = Guid("Creature", LOCKED)
+            stub.Fire("PLAYER_TARGET_CHANGED")
+            QuestFlag(true)
+        end },
 }
 
 local SETTLE = 100 -- longer than every fallback (boss 10 s, quest 60 s)

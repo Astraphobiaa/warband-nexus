@@ -743,8 +743,8 @@ function ns.PlansUI_ApplyPlanDelta(planID, action)
         -- visible row for a one-badge change, which reads as a full-list flash.
         return mf.scrollChild and mf.scrollChild._plansAchBrowseState ~= nil
     end
-    if ns.UI_UpdateBrowseGridVisibleRange and ns._wnBrowseGridState and ns._wnBrowseGridState.active then
-        ns.UI_UpdateBrowseGridVisibleRange(true)
+    if ns.UI_RefreshBrowsePlannedCards and ns._wnBrowseGridState and ns._wnBrowseGridState.active then
+        ns.UI_RefreshBrowsePlannedCards()
         return true
     end
     return false

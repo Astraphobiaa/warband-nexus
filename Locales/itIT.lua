@@ -68,7 +68,7 @@ L["PLAN_GEO_ELLIPSIS"] = "…"
 L["DEBUG_MODE"] = "Registrazione debug"
 L["DEBUG_MODE_DESC"] = "Mostra messaggi di debug dettagliati in chat per la risoluzione dei problemi"
 L["DEBUG_TRYCOUNTER_LOOT"] = "Debug del bottino (contatore tentativi)"
-L["DEBUG_TRYCOUNTER_LOOT_DESC"] = "Registra solo il flusso del bottino (LOOT_OPENED, risoluzione fonte, fallback zona). I log della cache rep/valuta sono soppressi."
+L["DEBUG_TRYCOUNTER_LOOT_DESC"] = "Mostra una riga per ogni modifica del contatore dei tentativi: valore precedente e nuovo, motivo, zona. Con il debug dettagliato attivo viene registrato anche tutto il flusso del bottino."
 
 
 -- Settings - Display
@@ -657,7 +657,10 @@ L["CURRENCY_TOOLTIP_MORE_CHARACTERS"] = "+%d personaggi in più"
 -- Plans (2)
 L["REMOVE_COMPLETED_TOOLTIP"] = "Rimuovi tutti i piani completati dalla lista I miei piani. Questa azione non può essere annullata!"
 L["RECIPE_BROWSER_DESC"] = "Apri la finestra Professione in-game per sfogliare le ricette.\nL'addon scansionerà le ricette disponibili quando la finestra è aperta."
-L["SOURCE_ACHIEVEMENT_FORMAT"] = "%s |cff00ff00[%s %s]|r"
+L["SOURCE_LINK_ACHIEVEMENT"] = "Fai clic per aprire l’impresa"
+L["SOURCE_LINK_JOURNAL"] = "Fai clic per aprire la guida alle avventure"
+L["SOURCE_LINK_MAP"] = "Fai clic per aprire la mappa"
+L["SOURCE_LINK_NEXT"] = "Fai di nuovo clic per il successivo"
 L["WEEKLY_PLAN_EXISTS_DESC"] = "%s ha già un piano Grande Deposito settimanale attivo. Puoi trovarlo nella categoria 'I miei piani'."
 L["DAILY_PLAN_EXISTS_DESC"] = "%s ha già un piano missione giornaliera attivo. Puoi trovarlo nella categoria 'Compiti giornalieri'."
 L["WEEKLY_VAULT_CARD"] = "Carta Grande Deposito settimanale"
@@ -1234,24 +1237,24 @@ L["CONFIG_HIDE_PLAYED_TIME_CHAT_DESC"] = "Filtra i messaggi di tempo totale e te
 
 
 
-L["CHANGELOG_V3160"] = [=[v3.16.0 (2026-12-25)
+L["CHANGELOG_V3161"] = [=[v3.16.1 (2026-12-28)
 
-More accurate try counts and profession data, plus the last location of every character.
+No more try counts out of nowhere, and sources you can click.
 
 Added:
-- Characters tab: see the zone where each character was last seen. Hover over a name or Last Seen, or widen the window for its own column.
-- Professions tab: every column has a detailed tooltip, such as spent and unspent knowledge or which unique items are still open.
-- Try counter: about 80 more pets, toys and mounts are tracked.
+- To-Do and Collections: sources are clickable. A zone opens the map, a raid or dungeon opens the Adventure Guide, and an achievement shows its name and opens.
+- Try counter: more drops from treasures, boxes, gathering and skinning are tracked.
+- Try counter: /wn tc log lists the latest count changes with their reason.
 
 Updated:
-- Try counter: drop sources, difficulties and daily or weekly lockouts were checked again and corrected.
+- Characters tab: the last location is shown in the tooltip only.
+- Try counter: Timewalking is shown as its own difficulty, and debug messages are much shorter.
 
 Fixed:
-- Try counter: each kill, chest or container counts once, and counting stops when the item drops. Bosses with several collectibles count all of them.
-- Try counter: kills now count in Ulduar Normal and Timewalking, Firelands Timewalking and Dragon Soul Raid Finder.
-- Professions tab: the Knowledge, Uniques and First Craft columns show the correct numbers.
-- Gear tab: Season 1 items are no longer mistaken for Season 2 items, and upgrade gold and recraft costs are correct.
-- Currency: amounts of offline characters stay correct after Warband transfers, and a currency earned for the first time shows up at once.
+- Try counter: counts no longer rise by themselves after changing zones, logging in or a daily reset. Counts that are already too high can be corrected by hand.
+- Try counter: opening many boxes in a row counts each box once.
+- To-Do: clicking a title card no longer causes an error.
+- To-Do: cards no longer shift or swap when you add one after scrolling, and source lines are aligned.
 
 CurseForge: Warband Nexus]=]
 L["CHANGELOG_FOREVER_V130"] = [=[v1.3.0 (2026-12-24)

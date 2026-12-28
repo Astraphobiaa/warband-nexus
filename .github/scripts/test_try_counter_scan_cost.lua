@@ -54,6 +54,7 @@ local NPC, QUEST = 200600, 73117
 local tcType, key = Fns.GetTryCountTypeAndKey(RT.npcDropDB[NPC][1])
 local before = WN:GetTryCount(tcType, key) or 0
 stub.Advance(300)
+Fns.NoteLockoutTarget(("Creature-0-0-0-0-%d-%012d"):format(NPC, 1)) -- the player was at the rare
 stub.SetQuestCompleted(QUEST, true)
 for _ = 1, 100 do stub.Fire("QUEST_LOG_UPDATE") stub.Advance(1) end
 check((WN:GetTryCount(tcType, key) or 0) - before == 1, "a flag that flips inside a stream still counts the kill",

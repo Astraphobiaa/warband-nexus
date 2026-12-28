@@ -33,6 +33,7 @@ end
 
 stub.Reset()
 local ok, err = pcall(WN.RunTryCounterSelfTest, WN)
+if ok then ok, err = pcall(WN.RunTryCounterSylvanasSelfTest, WN) end -- the second half of /wn tc test
 stub.Advance(30)   -- let any probe-scheduled timers finish
 
 if not ok then

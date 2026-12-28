@@ -20,6 +20,7 @@ local IsInInstance = IsInInstance
 local InCombatLockdown = InCombatLockdown
 local GetStatistic = GetStatistic
 local GetTime = GetTime
+local math = math
 local debugprofilestop = debugprofilestop
 local C_Timer = C_Timer
 local wipe = wipe
@@ -69,74 +70,6 @@ local function StatisticsReadNone(statIds)
     return true
 end
 
-function Fns.WriteStatisticSnapshotIfReadable(charSnapshot, tryKey, thisCharTotal, hadReadable, drop)
-    if not charSnapshot or not tryKey or not hadReadable then return end
-    if charSnapshot[tryKey] ~= nil and drop and RT.lootOwnedStatItems[drop.itemID] then return end
-    charSnapshot[tryKey] = thisCharTotal
-end
-
-function Fns.SumStatisticSnapshotsGlobal(snapshots, tryKey)
-    if not snapshots or not tryKey then return 0 end
-    local globalTotal = 0
-    for _, snap in pairs(snapshots) do
-        local charVal = snap[tryKey]
-        if charVal and charVal > 0 then
-            globalTotal = globalTotal + charVal
-        end
-    end
-    return globalTotal
-end
-
----Instance boss kill whose statistic has not been counted yet and that can yield this drop.
-local function PendingInstanceKillFor(drop)
-    for npcID, entry in pairs(RT.pendingRuntimeStatNpcIds) do
-        if entry.inInstance then
-            local drops = RT.npcDropDB[npcID]
-            for i = 1, #(drops or {}) do
-                local d = drops[i]
-                if d.itemID == drop.itemID then return entry end
-                for j = 1, #(d.questStarters or {}) do
-                    if d.questStarters[j].itemID == drop.itemID then return entry end
-                end
-            end
-        end
-    end
-    return nil
-end
-
----A loot lane counted this drop itself (a boss chest without the boss's statistic) before the statistic
----rose: that rise must not count the kill again.
-function Fns.NoteManualCountForPendingKill(drop)
-    local entry = next(RT.pendingRuntimeStatNpcIds) and PendingInstanceKillFor(drop)
-    if not entry then return end
-    entry.countedItems = entry.countedItems or {}
-    entry.countedItems[drop.itemID] = true
-end
-
----How far the statistic rose since it was last stored, when a boss kill explains it. A seed after login
----or after new statistic ids were added has no such kill and only ever raises the count to the total.
-local function KillDelta(prev, total, tcType, tryKey, drop)
-    if not drop or not prev or total <= prev or RT.lootOwnedStatItems[drop.itemID] then return 0 end
-    local entry = PendingInstanceKillFor(drop)
-    if not entry or (entry.countedItems and entry.countedItems[drop.itemID]) then return 0 end
-    -- Found in this kill: the counter was reset or frozen by the find.
-    if Fns.IsDropObtainedThisKill(tcType, tryKey, drop) then return 0 end
-    return total - prev
-end
-
----Store one readable statistic total and count what it says. Every statistic lane goes through here, so
----a kill is counted by whichever lane reads it first and only once.
----@return boolean raised
-function Fns.ApplyStatisticReading(charSnapshot, snapshots, tcType, tryKey, total, hadReadable, drop)
-    local killDelta = hadReadable and KillDelta(charSnapshot[tryKey], total, tcType, tryKey, drop) or 0
-    Fns.WriteStatisticSnapshotIfReadable(charSnapshot, tryKey, total, hadReadable, drop)
-    local changed = Fns.ApplyTryCountFromStatisticTotals(tcType, tryKey,
-        Fns.SumStatisticSnapshotsGlobal(snapshots, tryKey), hadReadable, drop, killDelta)
-    -- The boss chest must not add its own miss for the kill counted here.
-    if changed and killDelta > 0 then Fns.MarkDropReseeded(tcType, tryKey) end
-    return changed
-end
-
 ---@param drop table|nil when given, a collected one-time drop is left alone (see below)
 ---@param killDelta number|nil attempts of a boss kill that the statistic just reported. The stored count
 ---can be above the statistics WN knows (Rarity import, manual entry, alts not logged in yet), so these
@@ -156,17 +89,19 @@ function Fns.ApplyTryCountFromStatisticTotals(tcType, tryKey, globalTotal, hadRe
     local currentCount = WN:GetTryCount(tcType, tryKey) or 0
     killDelta = killDelta or 0
     if WN.IsRepeatableCollectible and WN:IsRepeatableCollectible(tcType, tryKey) then
-        if killDelta > 0 then WN:SetTryCount(tcType, tryKey, currentCount + killDelta) end
+        if killDelta > 0 then WN:SetTryCount(tcType, tryKey, currentCount + killDelta, "Statistics") end
         return killDelta > 0
     end
     -- Never down for a statistic that misses a difficulty or a source: the live count is the only record of those.
-    local syncDown = not (drop and (RT.lootOwnedStatItems[drop.itemID] or RT.liveSourceItems[drop.itemID]
+    local predates = drop and ns.CollectibleSourceDB_KillsPredateDrop[drop.itemID]
+    if predates then globalTotal = 0 end -- only new kills count (killDelta)
+    local syncDown = not (drop and (predates or RT.lootOwnedStatItems[drop.itemID] or RT.liveSourceItems[drop.itemID]
             or Fns.IsStatisticBlind(drop)))
         and WN.db.profile.notifications
         and WN.db.profile.notifications.syncTryCountDownToStatistics == true
     local newCount = syncDown and globalTotal or math.max(globalTotal, currentCount + killDelta)
     if newCount == currentCount then return false end
-    WN:SetTryCount(tcType, tryKey, newCount)
+    WN:SetTryCount(tcType, tryKey, newCount, "Statistics")
     return true
 end
 
@@ -357,9 +292,9 @@ function Fns.ReseedStatisticsForDrops(drops)
                                 local mountKey1 = Fns.ResolveCollectibleID(qs)
                                 local mountKey2 = qs.itemID
                                 local mk = mountKey1 or mountKey2
-                                WarbandNexus:SetTryCount("mount", mk, math.max(newCount, WarbandNexus:GetTryCount("mount", mk) or 0))
+                                WarbandNexus:SetTryCount("mount", mk, math.max(newCount, WarbandNexus:GetTryCount("mount", mk) or 0), "Statistics")
                                 if mountKey1 and mountKey1 ~= mountKey2 then
-                                    WarbandNexus:SetTryCount("mount", mountKey2, math.max(newCount, WarbandNexus:GetTryCount("mount", mountKey2) or 0))
+                                    WarbandNexus:SetTryCount("mount", mountKey2, math.max(newCount, WarbandNexus:GetTryCount("mount", mountKey2) or 0), "Statistics")
                                 end
                                 Fns.RegisterQuestStarterMountKey(mk, drop.itemID)
                                 if mountKey1 and mountKey1 ~= mountKey2 then
@@ -451,6 +386,7 @@ function Fns.SeedFromStatistics(opts)
     if not snapshots[charKey] then
         snapshots[charKey] = {}
     end
+    Fns.DropTransferredSnapshot(charKey, snapshots)
     local charSnapshot = snapshots[charKey]
 
     -- Merged buckets: one seed per (type, tryKey) with union of all difficulty/NPC statistic columns.
@@ -518,7 +454,11 @@ function Fns.SeedFromStatistics(opts)
                 local thisCharTotal, hadReadable = Fns.SumStatisticTotalsFromIds(b.statIds)
                 if hadReadable then anyReadable = true end
                 if not hadReadable and charSnapshot[b.tryKey] == nil and StatisticsReadNone(b.statIds) then
-                    neverKilled[#neverKilled + 1] = b.tryKey
+                    if RT.lootOwnedStatItems[b.drops[1].itemID] then
+                        neverKilled[#neverKilled + 1] = b.tryKey -- seeds once: a wrong 0 would stay
+                    else
+                        charSnapshot[b.tryKey] = 0
+                    end
                 end
                 for di = 1, #b.drops do
                     ProcessBatchDrop(b.drops[di], thisCharTotal, hadReadable)
@@ -632,12 +572,18 @@ function Fns.PurgeStaleRuntimeStatReseedNpcs()
     end
 end
 
-function Fns.MarkNpcForRuntimeStatReseed(npcID, difficultyID)
+---@param hidden boolean|nil kill or wipe unknown: it must not add to the kills that already wait
+function Fns.MarkNpcForRuntimeStatReseed(npcID, difficultyID, hidden)
     npcID = tonumber(npcID)
     if not npcID then return end
     if issecretvalue and issecretvalue(difficultyID) then difficultyID = nil end
+    local waiting = RT.pendingRuntimeStatNpcIds[npcID]
+    local kills = waiting and waiting.inInstance and waiting.kills or 0
     RT.pendingRuntimeStatNpcIds[npcID] = {
         at = GetTime(),
+        kills = hidden and math.max(kills, 1) or (waiting and waiting.hidden and kills or kills + 1),
+        hidden = hidden,
+        repeated = Fns.IsRepeatPullOf(npcID),
         difficultyID = difficultyID,
         inInstance = Fns.IsRaidOrDungeonInstance(),
     }
@@ -790,11 +736,12 @@ function Fns.RequestTryCounterStatisticsIncrementalRefresh()
     if not next(RT.pendingRuntimeStatNpcIds) then return end
     RT.statState.statIncrementalDebounceSerial = RT.statState.statIncrementalDebounceSerial + 1
     local token = RT.statState.statIncrementalDebounceSerial
-    C_Timer.After(RT.STAT_INCREMENTAL_DEBOUNCE_SEC, function()
+    -- Inside the pause the read waits for its end: no other event may follow a late statistic.
+    local pause = RT.statState.lastStatIncrementalReseedAt + RT.STAT_INCREMENTAL_MIN_INTERVAL_SEC - GetTime()
+    C_Timer.After(math.max(RT.STAT_INCREMENTAL_DEBOUNCE_SEC, pause), function()
         if token ~= RT.statState.statIncrementalDebounceSerial then return end
         if not (Fns.IsTryCounterReady and Fns.IsTryCounterReady()) or not Fns.EnsureDB() then return end
         local now = GetTime()
-        if (now - RT.statState.lastStatIncrementalReseedAt) < RT.STAT_INCREMENTAL_MIN_INTERVAL_SEC then return end
         RT.statState.lastStatIncrementalReseedAt = now
         Fns.ReseedStatisticsForPendingRuntimeNpcs()
         Fns.ScheduleDeferredRarityMountMaxSync(2)

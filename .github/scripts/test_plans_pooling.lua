@@ -406,8 +406,34 @@ ns.UI_UpdateBrowseGridVisibleRange(false)
 assert_eq(renders, 8, "scrolling four rows binds only the four entering rows")
 CheckWindow("after four-row scroll")
 renders = 0
+local slotBefore, moved = {}, 0
+for k, card in ipairs(ns._wnBrowseRowPool) do slotBefore[k] = card._boundItem end
 ns.UI_UpdateBrowseGridVisibleRange(true)
-assert_eq(renders, 16, "forced pass (planned-state flip) rebinds every visible card")
+assert_eq(renders, 16, "forced pass (new results) rebinds every visible card")
+for k, card in ipairs(ns._wnBrowseRowPool) do if card._boundItem ~= slotBefore[k] then moved = moved + 1 end end
+assert_eq(moved, 0, "forced pass after a scroll keeps every card at its own place")
+
+-- Adding a plan after a scroll repainted (and swapped) every visible card: the texts jumped (2026-12-28).
+local planned = {}
+WN.IsMountPlanned = function(_, id) return planned[id] == true end
+local touched = {}
+WN.RenderPlansBrowseUnifiedRow = function(_, _, card, item)
+    touched[#touched + 1] = item.id
+    card._browsePaintedPlanned = WN:IsMountPlanned(item.id)
+    return card
+end
+for _, card in ipairs(ns._wnBrowseRowPool) do
+    card._browseCtx = { item = card._boundItem, category = "mount" }
+    card._browsePaintedPlanned = false
+end
+planned[results[11].id] = true
+ns.UI_RefreshBrowsePlannedCards()
+assert_eq(table.concat(touched, ","), "11", "adding a plan repaints only its own card")
+ns.UI_RefreshBrowsePlannedCards()
+assert_eq(#touched, 1, "and only once")
+planned[results[11].id] = nil
+ns.UI_RefreshBrowsePlannedCards()
+assert_eq(#touched, 2, "removing it repaints the card again")
 
 print("Phase 5: A card rebind reuses its tables and one header handler")
 WN.RenderPlansBrowseUnifiedRow = realRender
@@ -443,6 +469,17 @@ assert_eq(handler ~= nil and handler == handler1 and handler == (card2 and card2
     "one shared header click handler for every card")
 if handler then handler(card.headerFrame, "RightButton") end
 assert_eq(popups[#popups], "mount:2:Beta Mount", "right-click opens the try popup of the item bound now")
+
+-- Left-click on a title card called WarbandNexus:ShowTab, which never existed (Lua error, 2026-12-28).
+local journal = {}
+ns.UI_OpenAchievementInJournal = function(achID) journal[#journal + 1] = achID end
+local title = { id = 260, name = "Architect", sourceAchievement = 9094 }
+local titleCard = WN:RenderPlansBrowseUnifiedRow(host, nil, title, "title", 3, 200, 80, nil, {}, tryTypes)
+local titleClick = titleCard.headerFrame._scripts.OnMouseDown
+titleClick(titleCard.headerFrame, "RightButton")
+assert_eq(#journal, 0, "right-click on a title card opens nothing")
+titleClick(titleCard.headerFrame, "LeftButton")
+assert_eq(journal[1], 9094, "left-click on a title card opens its source achievement")
 
 assert_eq(#stub.errors, 0, "no errors raised inside stubbed timers/handlers")
 

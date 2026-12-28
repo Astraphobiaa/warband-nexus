@@ -68,7 +68,7 @@ L["PLAN_GEO_ELLIPSIS"] = "…"
 L["DEBUG_MODE"] = "除錯日誌"
 L["DEBUG_MODE_DESC"] = "在聊天框輸出詳細除錯訊息以便排查問題"
 L["DEBUG_TRYCOUNTER_LOOT"] = "嘗試計數戰利品除錯"
-L["DEBUG_TRYCOUNTER_LOOT_DESC"] = "僅記錄戰利品流程（LOOT_OPENED、來源解析、區域回退）。聲望/貨幣快取日誌已抑制。"
+L["DEBUG_TRYCOUNTER_LOOT_DESC"] = "每次嘗試次數變化時輸出一行：舊值與新值、原因、區域。開啟詳細除錯後還會記錄完整的戰利品流程。"
 
 
 -- Settings - Display
@@ -656,7 +656,10 @@ L["CURRENCY_TOOLTIP_MORE_CHARACTERS"] = "還有 %d 個角色"
 -- Plans (2)
 L["REMOVE_COMPLETED_TOOLTIP"] = "從「待辦清單」移除所有已完成待辦。這會刪除已完成的自訂待辦，並從待辦中移除已完成的坐騎/寵物/玩具。此操作無法復原！"
 L["RECIPE_BROWSER_DESC"] = "在遊戲中開啟專業視窗瀏覽配方。\n視窗開啟時插件將掃描可用配方。"
-L["SOURCE_ACHIEVEMENT_FORMAT"] = "%s |cff00ff00[%s %s]|r"
+L["SOURCE_LINK_ACHIEVEMENT"] = "點擊開啟成就"
+L["SOURCE_LINK_JOURNAL"] = "點擊開啟冒險指南"
+L["SOURCE_LINK_MAP"] = "點擊開啟地圖"
+L["SOURCE_LINK_NEXT"] = "再次點擊開啟下一個"
 L["WEEKLY_PLAN_EXISTS_DESC"] = "%s 已有活躍的宏偉寶庫計畫。可在「待辦清單」分類中找到。"
 L["DAILY_PLAN_EXISTS_DESC"] = "%s 已有活躍的每週任務計畫。可在「每週進度」分類中找到。"
 L["WEEKLY_VAULT_CARD"] = "宏偉寶庫"
@@ -1218,24 +1221,24 @@ L["CONFIG_HIDE_PLAYED_TIME_CHAT_DESC"] = "過濾「總遊戲時間」與「本�
 
 
 
-L["CHANGELOG_V3160"] = [=[v3.16.0 (2026-12-25)
+L["CHANGELOG_V3161"] = [=[v3.16.1 (2026-12-28)
 
-More accurate try counts and profession data, plus the last location of every character.
+No more try counts out of nowhere, and sources you can click.
 
 Added:
-- Characters tab: see the zone where each character was last seen. Hover over a name or Last Seen, or widen the window for its own column.
-- Professions tab: every column has a detailed tooltip, such as spent and unspent knowledge or which unique items are still open.
-- Try counter: about 80 more pets, toys and mounts are tracked.
+- To-Do and Collections: sources are clickable. A zone opens the map, a raid or dungeon opens the Adventure Guide, and an achievement shows its name and opens.
+- Try counter: more drops from treasures, boxes, gathering and skinning are tracked.
+- Try counter: /wn tc log lists the latest count changes with their reason.
 
 Updated:
-- Try counter: drop sources, difficulties and daily or weekly lockouts were checked again and corrected.
+- Characters tab: the last location is shown in the tooltip only.
+- Try counter: Timewalking is shown as its own difficulty, and debug messages are much shorter.
 
 Fixed:
-- Try counter: each kill, chest or container counts once, and counting stops when the item drops. Bosses with several collectibles count all of them.
-- Try counter: kills now count in Ulduar Normal and Timewalking, Firelands Timewalking and Dragon Soul Raid Finder.
-- Professions tab: the Knowledge, Uniques and First Craft columns show the correct numbers.
-- Gear tab: Season 1 items are no longer mistaken for Season 2 items, and upgrade gold and recraft costs are correct.
-- Currency: amounts of offline characters stay correct after Warband transfers, and a currency earned for the first time shows up at once.
+- Try counter: counts no longer rise by themselves after changing zones, logging in or a daily reset. Counts that are already too high can be corrected by hand.
+- Try counter: opening many boxes in a row counts each box once.
+- To-Do: clicking a title card no longer causes an error.
+- To-Do: cards no longer shift or swap when you add one after scrolling, and source lines are aligned.
 
 CurseForge: Warband Nexus]=]
 L["CHANGELOG_FOREVER_V130"] = [=[v1.3.0 (2026-12-24)

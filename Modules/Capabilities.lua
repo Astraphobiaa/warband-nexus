@@ -252,6 +252,9 @@ function M:Resolve(force)
     caps.classicTalentTree = false
     caps.trainedSpells = false
     caps.realmTypeTag = false
+    -- Work in progress (2026-12-28): hides the Retail Legacy tab, its setting, launcher entry and info page, and
+    -- stops its scan. Delete this line to bring all of it back.
+    caps.pastExpansions = false
     if forever then
         local ok = pcall(ResolveForever)
         if not ok then

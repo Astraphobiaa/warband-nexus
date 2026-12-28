@@ -44,6 +44,17 @@ local function Encounter(encounterID, npcIDs)
     rows[#rows + 1] = { sourceType = "encounter", encounterID = encounterID, npcIDs = npcIDs }
 end
 
+-- Pets added to raids years after the raids (7.1 Ulduar and Icecrown, 7.3 Cataclysm): the lifetime kill
+-- statistic holds kills that could not drop them, so it never sets their count. Source: Rarity
+-- doNotUpdateToHighestStat, checked 2026-12-27. Rarity lacks the last four: Stormforged Rune (7.1 Ulduar) and
+-- Celestial Gift, Azure Cloud Serpent Egg, Spirit of the Spring (8.x Pandaria raids), dated on warcraft.wiki.gg.
+ns.CollectibleSourceDB_KillsPredateDrop = {
+    [142090] = true, [142091] = true, [142092] = true, [142093] = true, [142095] = true, [142098] = true,
+    [142099] = true, [152966] = true, [152967] = true, [152968] = true, [152969] = true, [152970] = true,
+    [152972] = true, [152973] = true, [152974] = true, [152979] = true, [152980] = true, [152981] = true,
+    [142088] = true, [167049] = true, [167051] = true, [167052] = true,
+}
+
 -- Classic / Wrath
 Encounter(272, { 9736 })    -- Quartermaster Zigris
 Npc({ 9736 }, { Pet(12264, "Worg Carrier", 89, 0.81) })
@@ -81,7 +92,7 @@ Boss({ 53879 }, { 6165, 6166 }, { Pet(152980, "Elementium Back Plate", 2091, 0.1
 Boss({ 56173 }, { 6167, 6168 }, { Pet(152981, "Severed Tentacle", 2092, 0.1) })           -- Madness of Deathwing
 
 -- Pandaria
-Npc({ 59369 }, { Toy(88566, "Krastinov's Bag of Horrors", 0.91) }, { dropDifficulty = "Heroic" })
+Npc({ 59369 }, { Toy(88566, "Krastinov's Bag of Horrors", 0.91) }, { dropDifficulty = "Heroic/Timewalking" })  -- Timewalking: AllTheThings
 Boss({ 60410 }, { 6797, 6798, 6987, 7923, 7924 }, { Pet(167049, "Celestial Gift", 2581, 0.25) })  -- Elegon
 Encounter(1505, { 62442 })  -- Tsulong
 Boss({ 62442 }, { 6815, 6816, 6998, 7967, 7968 }, { Pet(167051, "Azure Cloud Serpent Egg", 2583, 0.33) })

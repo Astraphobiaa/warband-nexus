@@ -8,14 +8,13 @@
       - KEYSTONE_RATING_BOOST / CASCADE_SAVINGS_BANNER had swapped specifiers in several locales.
       - Every locale defined ~112 keys twice (the later definition silently won).
       - PvEUI_VaultGrid passed VAULT_DEAD_RUN_DESC ("... 0% vault ...") to string.format as the
-        format string, and PlansTrackerWindow passed two args to the three-%s
-        SOURCE_ACHIEVEMENT_FORMAT: both errored at runtime.
+        format string: it errored at runtime.
 
     Checks:
       1. no L["KEY"] assignment appears twice in one locale file;
       2. for every key whose enUS value has format specifiers, every locale has the same
          specifier sequence (a locale missing the key falls back to enUS and is fine);
-      3. the two call sites above stay fixed.
+      3. the call site above stays fixed.
 ]]
 
 local ROOT = os.getenv("WN_ROOT") or "."
@@ -93,15 +92,9 @@ for _, loc in ipairs(locales) do
 end
 check(mismatches == 0, "all locales match enUS format specifiers")
 
--- 3. The two runtime call sites.
+-- 3. The runtime call site.
 local grid = ReadFile("Modules/UI/PvEUI_VaultGrid.lua")
 check(not grid:find('string.format("|cffaaaaaa" .. floorDesc', 1, true), "VAULT_DEAD_RUN_DESC is not used as a format string")
-local tracker = ReadFile("Modules/UI/PlansTrackerWindow.lua")
-local call = tracker:match("format%(srcFmt,([^\n]+)%)")
-local _, commas = (call or ""):gsub(",", "")
-check(call ~= nil and commas == 2, "SOURCE_ACHIEVEMENT_FORMAT gets three arguments")
-local srcFmt = base["SOURCE_ACHIEVEMENT_FORMAT"]
-check(pcall(string.format, srcFmt, "Source:", "Achievement", "123"), "SOURCE_ACHIEVEMENT_FORMAT formats with three arguments")
 check(pcall(string.format, LoadLocale("koKR")["VAULT_BASED_ON_FORMAT"], 8, "+10"), "koKR VAULT_BASED_ON_FORMAT formats with (number, text)")
 
 print(string.format("\nTotal Checks: %d | Failures: %d", passed + failed, failed))

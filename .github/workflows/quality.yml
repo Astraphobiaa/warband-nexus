@@ -102,6 +102,12 @@ jobs:
             lua5.1 .github/scripts/test_try_counter_per_drop_gates.lua
             lua5.1 .github/scripts/test_try_counter_data_migration.lua
             lua5.1 .github/scripts/test_try_counter_lockout.lua
+            lua5.1 .github/scripts/test_try_counter_audit_2026_12.lua
+            lua5.1 .github/scripts/test_try_counter_repeats.lua
+            lua5.1 .github/scripts/test_try_counter_treasures.lua
+            lua5.1 .github/scripts/test_try_count_log.lua
+            lua5.1 .github/scripts/test_source_links.lua
+            lua5.1 .github/scripts/test_try_counter_difficulty_types.lua
             lua5.1 .github/scripts/test_try_counter_obtained.lua
             lua5.1 .github/scripts/test_try_counter_lanes.lua
             lua5.1 .github/scripts/test_try_counter_route_matrix.lua

@@ -2,7 +2,7 @@
 ## Title: Warband Nexus
 ## Notes: Modern Warband bank management and cross-character inventory tracking
 ## Author: WarbandNexus Team
-## Version: 3.16.0
+## Version: 3.16.1
 ## IconTexture: Interface\AddOns\WarbandNexus\Media\icon.tga
 ## SavedVariables: WarbandNexusDB, WarbandNexusCompanionDB
 ## OptionalDeps: Ace3, LibSharedMedia-3.0, Rarity, Blizzard_Collections, Blizzard_AchievementUI
@@ -152,6 +152,7 @@ Modules\CollectibleSourceDB_Backfill.lua
 Modules\CollectibleSourceDB_Lockouts.lua
 Modules\CollectibleSourceDB_Verified.lua
 Modules\CollectibleSourceDB_Bosses.lua
+Modules\CollectibleSourceDB_Treasures.lua
 Modules\CollectibleSourceDB_Merge.lua
 Modules\CollectibleSourceDB.lua
 Modules\CollectibleFactionDB.lua
@@ -161,10 +162,13 @@ Modules\TryCounterService_Process.lua
 Modules\TryCounterService.lua
 Modules\TryCounterService_Eligibility.lua
 Modules\TryCounterService_Debug.lua
+Modules\TryCounterService_CountLog.lua
 Modules\TryCounterService_Import.lua
 Modules\TryCounterService_LootSession.lua
+Modules\TryCounterService_Gathering.lua
 Modules\TryCounterService_Containers.lua
 Modules\TryCounterService_Outcomes.lua
+Modules\TryCounterService_LockoutTargets.lua
 Modules\TryCounterService_Lockout.lua
 Modules\TryCounterService_Difficulty.lua
 Modules\TryCounterService_Instance.lua
@@ -172,6 +176,7 @@ Modules\TryCounterService_TrackDB.lua
 Modules\TryCounterService_LootSources.lua
 Modules\TryCounterService_Loot.lua
 Modules\TryCounterService_Stats.lua
+Modules\TryCounterService_StatSnapshots.lua
 Modules\TryCounterService_KillRecord.lua
 Modules\TryCounterService_JournalScan.lua
 Modules\TryCounterService_Handlers.lua
@@ -240,6 +245,7 @@ Modules\UI\SectionPool.lua
 Modules\UI\WindowFactory.lua
 Modules\UI\SearchBoxComponent.lua
 Modules\UI\CardLayoutManager.lua
+Modules\UI\SourceLinks.lua
 Modules\UI\ExpandableRowFactory.lua
 Modules\UI\SearchResultsRenderer.lua
 Modules\UI\VirtualListModule.lua

@@ -2270,10 +2270,10 @@ ns.CollectibleSourceDB_BackfillSources = {
     { sourceType = "npc", npcID = 170418, drops = { { type = "toy", itemID = 187075, name = "Box of Rattling Chains" } } },
     { sourceType = "npc", npcID = 171422, drops = { { type = "toy", itemID = 187075, name = "Box of Rattling Chains" } } },
     -- Toys/TheBurningCrusade.lua
-    { sourceType = "npc", npcID = 24560, drops = { { type = "toy", itemID = 35275, name = "Orb of the Sin'dorei" } }, dropDifficulty = "Heroic" },
-    { sourceType = "npc", npcID = 24664, drops = { { type = "toy", itemID = 35275, name = "Orb of the Sin'dorei" } }, dropDifficulty = "Heroic" },
-    { sourceType = "npc", npcID = 24723, drops = { { type = "toy", itemID = 35275, name = "Orb of the Sin'dorei" } }, dropDifficulty = "Heroic" },
-    { sourceType = "npc", npcID = 24744, drops = { { type = "toy", itemID = 35275, name = "Orb of the Sin'dorei" } }, dropDifficulty = "Heroic" },
+    { sourceType = "npc", npcID = 24560, drops = { { type = "toy", itemID = 35275, name = "Orb of the Sin'dorei" } }, dropDifficulty = "Heroic/Timewalking" },
+    { sourceType = "npc", npcID = 24664, drops = { { type = "toy", itemID = 35275, name = "Orb of the Sin'dorei" } }, dropDifficulty = "Heroic/Timewalking" },
+    { sourceType = "npc", npcID = 24723, drops = { { type = "toy", itemID = 35275, name = "Orb of the Sin'dorei" } }, dropDifficulty = "Heroic/Timewalking" },
+    { sourceType = "npc", npcID = 24744, drops = { { type = "toy", itemID = 35275, name = "Orb of the Sin'dorei" } }, dropDifficulty = "Heroic/Timewalking" },
     { sourceType = "npc", npcID = 21838, drops = { { type = "toy", itemID = 32782, name = "Time-Lost Figurine" } } },
     -- Toys/TheWarWithin.lua
     { sourceType = "npc", npcID = 227550, drops = { { type = "toy", itemID = 235017, name = "Glittering Vault Shard" } } },

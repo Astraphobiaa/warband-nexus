@@ -34,6 +34,9 @@ function ns.UI_PlansSyncTitleRightInset(row, fromRight)
     -- Unified To-Do header: title is chained after icon/type; only shrink the right edge for actions.
     if data and data.todoUnifiedHeader then
         row._todoSummaryRightInset = fromRight
+        -- A pooled card keeps the points / tries text of an earlier item hidden: only shown ones take room.
+        local pointsText = row.pointsSubText and row.pointsSubText:IsShown() and row.pointsSubText or nil
+        local metaText = row.metaRightText and row.metaRightText:IsShown() and row.metaRightText or nil
         titleText:ClearAllPoints()
         local titleGap = row._todoTitleGap or 6
         local titleAnchor = row._todoTitleAnchor or row.typeBadge or row.iconFrame
@@ -44,7 +47,7 @@ function ns.UI_PlansSyncTitleRightInset(row, fromRight)
                 titleText:SetPoint("LEFT", row.headerFrame, "LEFT", row._todoIconLeft or 40, 0)
             end
             titleText:SetPoint("TOP", row.iconFrame, "TOP", 0, 0)
-            if not row.pointsSubText then
+            if not pointsText then
                 titleText:SetPoint("BOTTOM", row.iconFrame, "BOTTOM", 0, 0)
             end
             titleText:SetJustifyV("MIDDLE")
@@ -63,15 +66,15 @@ function ns.UI_PlansSyncTitleRightInset(row, fromRight)
         else
             titleText:SetPoint("LEFT", row.headerFrame, "LEFT", row._todoIconLeft or 40, 0)
         end
-        if row.metaRightText then
-            titleText:SetPoint("RIGHT", row.metaRightText, "LEFT", -titleGap, 0)
+        if metaText then
+            titleText:SetPoint("RIGHT", metaText, "LEFT", -titleGap, 0)
         else
             titleText:SetPoint("RIGHT", row.headerFrame, "RIGHT", -fromRight, 0)
         end
-        if row.pointsSubText then
-            row.pointsSubText:ClearAllPoints()
-            row.pointsSubText:SetPoint("TOPLEFT", titleText, "BOTTOMLEFT", 0, -2)
-            row.pointsSubText:SetPoint("RIGHT", titleText, "RIGHT", 0, 0)
+        if pointsText then
+            pointsText:ClearAllPoints()
+            pointsText:SetPoint("TOPLEFT", titleText, "BOTTOMLEFT", 0, -2)
+            pointsText:SetPoint("RIGHT", titleText, "RIGHT", 0, 0)
             if row.iconFrame and row._todoMetaRowCentered then
                 titleText:SetPoint("TOP", row.iconFrame, "TOP", 0, 0)
                 titleText:SetJustifyV("TOP")
@@ -79,11 +82,13 @@ function ns.UI_PlansSyncTitleRightInset(row, fromRight)
         end
         local summaryAnchor = row._todoSummaryAnchor or row.iconFrame
         local summaryRight = row._todoSummaryRightInset or fromRight
-        local nLines = row.summaryTexts and #row.summaryTexts or (row.summaryText and 1 or 0)
+        -- Pooled cards keep hidden lines of earlier items: count and place only the lines in use, or one
+        -- line sits at the height of two (2026-12-28).
+        local nLines = row._todoSummaryCount or (row.summaryTexts and #row.summaryTexts) or (row.summaryText and 1 or 0)
         local layout = ns.UI_PlansTodoSummaryLayout and ns.UI_PlansTodoSummaryLayout(
             row.headerFrame and row.headerFrame:GetHeight(),
             nLines,
-            row.pointsSubText ~= nil
+            pointsText ~= nil
         )
         local function anchorSummaryLine(fs, slotIndex)
             fs:ClearAllPoints()
@@ -99,7 +104,7 @@ function ns.UI_PlansSyncTitleRightInset(row, fromRight)
             fs:SetPoint("RIGHT", row.headerFrame, "RIGHT", -summaryRight, 0)
         end
         if row.summaryTexts then
-            for si = 1, #row.summaryTexts do
+            for si = 1, math.min(nLines, #row.summaryTexts) do
                 local st = row.summaryTexts[si]
                 if st then
                     anchorSummaryLine(st, si - 1)
@@ -108,11 +113,11 @@ function ns.UI_PlansSyncTitleRightInset(row, fromRight)
         elseif row.summaryText then
             anchorSummaryLine(row.summaryText, 0)
         end
-        if row.metaRightText then
-            row.metaRightText:ClearAllPoints()
-            row.metaRightText:SetPoint("RIGHT", row.headerFrame, "RIGHT", -fromRight, 0)
+        if metaText then
+            metaText:ClearAllPoints()
+            metaText:SetPoint("RIGHT", row.headerFrame, "RIGHT", -fromRight, 0)
             if row.iconFrame then
-                row.metaRightText:SetPoint("CENTER", row.iconFrame, "CENTER", 0, 0)
+                metaText:SetPoint("CENTER", row.iconFrame, "CENTER", 0, 0)
             end
         end
         if row._todoActionControls then

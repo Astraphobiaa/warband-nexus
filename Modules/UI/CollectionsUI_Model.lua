@@ -1332,6 +1332,7 @@ function M.CreateModelViewer(parent, width, height)
     local function ClearSourceLines(firstIndex)
         for i = firstIndex, #panel.sourceLines do
             panel.sourceLines[i]:SetText("")
+            ns.UI_SetSourceLink(panel.sourceLines[i], nil)
             panel.sourceLines[i]:Hide()
         end
     end
@@ -1341,6 +1342,7 @@ function M.CreateModelViewer(parent, width, height)
         sourceToken = sourceToken + 1
         local token = sourceToken
         local lines, pendingItems = SD.BuildSourceLines(rawSource, goldHex, whiteHex)
+        local refs = ns.UI_LinkSourceLines(lines)
         local lastAnchor, lastPoint, lastY = sourceContainer, "TOPLEFT", 0
         for i = 1, #lines do
             local lineFs = panel.sourceLines[i]
@@ -1356,6 +1358,7 @@ function M.CreateModelViewer(parent, width, height)
             lineFs:SetPoint("TOPLEFT", lastAnchor, lastPoint, 0, lastY)
             lineFs:SetPoint("TOPRIGHT", sourceContainer, "TOPRIGHT", 0, lastY)
             lineFs:SetText(lines[i])
+            ns.UI_SetSourceLink(lineFs, refs[i])
             lineFs:Show()
             lastAnchor, lastPoint, lastY = lineFs, "BOTTOMLEFT", -TEXT_GAP
         end
@@ -1366,6 +1369,7 @@ function M.CreateModelViewer(parent, width, height)
             Item:CreateFromItemID(pendingItems[i]):ContinueOnItemLoad(function()
                 if token ~= sourceToken then return end
                 local loaded = SD.BuildSourceLines(rawSource, goldHex, whiteHex)
+                ns.UI_LinkSourceLines(loaded)
                 for li = 1, #loaded do panel.sourceLines[li]:SetText(loaded[li]) end
                 panel.UpdateModelFrameSize() -- the name can wrap the line
             end)

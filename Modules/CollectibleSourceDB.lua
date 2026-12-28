@@ -802,9 +802,9 @@ ns.CollectibleSourceDB = {
         },
         { sourceType = "instance_boss", npcID = 24664,  -- Kael'thas Sunstrider (Magister's Terrace)
           drops = { { type = "mount", itemID = 35513, name = "Swift White Hawkstrider" } },
-          -- Heroic and Timewalking (journal tables 12.1.7, difficulties 2 and 24; both are "Heroic" here).
+          -- Heroic and Timewalking (journal tables 12.1.7, difficulties 2 and 24).
           -- No statisticIds: 1082 also counts Normal kills, which cannot drop the mount.
-          dropDifficulty = "Heroic",
+          dropDifficulty = "Heroic/Timewalking",
         },
         { sourceType = "instance_boss", npcID = 23035,  -- Anzu (Sethekk Halls Heroic)
           drops = { { type = "mount", itemID = 32768, name = "Reins of the Raven Lord" } },
@@ -812,13 +812,13 @@ ns.CollectibleSourceDB = {
         },
 
         -- WRATH OF THE LICH KING
-        { sourceType = "instance_boss", npcID = 26693,  -- Skadi the Ruthless (Utgarde Pinnacle Heroic)
+        { sourceType = "instance_boss", npcID = 26693,  -- Skadi the Ruthless (Utgarde Pinnacle)
           drops = { { type = "mount", itemID = 44151, name = "Reins of the Blue Proto-Drake" } },
-          dropDifficulty = "Heroic",
+          dropDifficulty = "Heroic/Timewalking",  -- journal tables 12.1.7: difficulties 2 and 24
         },
         { sourceType = "instance_boss", npcID = 174062,  -- Skadi the Ruthless (Utgarde Pinnacle - Timewalking)
           drops = { { type = "mount", itemID = 44151, name = "Reins of the Blue Proto-Drake" } },
-          dropDifficulty = "Timewalking",
+          dropDifficulty = "Heroic/Timewalking",
         },
         { sourceType = "instance_boss", npcID = 28859,  -- Malygos (Eye of Eternity)
           drops = {

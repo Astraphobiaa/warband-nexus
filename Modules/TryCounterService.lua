@@ -318,6 +318,7 @@ tryCounterFrame:SetScript("OnEvent", function(_, event, ...)
         addon:OnTryCounterNewPetAdded(...)
     elseif event == "PLAYER_TARGET_CHANGED" then
         local guid = Fns.SafeGetTargetGUID()
+        Fns.NoteLockoutTarget(guid)
         if guid then
             local nid = Fns.GetNPCIDFromGUID(guid)
             local oid = Fns.GetObjectIDFromGUID(guid)
@@ -1390,6 +1391,11 @@ function Fns.WasLootAttemptAlreadyCounted(dedupGUID, allSourceGUIDs)
     return counted(dedupGUID)
 end
 
+---One corpse: did it pay for its attempt, in this session or before a /reload?
+function Fns.IsLootGuidCounted(guid)
+    return processedGUIDs[guid] ~= nil or Fns.WasLootAttemptAlreadyCounted(guid)
+end
+
 function Fns.PruneCountedLootGuids()
     if not Fns.EnsureDB() then return end
     local store = WarbandNexus.db.global.tryCounterCountedGuids
@@ -1562,13 +1568,15 @@ end
 ---@param collectibleType string "mount"|"pet"|"toy"|"illusion"
 ---@param id number
 ---@param count number
-function WarbandNexus:SetTryCount(collectibleType, id, count)
+---@param reason string|nil shown in the count log (/wn tc log)
+function WarbandNexus:SetTryCount(collectibleType, id, count, reason)
     if not VALID_TYPES[collectibleType] or not id then return end
     if not Fns.EnsureDB() then return end
     local idNum = tonumber(id)
     if idNum then id = idNum end
     count = tonumber(count)
     if not count or count < 0 then count = 0 end
+    local before = WarbandNexus:GetTryCount(collectibleType, id)
     local tc = WarbandNexus.db.global.tryCounts
     local tbl = tc[collectibleType]
     tbl[id] = count
@@ -1598,6 +1606,9 @@ function WarbandNexus:SetTryCount(collectibleType, id, count)
         end
     end
 
+    if Fns.RecordCountChange then
+        Fns.RecordCountChange(collectibleType, id, before, WarbandNexus:GetTryCount(collectibleType, id), reason)
+    end
     Fns.SchedulePlansTryCountUIUpdate()
 end
 
@@ -1662,8 +1673,10 @@ function WarbandNexus:AddTryCountDelta(collectibleType, id, delta)
     -- Build on what GetTryCount reports (the max across alias / quest-starter keys), not on the
     -- exact key alone: a higher alias (itemID key written while the mount journal was cold) used to
     -- shadow every later increment of the mountID key, so tries were silently lost.
-    local newStored = WarbandNexus:GetTryCount(collectibleType, id) + delta
+    local before = WarbandNexus:GetTryCount(collectibleType, id)
+    local newStored = before + delta
     WarbandNexus.db.global.tryCounts[collectibleType][id] = newStored
+    if Fns.RecordCountChange then Fns.RecordCountChange(collectibleType, id, before, newStored) end
     return WarbandNexus:GetTryCount(collectibleType, id)
 end
 
@@ -1678,6 +1691,9 @@ function WarbandNexus:ResetTryCount(collectibleType, id)
     if not Fns.EnsureDB() then return end
     local idNum = tonumber(id)
     if idNum then id = idNum end
+    if Fns.RecordCountChange then
+        Fns.RecordCountChange(collectibleType, id, WarbandNexus:GetTryCount(collectibleType, id), 0, "Reset: obtained")
+    end
     local tc = WarbandNexus.db.global.tryCounts
     local tbl = tc[collectibleType]
     tbl[id] = 0
@@ -2625,6 +2641,8 @@ function Fns.SnapshotTryCounterSelfTestDedupState()
         lockoutAttempted = CopySelfTestDedupTable(lockoutAttempted),
         lockoutCountedUnflagged = CopySelfTestDedupTable(RT.lockoutCountedUnflagged),
         lockoutLootTouched = CopySelfTestDedupTable(RT.lockoutLootTouched),
+        lockoutUsedAt = CopySelfTestDedupTable(RT.lockoutUsedAt),
+        lockoutUsedStore = CopySelfTestDedupTable(Fns.GetLockoutUsedStore()),
         mergedLootTryCountedAt = CopySelfTestDedupTable(mergedLootTryCountedAt),
         dropObtainedThisKill = CopySelfTestDedupTable(dropObtainedThisKill),
         dropObtainedThisKillSerial = CopySelfTestDedupTable(dropObtainedThisKillSerial),
@@ -2645,6 +2663,8 @@ function Fns.ClearTryCounterSelfTestDedupState()
     wipe(lockoutAttempted)
     wipe(RT.lockoutCountedUnflagged)
     wipe(RT.lockoutLootTouched)
+    wipe(RT.lockoutUsedAt)
+    wipe(Fns.GetLockoutUsedStore())
     wipe(mergedLootTryCountedAt)
     -- Persisted set: probes reuse synthetic GUIDs, so without this one probe's committed corpse
     -- suppresses the next probe's increment. Real corpses have unique GUIDs, so this is test
@@ -2677,6 +2697,8 @@ function Fns.RestoreTryCounterSelfTestDedupState(snap)
     RefillSelfTestDedupTable(lockoutAttempted, snap.lockoutAttempted)
     RefillSelfTestDedupTable(RT.lockoutCountedUnflagged, snap.lockoutCountedUnflagged)
     RefillSelfTestDedupTable(RT.lockoutLootTouched, snap.lockoutLootTouched)
+    RefillSelfTestDedupTable(RT.lockoutUsedAt, snap.lockoutUsedAt)
+    RefillSelfTestDedupTable(Fns.GetLockoutUsedStore(), snap.lockoutUsedStore)
     RefillSelfTestDedupTable(mergedLootTryCountedAt, snap.mergedLootTryCountedAt)
     RefillSelfTestDedupTable(dropObtainedThisKill, snap.dropObtainedThisKill)
     RefillSelfTestDedupTable(dropObtainedThisKillSerial, snap.dropObtainedThisKillSerial)
@@ -2741,6 +2763,7 @@ function Fns.ProcessEncounterKeyedMiss(encounterID, difficultyID)
     if #missed == 0 then return end
     V.lastTryCountSourceKey = key
     V.lastTryCountSourceTime = now
+    RT.countReason = "Boss journal " .. key
     Fns.ProcessMissedDrops(missed, { attemptTimes = 1 })
 end
 
@@ -2941,7 +2964,8 @@ function Fns.ShouldSkipLateLootOpenedRoute(isFromItem)
         local committedGUID = V.lastTryCountLootSourceGUID
         if type(incoming) == "string" and type(committedGUID) == "string"
             and not (issecretvalue and (issecretvalue(incoming) or issecretvalue(committedGUID))) then
-            return incoming == committedGUID
+            -- A fresh corpse can lie in the same window as the leftovers of the committed one.
+            return incoming == committedGUID and not Fns.LootSourcesHaveUncountedCorpse(lootSession.sourceGUIDs)
         end
         return true
     end
@@ -3085,6 +3109,9 @@ function Fns.EmitTryCounterIncrementAnnounce(incrementAnnounce, immediate)
 end
 
 function Fns.ProcessMissedDrops(drops, options)
+    -- Set by the lane right before this call; the job below can run a frame later.
+    local reason = RT.countReason or "Loot"
+    RT.countReason = nil
     if not drops or #drops == 0 then return end
     if not Fns.EnsureDB() then return end
 
@@ -3137,6 +3164,7 @@ function Fns.ProcessMissedDrops(drops, options)
 
     local function runManualMissIncrementJob()
         if not Fns.EnsureDB() then return end
+        RT.countJobReason = reason
         local WN = WarbandNexus
         local announceTry = Fns.IsAutoTryCounterEnabled() and not silentAnnounce
         local incrementAnnounce = {}
@@ -3213,6 +3241,7 @@ function Fns.ProcessMissedDrops(drops, options)
         if announceTry and next(incrementAnnounce) then
             Fns.EmitTryCounterIncrementAnnounce(incrementAnnounce)
         end
+        RT.countJobReason = nil
         Fns.SchedulePlansTryCountUIUpdate()
     end
 
@@ -3430,6 +3459,8 @@ function WarbandNexus:InitializeTryCounter()
         end)
         self.useContainerItemHooked = true
     end
+
+    Fns.HookItemDeletes()
 
     if not self.useItemByNameHooked and C_Item and C_Item.UseItemByName then
         pcall(function()

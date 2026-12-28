@@ -130,6 +130,7 @@ function Fns.P2CandidateGuidAllowed(guid, sourceGUIDs)
             if type(g) ~= "string" or (issecretvalue and issecretvalue(g)) then
                 -- Midnight: corpse GUID may be secret — skip for classification (cannot enforce membership).
             else
+                if g:match("^Item") then return false end -- opened from the bags, no corpse
                 nonSecretCount = nonSecretCount + 1
                 if g:match("^Creature") or g:match("^Vehicle") then
                     hasCreatureVehicle = true
@@ -160,7 +161,11 @@ function Fns.ResolveFromUnits(ctx, numLoot, addon)
         RT.lootSession.targetGUID,
     }
     if RT.lastLootSourceGUID and (GetTime() - RT.lastLootSourceTime) <= (RT.LAST_LOOT_SOURCE_TTL or 3) then
-        candidates[#candidates + 1] = RT.lastLootSourceGUID
+        -- Still the target and alive: not what this window looted.
+        local last = RT.lastLootSourceGUID
+        if Fns.SafeGetTargetGUID() ~= last or Fns.SafeGetLootedUnitGUID("target") == last then
+            candidates[#candidates + 1] = last
+        end
     end
     for i = 1, #candidates do
         local guid = candidates[i]
@@ -182,10 +187,30 @@ function Fns.ResolveFromUnits(ctx, numLoot, addon)
     end
 end
 
+---Zone drops come from corpses. The corpse is a source of the window or, when the client names no
+---source, the dead unit the player has selected.
+---@return boolean
+local function HasZoneCorpse(ctx)
+    if ctx.guids then return true end -- a group of corpses (GroupTrackedLootSources)
+    local session = RT.lootSession
+    for i = 1, #session.sourceGUIDs do
+        local guid = session.sourceGUIDs[i]
+        if type(guid) == "string" and not (issecretvalue and issecretvalue(guid)) then
+            if Fns.UnitGuidLooksLikeMobCorpse(guid) then return true end
+            if guid:match("^Item") or guid:match("^GameObject") then return false end
+        end
+    end
+    local unit = session.npcGUID or session.mouseoverGUID or session.targetGUID
+    if not Fns.UnitGuidLooksLikeMobCorpse(unit) or Fns.IsLootGuidCounted(unit) then return false end
+    ctx.dedupGUID = ctx.dedupGUID or unit
+    return true
+end
+
 function Fns.ResolveFromZone(ctx, inInstance, addon)
     if ctx.drops then return end
     if not next(RT.zoneDropDB) then return end
     if ctx.sourceIsGameObject or inInstance then return end
+    if not HasZoneCorpse(ctx) then return end
 
     if (GetTime() - V.lastEncounterEndTime) < RECENT_KILL_TTL then return end
 
@@ -1106,10 +1131,23 @@ function Fns.FilterFishingDropsForPoolSource(trackable, session)
     return kept
 end
 
+local lastCatch = {} -- { guid, cast } : source and cast number of the last fishing window
+
+---Full bags leave the catch in the bobber. The same source again without a new cast is the same catch; the
+---cast matters because a pool keeps its GUID over many catches.
+function Fns.IsReopenedCatch(sourceGUIDs)
+    local guid = sourceGUIDs[1]
+    if type(guid) ~= "string" or (issecretvalue and issecretvalue(guid)) or not V.fishingCastSerial then return false end
+    local again = lastCatch.guid == guid and lastCatch.cast == V.fishingCastSerial
+    lastCatch.guid, lastCatch.cast = guid, V.fishingCastSerial
+    return again
+end
+
 ---Process loot already classified as fishing by ClassifyLootSession.
 ---One confirmed fishing loot open in a trackable zone = one attempt for zone fishing drops.
 function WarbandNexus:ProcessFishingLoot(lootRouteSource)
     lootRouteSource = lootRouteSource or "opened"
+    if Fns.IsReopenedCatch(RT.lootSession.sourceGUIDs) then return end
     -- Gathering/profession loot windows must never count zone fishing tries (e.g. herb in Voidstorm).
     if V.isProfessionLooting then return end
     -- Do not re-check IsFishingLoot here. The closed route runs on the next frame, after

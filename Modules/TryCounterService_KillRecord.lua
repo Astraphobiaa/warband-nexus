@@ -51,6 +51,29 @@ local function CurrentInstanceID()
     return instanceID
 end
 
+---Ledger entry of a kill counted without a known corpse. The record is gone after a /reload, and the
+---corpse can still be looted then.
+local function KillStamp(npcID)
+    local here = npcID and CurrentInstanceID()
+    return here and ("bosskill_" .. tostring(here) .. "_" .. tostring(npcID)) or nil
+end
+
+---A new kill of these bosses: the stamps of the last one are over. nil = every boss.
+local function ClearKillStamps(npcIDs)
+    if not Fns.EnsureDB() then return end
+    local store = WarbandNexus.db.global.tryCounterCountedGuids
+    if npcIDs then
+        for i = 1, #npcIDs do
+            local stamp = KillStamp(npcIDs[i])
+            if stamp then store[stamp] = nil end
+        end
+        return
+    end
+    for guid in pairs(store) do
+        if type(guid) == "string" and guid:find("^bosskill_") then store[guid] = nil end
+    end
+end
+
 ---The record of the boss a chest belongs to: its table lists one of the chest's items.
 local function RecordForObject(objectID)
     local drops = objectID and RT.objectDropDB[objectID]
@@ -79,7 +102,11 @@ end
 ---@param sourceGUID string|nil the looted corpse; tells two kills apart when the record may be old
 function Fns.IsBossKillCounted(npcID, objectID, sourceGUID)
     local rec = FindRecord(npcID, objectID)
-    if not rec or not rec.counted then return false end
+    if not rec then
+        local stamp = KillStamp(npcID)
+        return stamp ~= nil and Fns.WasLootAttemptAlreadyCounted(stamp)
+    end
+    if not rec.counted then return false end
     if rec.mayBeOld and rec.corpseGUID and sourceGUID and sourceGUID ~= rec.corpseGUID
         and Fns.GetNPCIDFromGUID(sourceGUID) == npcID and Fns.GetNPCIDFromGUID(rec.corpseGUID) == npcID then
         return false
@@ -105,8 +132,10 @@ end
 function Fns.ForgetBossKill(encounterID, encounterName)
     if not encounterID and not encounterName then
         for _, rec in pairs(bossKillByNpc) do rec.mayBeOld = true end
+        ClearKillStamps(nil)
     end
     local npcIDs = encounterID and RT.encounterDB[encounterID] or encounterName and RT.encounterNameToNpcs[encounterName]
+    if npcIDs then ClearKillStamps(npcIDs) end
     for i = 1, #(npcIDs or {}) do
         local rec = bossKillByNpc[npcIDs[i]]
         if rec then Forget(rec) end
@@ -164,6 +193,7 @@ local function CountWithoutLoot(rec, npcID, leaving)
     -- The record is gone after a /reload; the saved ledger still knows the corpse.
     if rec.corpseGUID then Fns.MarkLootAttemptCountedForGuids(rec.corpseGUID) end
     for i = 1, #rec.npcIDs do
+        if not leaving then Fns.MarkLootAttemptCountedForGuids(KillStamp(rec.npcIDs[i])) end
         Fns.CommitLockoutAttempt(rec.npcIDs[i])
         Fns.ClearEncounterRecentKillsForNpcId(rec.npcIDs[i])
     end
@@ -216,6 +246,7 @@ function Fns.ScheduleEncounterLootlessMissFallback(npcID, difficultyID, encounte
         -- ENCOUNTER_START cannot forget the record of a boss the tables do not map.
         mayBeOld = not RT.npcIDToEncounterID[npcID] or nil,
     }
+    ClearKillStamps(rec.npcIDs)
     local target = RT.lastLootSourceGUID
     local targetNpcID = target and Fns.GetNPCIDFromGUID(target)
     for i = 1, #rec.npcIDs do
@@ -227,6 +258,48 @@ function Fns.ScheduleEncounterLootlessMissFallback(npcID, difficultyID, encounte
         bossKillByNpc[rec.npcIDs[i]] = rec
     end
     CheckLater(rec, FIRST_CHECK_SEC)
+end
+
+---Asked at the pull, before this kill can set it: has the character already used up this boss's loot for the
+---week? A raid boss can be killed again then, for no loot. C_RaidLocks takes the map and the
+---DungeonEncounterID, as Blizzard_EncounterJournal calls it (checked 2026-12-28).
+---@return boolean
+function Fns.IsRaidBossLooted(mapID, encounterID, difficultyID)
+    if not (mapID and encounterID and difficultyID and C_RaidLocks and C_RaidLocks.IsEncounterComplete) then return false end
+    local _, instanceType = Fns.GetTryCounterInstanceType()
+    if instanceType ~= "raid" then return false end
+    local ok, complete = pcall(C_RaidLocks.IsEncounterComplete, mapID, encounterID, difficultyID)
+    return ok and not (issecretvalue and issecretvalue(complete)) and complete == true
+end
+
+---Is this NPC the boss of the current pull, and was its loot used up before it?
+function Fns.IsRepeatPullOf(npcID)
+    local pull = RT.currentEncounterCache
+    local npcIDs = pull.repeatKill and pull.encounterID and RT.encounterDB[pull.encounterID]
+    for i = 1, #(npcIDs or {}) do
+        if npcIDs[i] == npcID then return true end
+    end
+    return false
+end
+
+---ENCOUNTER_END of a boss whose loot was used up before the pull: a kill, but no attempt in any lane.
+---@return boolean repeated the caller has nothing left to count
+function Fns.SettleRepeatRaidKill(encounterID, difficultyID)
+    local pull = RT.currentEncounterCache
+    if not pull.repeatKill or not encounterID or (issecretvalue and issecretvalue(encounterID))
+        or pull.encounterID ~= encounterID then return false end
+    if issecretvalue and issecretvalue(difficultyID) then difficultyID = nil end
+    pull.consumed = true
+    local npcIDs = RT.encounterDB[encounterID] or {}
+    local rec = { npcIDs = npcIDs, instanceID = CurrentInstanceID(), counted = true, closed = true }
+    for i = 1, #npcIDs do
+        bossKillByNpc[npcIDs[i]] = rec
+        if RT.npcDropDB[npcIDs[i]] and Fns.NpcEntryHasStatisticIds(RT.npcDropDB[npcIDs[i]]) then
+            Fns.MarkNpcForRuntimeStatReseed(npcIDs[i], difficultyID)
+        end
+    end
+    Fns.ScheduleEncounterStatisticsRefresh()
+    return true
 end
 
 ---ENCOUNTER_END for a boss the shipped tables do not map: a tracked NPC targeted a moment ago is the

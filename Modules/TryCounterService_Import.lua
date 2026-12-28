@@ -76,9 +76,9 @@ function Fns.ApplyRarityMountAttemptsMaxToWN(self, itemId, extAttempts)
         total = extAttempts
     end
     if total > base then
-        self:SetTryCount("mount", mountKey, total)
+        self:SetTryCount("mount", mountKey, total, "Rarity import")
         if mountKey ~= itemId then
-            self:SetTryCount("mount", itemId, total)
+            self:SetTryCount("mount", itemId, total, "Rarity import")
         end
         return true
     end

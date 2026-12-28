@@ -417,6 +417,7 @@ env.tremove = table.remove
 env.sort = table.sort
 env.date = os.date
 env.time = os.time
+env.GetServerTime = function() return 1791950400 + math.floor(clock.now) end
 env.print = print
 env.securecall = function(fn, ...) return fn(...) end
 env.geterrorhandler = function() return function(e) M.errors[#M.errors + 1] = tostring(e) end end

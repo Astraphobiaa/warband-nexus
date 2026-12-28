@@ -540,5 +540,11 @@ events.SOULBIND_ACTIVATED(nil, 7)
 Advance(2)
 check(P() == nil, "an untracked logged-in character keeps no data")
 
+-- Hidden while it is work in progress (Capabilities.lua): every entry point asks this one flag.
+local capNs = {}
+assert(loadfile("Modules/Capabilities.lua"))("WarbandNexus", capNs)
+check(capNs.Capabilities:Supports("pastExpansions") == false, "the tab is hidden on Retail")
+check(capNs.Capabilities:Supports("pveTab") == true, "the other tabs are not")
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)

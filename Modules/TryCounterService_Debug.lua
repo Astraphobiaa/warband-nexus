@@ -27,9 +27,11 @@ local C_Timer = C_Timer
 local IsInInstance = IsInInstance
 local issecretvalue = issecretvalue  -- nil pre-12.0, function in 12.0+
 
+---Full loot flow trace (hundreds of lines). Without Debug Verbose the loot debug switch prints only the
+---count changes (TryCounterService_CountLog.lua).
 function Fns.IsTryCounterLootDebugEnabled(addon)
     local p = addon and addon.db and addon.db.profile
-    return p and p.debugMode == true and p.debugTryCounterLoot == true
+    return p and p.debugMode == true and p.debugTryCounterLoot == true and p.debugVerbose == true
 end
 
 -- Color-coded debug log. Categories:
@@ -68,6 +70,7 @@ function Fns.TryCounterAnnounceDebug(fmt, ...)
 end
 
 function Fns.TryCounterLootDebugDropLines(addon, source, drops, mult)
+    RT.countReason = source -- every lane names itself here right before Fns.ProcessMissedDrops
     if not Fns.IsTryCounterLootDebugEnabled(addon) then return end
     local m = (mult and mult > 1) and mult or 1
     for i = 1, #drops do
@@ -362,7 +365,7 @@ Fns.TryCounterShowInstanceDrops = function(journalInstanceID, opts)
             if not WN then return end
 
             local encDiff = Fns.ResolveEffectiveEncounterDifficultyID(true, nil)
-            local inTW = (encDiff == 24 or encDiff == 33 or encDiff == 151)
+            local inTW = Fns.IsTimewalkingDifficulty(encDiff)
 
             local Ltc = ns.L
             local printed = 0

@@ -205,6 +205,7 @@ function Fns.ApplyEarlyLootAttemptIncrement(ctx)
         attemptTimes = Fns.ComputeFarmCorpseMultiplier(drops, ctx.matchedNpcID, ctx.matchedEncounterID,
             ctx.lastMatchedObjectID, ctx.allSourceGUIDs, missed, ctx.isZone)
     end
+    RT.countReason = "Loot opened " .. tostring(kind) .. (ctx.matchedNpcID and (" npc:" .. tostring(ctx.matchedNpcID)) or "")
     Fns.ProcessMissedDrops(missed, {
         silentAnnounce = true,
         sync = true,
@@ -741,6 +742,7 @@ function Fns.ApplyContainerLootOutcomes(self, opts)
     if earlyMissApplied then
         Fns.EmitEarlyMissIncrementAnnounce(trackable, found, baselineTryCounts)
     else
+        RT.countReason = "Container " .. tostring(containerItemID)
         Fns.ProcessMissedDrops(missed, { sync = true })
     end
 end

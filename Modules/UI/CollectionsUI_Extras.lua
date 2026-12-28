@@ -304,14 +304,21 @@ local function PaintDetail(panel, entity, spec)
             break
         end
     end
+    local ref = nil
     if entity.sourceAchievementName and srcText == entity.sourceAchievementName then
-        srcText = ((ns.L and ns.L["ACHIEVEMENT"]) or "Achievement") .. ": " .. srcText
+        ref = { kind = "achievement", id = entity.sourceAchievement, name = srcText }
+        srcText = ((ns.L and ns.L["ACHIEVEMENT"]) or "Achievement") .. ": " .. (ns.UI_SourceLinkText(ref, srcText) or srcText)
+    elseif srcText then
+        local line = { srcText }
+        ref = ns.UI_LinkSourceLines(line)[1]
+        srcText = line[1]
     end
     -- Titles without an awarding achievement (PvP ranks, raids...): label them as a player title.
     srcText = srcText or (spec.planType == "title" and ((ns.L and ns.L["FALLBACK_PLAYER_TITLE"]) or "Player Title"))
         or (ns.L and ns.L["SOURCE_UNKNOWN"]) or "Unknown"
     local sourceTitle = (ns.L and ns.L["SOURCE"]) or "Source"
     panel._source:SetText(GoldHex() .. sourceTitle .. ":|r " .. brightHex .. srcText .. "|r")
+    ns.UI_SetSourceLink(panel._source, ref)
 
     if panel._addBtn then
         local WN = WarbandNexus

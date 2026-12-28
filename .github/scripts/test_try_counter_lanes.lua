@@ -767,6 +767,7 @@ do
     stub.Advance(60)
     world.bagCounts[BOX] = 5
     Fns.ScheduleContainerOpenAttempt(BOX, nil, nil) stub.Advance(0.1)
+    world.bagCounts[BOX] = 4
     stub.Fire("CHAT_MSG_MONEY", "You loot 3 Copper") stub.Advance(4)
     world.lootSlots, world.lootSources = { { hasItem = true, link = Link(shown.itemID) } }, {}
     stub.Fire("LOOT_READY", true) stub.Fire("LOOT_OPENED", true, true) stub.Advance(0.3)

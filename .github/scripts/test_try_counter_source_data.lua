@@ -191,7 +191,7 @@ for _, c in ipairs({
     { 60410, 87777, LEGACY, { 3, 4, 5, 6 } }, { 68476, 93666, LEGACY, { 3, 4, 5, 6 } }, { 69712, 95059, LEGACY, { 3, 4, 5, 6 } },
     { 105503, 137574, FLEX, { 14, 15, 16 } }, { 104154, 137574, FLEX, { 14, 15, 16 } }, { 111022, 137574, FLEX, { 14, 15, 16 } },
     { 105503, 137575, FLEX, { 16 } }, { 201791, 205876, FLEX, { 16 } }, { 201791, 206955, FLEX, { 14, 15, 17 } },
-    { 43214, 63043, DUNGEON, { 1, 2, 24 } }, { 24664, 35275, { 1, 2, 24 }, { 2, 24 } },
+    { 43214, 63043, DUNGEON, { 1, 2, 24 } }, { 24664, 35513, DUNGEON, { 2, 8, 23, 24 } }, { 24664, 35275, { 1, 2, 24 }, { 2, 24 } },
     { 231636, 262914, DUNGEON, { 8, 23 } }, { 231865, 260231, DUNGEON, { 8, 23 } }, { 114262, 142236, DUNGEON, { 23 } },
     { 155157, 168826, DUNGEON, { 23 } }, { 155157, 169385, DUNGEON, { 23 } }, { 199000, 208216, DUNGEON, { 23 } },
     { 162102, 180591, DUNGEON, { 23 } }, { 133384, 160832, DUNGEON, { 23 } }, { 136160, 159921, DUNGEON, { 8, 23 } },
@@ -383,7 +383,7 @@ check(Holds(db.npcs[122240], 163575), "the Bloodhunter Cursecarver holds the Blo
 for _, d in ipairs(db.npcs[24664]) do
     if d.itemID == 35513 then
         local gate = d.dropDifficulty or db.npcs[24664].dropDifficulty
-        check(gate == "Heroic" and not d.statisticIds and not db.npcs[24664].statisticIds,
+        check(gate == "Heroic/Timewalking" and not d.statisticIds and not db.npcs[24664].statisticIds,
             "Swift White Hawkstrider counts Heroic and Timewalking kills only, not the statistic of every difficulty")
     end
 end

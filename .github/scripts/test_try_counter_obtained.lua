@@ -174,6 +174,9 @@ end
 ReleaseLockout(RARE)
 stub.Advance(400)
 local a, b = CountOf(topaz), CountOf(ruby)
+UNITS.target = Corpse(RARE)
+stub.Fire("PLAYER_TARGET_CHANGED")
+UNITS.target = nil
 stub.SetQuestCompleted(RT.lockoutQuestsDB[RARE], true)
 stub.Fire("QUEST_LOG_UPDATE")
 stub.Advance(70)

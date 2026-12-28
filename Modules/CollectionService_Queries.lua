@@ -55,6 +55,34 @@ local function GetTitleSourceAchievement(titleName)
     return achID, row and row.name
 end
 
+local achievementIDByName, achievementIDByNameBuiltAt = nil, 0
+
+---Achievement with exactly this name (lowest ID when several share it), or nil.
+---@param name string
+---@return number|nil achievementID
+function WarbandNexus:FindAchievementIDByName(name)
+    if issecretvalue and issecretvalue(name) then return nil end
+    if type(name) ~= "string" or name == "" then return nil end
+    if not achievementIDByName or not next(achievementIDByName) or (GetTime() - achievementIDByNameBuiltAt) > TITLE_SOURCE_MAP_TTL then
+        achievementIDByName, achievementIDByNameBuiltAt = {}, GetTime()
+        for achID, row in pairs(collectionStore.achievement or {}) do
+            local rowName = row and row.name
+            if type(rowName) == "string" and rowName ~= "" then
+                local key = rowName:lower()
+                if not achievementIDByName[key] or achID < achievementIDByName[key] then
+                    achievementIDByName[key] = achID
+                end
+            end
+        end
+    end
+    return achievementIDByName[name:lower()]
+end
+
+---Whether the achievement list is in memory (names can only be matched against it then).
+function WarbandNexus:HasAchievementNames()
+    return next(collectionStore.achievement or {}) ~= nil
+end
+
 --- Adds sourceAchievement / source to a title result row when an achievement awards it.
 local function AttachTitleSource(meta)
     local achID, achName = GetTitleSourceAchievement(meta.name)

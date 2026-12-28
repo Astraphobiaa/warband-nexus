@@ -264,6 +264,7 @@ end
 
 ---PLAYER_ENTERING_WORLD handler (instance difficulty cache, fishing reset, statistics sync)
 function WarbandNexus:OnTryCounterInstanceEntry(event, isInitialLogin, isReloadingUi)
+    V.worldEnteredAt = GetTime()
     -- Statistics + Rarity: re-sync when character changes or UI reload (not every zone hop).
     if Fns.IsTryCounterReady() then
         local k = Fns.StatisticSnapshotStorageKey()

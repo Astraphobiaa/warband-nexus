@@ -99,13 +99,20 @@ local function CountZoneCorpses(sourceGUIDs)
     local n, seen = 0, {}
     for i = 1, #sourceGUIDs do
         local guid = sourceGUIDs[i]
-        if Fns.UnitGuidLooksLikeMobCorpse(guid) and not seen[guid] and not RT.processedGUIDs[guid]
+        if Fns.UnitGuidLooksLikeMobCorpse(guid) and not seen[guid] and not Fns.IsLootGuidCounted(guid)
             and not Fns.LootEligibleNpcFromGuid(guid) and not Fns.IsFishingBobberNpcId(Fns.GetNPCIDFromGUID(guid)) then
             seen[guid] = true
             n = n + 1
         end
     end
     return n
+end
+
+function Fns.LootSourcesHaveUncountedCorpse(sources)
+    for i = 1, #(sources or {}) do
+        if Fns.UnitGuidLooksLikeMobCorpse(sources[i]) and not RT.processedGUIDs[sources[i]] then return true end
+    end
+    return false
 end
 
 ---Does the window hold an uncounted corpse of a tracked NPC that is not part of the committed boss?
@@ -151,7 +158,7 @@ function Fns.CountCorpsesForMissedDropItems(allSourceGUIDs, itemIdSet)
         -- Skip corpses a previous session already charged an attempt for (see
         -- CountCorpsesSharingDropTable): a merged window must only pay for its NEW sources.
         if type(g) == "string" and not (issecretvalue and issecretvalue(g)) and not seen[g]
-            and not RT.processedGUIDs[g] then
+            and not Fns.IsLootGuidCounted(g) then
             seen[g] = true
             if not g:match("^GameObject") then
                 local ok = false
@@ -191,7 +198,7 @@ function Fns.CountCorpsesSharingDropTable(allSourceGUIDs, dropsTable)
         if type(g) == "string" and not (issecretvalue and issecretvalue(g)) then
             -- Already-counted corpses must not inflate the multiplier: loot A alone (+1, A marked),
             -- then a window merging A+B scored 2 and charged a second attempt for A.
-            if not g:match("^GameObject") and not seen[g] and not RT.processedGUIDs[g] then
+            if not g:match("^GameObject") and not seen[g] and not Fns.IsLootGuidCounted(g) then
                 seen[g] = true
                 local d2 = Fns.MatchGuidExact(g)
                 if d2 == dropsTable then
@@ -211,7 +218,7 @@ function Fns.CountUniqueLootSourcesForNpcID(allSourceGUIDs, npcID)
     for i = 1, #allSourceGUIDs do
         local g = allSourceGUIDs[i]
         if type(g) == "string" and not (issecretvalue and issecretvalue(g)) and not seen[g]
-            and not RT.processedGUIDs[g] then
+            and not Fns.IsLootGuidCounted(g) then
             seen[g] = true
             if not g:match("^GameObject") then
                 local nid = Fns.GetNPCIDFromGUID(g)

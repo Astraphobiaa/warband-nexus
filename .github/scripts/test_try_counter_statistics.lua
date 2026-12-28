@@ -32,6 +32,12 @@ end
 local STAT_IDS = { 11957, 11958, 11959, 12118 }
 local MOUNT = 152816
 
+---Every phase is a character of its own: a stored total does not fall because a later answer is lower.
+local function NewStatistics()
+    stub.ClearStatistics()
+    WN.db.global.statisticSnapshots = {}
+end
+
 local function Seed()
     Fns.InvalidateMergedStatisticSeedIndex()
     Fns.EnsureMergedStatisticSeedIndex()
@@ -45,13 +51,13 @@ check(Fns.IsTryCounterReady and Fns.IsTryCounterReady(), "try counter reports re
 check(#(RT.mergedStatSeedGroupList or {}) > 0,
       ("statistic seed index built (%d buckets)"):format(#(RT.mergedStatSeedGroupList or {})))
 
-stub.ClearStatistics()
+NewStatistics()
 local ok = Seed()
 check(ok, "seed runs with no statistics available")
 check(stub.statCalls > 0, ("GetStatistic is consulted (%d calls)"):format(stub.statCalls))
 
 print("phase 2: readable statistics seed the counter")
-stub.ClearStatistics()
+NewStatistics()
 WN:SetTryCount("mount", MOUNT, 0)
 stub.SetStatistic(11957, 7)
 stub.SetStatistic(12118, 5)
@@ -60,7 +66,7 @@ check((WN:GetTryCount("mount", MOUNT) or 0) == 12,
       ("kill statistics sum onto the counter: 7 + 5 = 12 (got %d)"):format(WN:GetTryCount("mount", MOUNT) or 0))
 
 print("phase 3: the value is read as a string, the way the API returns it")
-stub.ClearStatistics()
+NewStatistics()
 WN:SetTryCount("mount", MOUNT, 0)
 stub.SetStatistic(11957, "1,234")   -- in-game display formatting
 check(Seed(), "seed runs with a formatted value")
@@ -70,7 +76,7 @@ check((WN:GetTryCount("mount", MOUNT) or 0) == 1234,
 print("phase 4: statistics never lower a local count")
 -- The overlay takes the max. A local count earned from loot must survive a smaller statistic,
 -- otherwise a fresh character's zero would wipe the account total.
-stub.ClearStatistics()
+NewStatistics()
 WN:SetTryCount("mount", MOUNT, 40)
 stub.SetStatistic(11957, 3)
 check(Seed(), "seed runs")
@@ -79,13 +85,13 @@ check((WN:GetTryCount("mount", MOUNT) or 0) == 40,
 
 print("phase 5: an unreadable statistic does not zero anything")
 -- GetStatistic can return nil or a non-numeric placeholder. Neither may be treated as "0 kills".
-stub.ClearStatistics()
+NewStatistics()
 WN:SetTryCount("mount", MOUNT, 25)
 check(Seed(), "seed runs with every statistic unreadable")
 check((WN:GetTryCount("mount", MOUNT) or 0) == 25,
       ("nil statistics leave the counter alone (got %d)"):format(WN:GetTryCount("mount", MOUNT) or 0))
 
-stub.ClearStatistics()
+NewStatistics()
 stub.SetStatistic(11957, "--")
 check(Seed(), "seed runs with a placeholder value")
 check((WN:GetTryCount("mount", MOUNT) or 0) == 25,
@@ -93,7 +99,7 @@ check((WN:GetTryCount("mount", MOUNT) or 0) == 25,
 
 print("phase 6: a secret statistic value is refused, not coerced")
 -- Midnight can hand back secret values; tonumber() on one is a hard error, so the guard must hold.
-stub.ClearStatistics()
+NewStatistics()
 WN:SetTryCount("mount", MOUNT, 25)
 stub.SetStatistic(11957, stub.MarkSecret("999"))
 local okSecret = Seed()
@@ -138,7 +144,7 @@ print("phase 8: the runtime reseed (v3.5.2, no longer instance-only) applies the
 -- double counting: the loot path already added +1 manually. Statistics are absolute, and the
 -- overlay takes the max, so a reseed must converge on the statistic rather than stack on top.
 local NPC = 126916
-stub.ClearStatistics()
+NewStatistics()
 stub.ClearSecrets()
 WN:SetTryCount("mount", MOUNT, 0)
 

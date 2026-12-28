@@ -70,7 +70,8 @@ do
     WN.db.profile.modulesEnabled.tryCounter = true
     FireAll()
     assert_eq(counts.ProcessKnownLockoutQuestCompletions, 1, "lockout sweep resumes")
-    assert_eq(counts.SafeGetTargetGUID, 1, "target read resumes")
+    -- Once for the lockout sync of the switch, once for the event.
+    assert_eq(counts.SafeGetTargetGUID, 2, "target read resumes")
 end
 
 assert_eq(#stub.errors, 0, "no errors raised inside stubbed timers/handlers"

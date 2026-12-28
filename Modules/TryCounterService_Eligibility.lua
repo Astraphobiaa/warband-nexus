@@ -8,6 +8,7 @@ local WarbandNexus = ns.WarbandNexus
 local TC = ns.TryCounter or {}
 local Fns = TC.Fns
 local RT = TC.Runtime
+local V = RT and RT.vars
 
 assert(Fns and RT, 'TryCounterService_Eligibility: load TryCounterService.lua first')
 
@@ -257,6 +258,8 @@ function Fns.LatchDropObtained(drop)
     end)
 end
 
+local BAGS_LOAD_SEC = 30 -- after a login or a loading screen the bags can still read as empty
+
 ---The looter no longer has the item anywhere and it is not learned: sold, mailed or traded away.
 ---Item-type drops are consumed on the way to their collectible, so they never release.
 local function TryReleaseLatch(drop, tryCounts)
@@ -269,6 +272,7 @@ local function TryReleaseLatch(drop, tryCounts)
         record.held = true
         return false
     end
+    if V.worldEnteredAt and (GetTime() - V.worldEnteredAt) < BAGS_LOAD_SEC then return false end
     if not record.held or not IsReadablyUnlearned(drop) or not IsWarbandBankReadable() then return false end
     tryCounts.obtained[drop.itemID] = nil
     tryCounts.obtainedBy[drop.itemID] = nil

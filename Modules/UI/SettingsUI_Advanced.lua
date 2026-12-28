@@ -657,7 +657,7 @@ function M.AppendAdvancedPanel(ctx)
         {
             key = "debugTryCounterLoot",
             label = (ns.L and ns.L["DEBUG_TRYCOUNTER_LOOT"]) or "Try Counter Loot Debug",
-            tooltip = (ns.L and ns.L["DEBUG_TRYCOUNTER_LOOT_DESC"]) or "Log loot flow only (LOOT_OPENED, source resolution, zone fallback). Rep/currency cache logs are suppressed.",
+            tooltip = (ns.L and ns.L["DEBUG_TRYCOUNTER_LOOT_DESC"]) or "Print one line per try count change: old and new count, reason, zone. With Debug Verbose on, the full loot flow is logged too.",
             get = function() return WarbandNexus.db.profile.debugTryCounterLoot end,
             set = function(value) WarbandNexus.db.profile.debugTryCounterLoot = value end,
         },

@@ -166,6 +166,8 @@ ns.CollectibleSourceDB_LockoutSources = {
 
     -- AllTheThings only
     { sourceType = "lockout_quest", npcID = 71919, questID = 32959 },  -- Zhu-Gon the Sour (daily)
+    { sourceType = "lockout_quest", npcID = 72045, questID = 32966 },  -- Chelon (daily)
+    { sourceType = "lockout_quest", npcID = 73161, questID = 33297 },  -- Great Turtle Furyshell (daily)
     { sourceType = "lockout_quest", npcID = 72769, questID = 33293 },  -- Spirit of Jadefire (daily)
     { sourceType = "lockout_quest", npcID = 72775, questID = 33301 },  -- Bufo (daily)
     { sourceType = "lockout_quest", npcID = 72909, questID = 33294 },  -- Gu'chi the Swarmbringer (daily)

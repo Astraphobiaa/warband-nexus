@@ -513,8 +513,8 @@ function WarbandNexus:RunTryCounterSelfTest()
         if type(RT.DIFFICULTY_ID_TO_LABELS) ~= "table" then
             error("RT.DIFFICULTY_ID_TO_LABELS is nil (forward-ref regression)")
         end
-        if RT.DIFFICULTY_ID_TO_LABELS[24] ~= "Heroic" then
-            error("expected Timewalking dungeon (24) -> Heroic label")
+        if RT.DIFFICULTY_ID_TO_LABELS[24] ~= "Timewalking" then
+            error("expected Timewalking dungeon (24) -> Timewalking label")
         end
     end)
     probe("IsMissOwnedByStatistics false without statisticIds", function()
@@ -1729,21 +1729,18 @@ function WarbandNexus:RunTryCounterSylvanasSelfTest()
         end)
 
         section("Chest before ENCOUNTER_END (pending replay)")
-        -- The shipped Sylvanas row carries statisticIds = { 15176 }, so in a raid the miss is owned
-        -- by the ENCOUNTER_END statistics sync and the loot path must NOT add its own +1
-        -- (IsMissOwnedByStatistics). This probe asserted the opposite and reported a FAIL on a
-        -- correctly behaving client; the two probes in "Statistics-only miss (raid/dungeon gate)"
-        -- assert the same contract the right way round.
-        probe("TryReplayPendingEncounterLoot after ENCOUNTER_END (stat-backed boss: no loot +1)", function()
+        -- A drop with a kill statistic (the shipped Sylvanas mount: 15176) gets its miss from the ENCOUNTER_END
+        -- statistics sync, so the chest must not add its own (IsMissOwnedByStatistics). One without gets it here.
+        local function ReplayedChestAdds(statisticIds)
+            local added
             withRestoredState(function()
                 local drop = fakeDrop()
+                drop.statisticIds = statisticIds
                 local old = WN:GetTryCount("item", FAKE_ITEM_ID)
-                if Fns.SetTryCounterSelfTestSlotOutcomeEnv then
-                    Fns.SetTryCounterSelfTestSlotOutcomeEnv({
-                        instance = { instanceType = "raid", difficulty = 16, templateInstanceID = SANCTUM_TEMPLATE_INSTANCE_ID },
-                        bossTrackable = { [SYLVANAS_NPC_ID] = { drop } },
-                    })
-                end
+                Fns.SetTryCounterSelfTestSlotOutcomeEnv({
+                    instance = { instanceType = "raid", difficulty = 16, templateInstanceID = SANCTUM_TEMPLATE_INSTANCE_ID },
+                    bossTrackable = { [SYLVANAS_NPC_ID] = { drop } },
+                })
                 Fns.ResetLootSession()
                 RT.lootSession.numLoot = 1
                 RT.lootSession.slotData[1] = { hasItem = true, link = nil }
@@ -1751,19 +1748,20 @@ function WarbandNexus:RunTryCounterSylvanasSelfTest()
                 RT.pendingEncounterLootSnapshot = Fns.SnapshotLootSessionState()
                 WN._pendingEncounterLoot = true
                 WN:OnTryCounterEncounterEnd("ENCOUNTER_END", SYLVANAS_ENCOUNTER_ID, "Sylvanas Windrunner", 16, 20, 1)
-                if not Fns.TryReplayPendingEncounterLoot then
-                    error("TryReplayPendingEncounterLoot missing")
-                end
                 Fns.TryReplayPendingEncounterLoot(WN)
-                if Fns.SetTryCounterSelfTestSlotOutcomeEnv then
-                    Fns.SetTryCounterSelfTestSlotOutcomeEnv(nil)
-                end
-                local after = WN:GetTryCount("item", FAKE_ITEM_ID)
+                Fns.SetTryCounterSelfTestSlotOutcomeEnv(nil)
+                added = WN:GetTryCount("item", FAKE_ITEM_ID) - old
                 WN:SetTryCount("item", FAKE_ITEM_ID, old)
-                if after ~= old then
-                    error(format("stat-backed raid boss must not take a loot +1: %d -> %d", old, after))
-                end
             end)
+            return added
+        end
+        probe("TryReplayPendingEncounterLoot after ENCOUNTER_END (stat-backed drop: no loot +1)", function()
+            local added = ReplayedChestAdds({ 15176 })
+            if added ~= 0 then error("the statistic counts this kill, but the chest added " .. tostring(added)) end
+        end)
+        probe("TryReplayPendingEncounterLoot after ENCOUNTER_END (drop without statistic: +1)", function()
+            local added = ReplayedChestAdds(nil)
+            if added ~= 1 then error("expected one attempt from the chest, got " .. tostring(added)) end
         end)
     end)
 
@@ -2024,12 +2022,14 @@ function WarbandNexus:RunTryCounterFullTest()
 
     -- pcall, because a suite that throws would otherwise leave resultSink set for the rest of
     -- the session and every later test line would vanish into it.
+    RT.countLogPaused = true -- the probes move counts and put them back
     local runOk, runErr = pcall(function()
         if WN.RunTryCounterSelfTest then tally(WN:RunTryCounterSelfTest()) end
         if WN.RunTryCounterSylvanasSelfTest then tally(WN:RunTryCounterSylvanasSelfTest()) end
         -- Live triage prints its own verdict and has no probe counts to add.
         if WN.PrintFishingTryCounterDiagnostics then WN:PrintFishingTryCounterDiagnostics() end
     end)
+    RT.countLogPaused = nil
 
     if useWindow then
         local rows = SinkTake()

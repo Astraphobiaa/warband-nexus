@@ -204,7 +204,7 @@ function ns.UI_ShowTryCountPopup(collectibleType, collectibleID, displayName)
         end
         local count = tonumber(rawCount)
         if count and count >= 0 and WarbandNexus and WarbandNexus.SetTryCount and popup._wnTryType and popup._wnTryID then
-            WarbandNexus:SetTryCount(popup._wnTryType, popup._wnTryID, count)
+            WarbandNexus:SetTryCount(popup._wnTryType, popup._wnTryID, count, "Set by hand")
         end
         popup:Hide()
     end)

@@ -68,7 +68,7 @@ L["PLAN_GEO_ELLIPSIS"] = "…"
 L["DEBUG_MODE"] = "Registro de depuração"
 L["DEBUG_MODE_DESC"] = "Envie mensagens de depuração detalhadas para bate-papo para solução de problemas"
 L["DEBUG_TRYCOUNTER_LOOT"] = "Depurar contador de saque"
-L["DEBUG_TRYCOUNTER_LOOT_DESC"] = "Fluxo de saque no log (numLoot, origem, rota, resultado). Use quando tentativas não forem contadas (saque automático rápido, objeto/lixo, pesca). Logs de cache de reputação/moeda suprimidos."
+L["DEBUG_TRYCOUNTER_LOOT_DESC"] = "Mostra uma linha por mudança no contador de tentativas: valor antigo e novo, motivo, zona. Com a depuração detalhada ativada, todo o fluxo de saque também é registrado."
 
 
 -- Settings - Display
@@ -657,7 +657,10 @@ L["CURRENCY_TOOLTIP_MORE_CHARACTERS"] = "+%d personagens a mais"
 -- Plans (2)
 L["REMOVE_COMPLETED_TOOLTIP"] = "Remove todos os planos concluídos da sua lista de tarefas. Exclui planos personalizados concluídos e remove montarias/mascotes/brinquedos concluídos dos planos. Esta ação não pode ser desfeita!"
 L["RECIPE_BROWSER_DESC"] = "Abra a janela de profissão no jogo para ver receitas.\nO add-on escaneia receitas disponíveis quando a janela estiver aberta."
-L["SOURCE_ACHIEVEMENT_FORMAT"] = "%s |cff00ff00[%s %s]|r"
+L["SOURCE_LINK_ACHIEVEMENT"] = "Clique para abrir a conquista"
+L["SOURCE_LINK_JOURNAL"] = "Clique para abrir o Guia de Aventuras"
+L["SOURCE_LINK_MAP"] = "Clique para abrir o mapa"
+L["SOURCE_LINK_NEXT"] = "Clique novamente para ver o próximo"
 L["WEEKLY_PLAN_EXISTS_DESC"] = "%s já tem um plano de cofre semanal ativo. Você pode encontrá-lo na categoria ‘Meus Planos’."
 L["DAILY_PLAN_EXISTS_DESC"] = "%s já tem um plano de missões semanais ativo. Você pode encontrá-lo na categoria ‘Progresso Semanal’."
 L["WEEKLY_VAULT_CARD"] = "Cartão Cofre Semanal"
@@ -1234,24 +1237,24 @@ L["CONFIG_HIDE_PLAYED_TIME_CHAT_DESC"] = "Filtre as mensagens do sistema Tempo t
 
 
 
-L["CHANGELOG_V3160"] = [=[v3.16.0 (2026-12-25)
+L["CHANGELOG_V3161"] = [=[v3.16.1 (2026-12-28)
 
-More accurate try counts and profession data, plus the last location of every character.
+No more try counts out of nowhere, and sources you can click.
 
 Added:
-- Characters tab: see the zone where each character was last seen. Hover over a name or Last Seen, or widen the window for its own column.
-- Professions tab: every column has a detailed tooltip, such as spent and unspent knowledge or which unique items are still open.
-- Try counter: about 80 more pets, toys and mounts are tracked.
+- To-Do and Collections: sources are clickable. A zone opens the map, a raid or dungeon opens the Adventure Guide, and an achievement shows its name and opens.
+- Try counter: more drops from treasures, boxes, gathering and skinning are tracked.
+- Try counter: /wn tc log lists the latest count changes with their reason.
 
 Updated:
-- Try counter: drop sources, difficulties and daily or weekly lockouts were checked again and corrected.
+- Characters tab: the last location is shown in the tooltip only.
+- Try counter: Timewalking is shown as its own difficulty, and debug messages are much shorter.
 
 Fixed:
-- Try counter: each kill, chest or container counts once, and counting stops when the item drops. Bosses with several collectibles count all of them.
-- Try counter: kills now count in Ulduar Normal and Timewalking, Firelands Timewalking and Dragon Soul Raid Finder.
-- Professions tab: the Knowledge, Uniques and First Craft columns show the correct numbers.
-- Gear tab: Season 1 items are no longer mistaken for Season 2 items, and upgrade gold and recraft costs are correct.
-- Currency: amounts of offline characters stay correct after Warband transfers, and a currency earned for the first time shows up at once.
+- Try counter: counts no longer rise by themselves after changing zones, logging in or a daily reset. Counts that are already too high can be corrected by hand.
+- Try counter: opening many boxes in a row counts each box once.
+- To-Do: clicking a title card no longer causes an error.
+- To-Do: cards no longer shift or swap when you add one after scrolling, and source lines are aligned.
 
 CurseForge: Warband Nexus]=]
 L["CHANGELOG_FOREVER_V130"] = [=[v1.3.0 (2026-12-24)

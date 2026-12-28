@@ -49,54 +49,9 @@ local PICKPOCKET_SPELLS = {
     [921] = true,     -- Pick Pocket
 }
 
--- Profession/gathering spell IDs that open a loot window on a corpse/node WITHOUT killing it.
--- These spells fire LOOT_OPENED, and the sourceGUID may be a tracked NPC (e.g., skinning a rare
--- corpse, mining a node near a boss chest). Without this guard, ProcessNPCLoot would run and
--- potentially match the sourceGUID against npcDropDB, causing a false try count increment.
--- Defense-in-depth: filters out profession-sourced loot events that share NPC GUIDs.
+-- Gathering and salvaging spells: their loot window is no kill, chest or catch (TryCounterService_Process.lua).
 -- Flag set on UNIT_SPELLCAST_SENT, cleared on LOOT_CLOSED.
-local PROFESSION_LOOT_SPELLS = {
-    -- Skinning
-    [8613] = true,      -- Skinning (generic)
-    [194174] = true,    -- Skinning (Legion variant)
-    [195125] = true,    -- Skinning (BfA variant)
-    [265856] = true,    -- Skinning (BfA Kul Tiran)
-    [265858] = true,    -- Skinning (BfA Zandalari)
-    [324801] = true,    -- Skinning (Shadowlands)
-    [366262] = true,    -- Skinning (Dragonflight)
-    [423344] = true,    -- Skinning (TWW)
-    [471014] = true,    -- Skinning (Midnight 12.0)
-    -- Mining (these open loot on mining nodes, not corpses, but guard just in case)
-    [2575] = true,      -- Mining (generic)
-    [195122] = true,    -- Mining (BfA variant)
-    [265854] = true,    -- Mining (BfA Kul Tiran)
-    [265846] = true,    -- Mining (BfA Zandalari)
-    [324802] = true,    -- Mining (Shadowlands)
-    [366260] = true,    -- Mining (Dragonflight)
-    [423343] = true,    -- Mining (TWW)
-    [471013] = true,    -- Mining (Midnight 12.0)
-    -- Herbalism
-    [2366] = true,      -- Herb Gathering (generic)
-    [195114] = true,    -- Herbalism (BfA variant)
-    [265852] = true,    -- Herbalism (BfA Kul Tiran)
-    [265842] = true,    -- Herbalism (BfA Zandalari)
-    [324804] = true,    -- Herbalism (Shadowlands)
-    [366261] = true,    -- Herbalism (Dragonflight)
-    [423342] = true,    -- Herbalism (TWW)
-    [471022] = true,    -- Herbalism (Midnight 12.0)
-    -- Disenchanting
-    [13262] = true,     -- Disenchant
-    -- Prospecting
-    [31252] = true,     -- Prospecting
-    -- Milling
-    [51005] = true,     -- Milling
-    -- Salvaging (Garrison / Profession)
-    [168065] = true,    -- Salvage (WoD Salvage Yard)
-    [382984] = true,    -- Salvaging (DF variant)
-    -- Milling / Prospecting new IDs (DF/TWW)
-    [390396] = true,    -- Mass Milling (DF)
-    [389191] = true,    -- Mass Prospecting (DF)
-}
+local PROFESSION_LOOT_SPELLS = TC.PROFESSION_LOOT_SPELLS
 
 local lastGatherCastName = nil
 local lastGatherCastTime = 0
@@ -127,6 +82,7 @@ function WarbandNexus:TryCounterBeginFishingContext(spellID)
     end
     RT.fishingCtx.active = true
     RT.fishingCtx.castTime = GetTime()
+    V.fishingCastSerial = (V.fishingCastSerial or 0) + 1
     -- Safety: if the bite never completes and LOOT_CLOSED never fires, clear context so chests/mobs
     -- are not misclassified. Match FISHING_CAST_CONTEXT_TTL so long channels still count.
     if RT.fishingCtx.resetTimer then RT.fishingCtx.resetTimer:Cancel() end
@@ -171,7 +127,7 @@ function WarbandNexus:OnTryCounterSpellcastSent(event, unit, target, castGUID, s
         -- But we can rely on UNIT_SPELLCAST_CHANNEL_START to catch it.
         return
     end
-    if target then
+    if type(target) == "string" and target ~= "" then
         lastGatherCastName = target
         lastGatherCastTime = GetTime()
     end
@@ -181,10 +137,11 @@ function WarbandNexus:OnTryCounterSpellcastSent(event, unit, target, castGUID, s
     do
         local goGUID = Fns.SafeGetMouseoverGUID() or Fns.SafeGetTargetGUID()
         local oid = goGUID and Fns.GetObjectIDFromGUID(goGUID)
-        if oid and RT.objectDropDB[oid] then
+        if oid and RT.objectDropDB[oid] and not RT.objectDropDB[oid][1].gather then
             V.lastTrackedObjectInteractID = oid
             V.lastTrackedObjectInteractGUID = goGUID
             V.lastTrackedObjectInteractTime = GetTime()
+            V.lastTrackedObjectInteractCast = Fns.SafeGuardGUID(castGUID)
         end
     end
 
@@ -196,6 +153,7 @@ function WarbandNexus:OnTryCounterSpellcastSent(event, unit, target, castGUID, s
     end
     if spellID and PROFESSION_LOOT_SPELLS[spellID] then
         V.isProfessionLooting = true
+        V.professionLootSpellID = spellID
         V.lootSpellFlagTime = GetTime()
         V.lootSpellCastGUID = Fns.SafeGuardGUID(castGUID)
         return
@@ -247,6 +205,13 @@ end
 function WarbandNexus:OnTryCounterSpellcastFailed(event, unit, castGUID, spellID)
     if issecretvalue and (issecretvalue(unit) or issecretvalue(spellID)) then return end
     if unit ~= "player" then return end
+    -- The cast that was opening a tracked object did not finish: the next gold line is not its loot.
+    local brokenCast = Fns.SafeGuardGUID(castGUID)
+    if brokenCast and brokenCast == V.lastTrackedObjectInteractCast then
+        V.lastTrackedObjectInteractID = nil
+        V.lastTrackedObjectInteractGUID = nil
+        V.lastTrackedObjectInteractCast = nil
+    end
     if event == "UNIT_SPELLCAST_FAILED" then
         -- Also sent for a second key press while the first cast still runs, so only the cast that set
         -- the flag may clear it. The fishing context below keeps to the other two events.
@@ -404,7 +369,7 @@ function WarbandNexus:OnTryCounterChatMsgCurrency(event, message)
     local now = GetTime()
     local cItemID = V.lastContainerItemID
     if cItemID and RT.containerDropDB[cItemID] and (now - (V.lastContainerItemTime or 0)) < 15
-        and not Fns.IsContainerOpenJustCounted(cItemID, now) then
+        and not Fns.IsContainerOpenJustCounted(cItemID, now) and Fns.HasContainerLeftBags(cItemID) then
         Fns.MarkLastUseCounted(cItemID)
         Fns.CommitContainerMiss(self, cItemID, 1, "Chat-Container-Currency")
         return
@@ -428,6 +393,7 @@ function WarbandNexus:OnTryCounterItemLockChanged(event, bagID, slotID)
     local slotKey = bagID * 100 + slotID
     local itemID = C_Container.GetContainerItemID(bagID, slotID)
     if not (issecretvalue and issecretvalue(itemID)) and itemID then
+        V.lastLockedItemID = itemID -- what the cursor picked up, for a delete that may follow
         V.bagSlotItemCache[slotKey] = itemID
     else
         itemID = V.bagSlotItemCache[slotKey]
@@ -451,7 +417,8 @@ Fns.GetSafeMapID = function()
     return mapID
 end
 
-function Fns.CollectFishingDropsForZone()
+---@param gather string|nil nil = the zone's catches; "skinning" = what its corpses give when skinned
+function Fns.CollectFishingDropsForZone(gather)
     local inInstance = IsInInstance()
     if issecretvalue and issecretvalue(inInstance) then inInstance = nil end
     if inInstance then return {}, true end
@@ -470,7 +437,7 @@ function Fns.CollectFishingDropsForZone()
             local mapDrops = RT.fishingDropDB[currentMapID]
             for i = 1, #mapDrops do
                 local d = mapDrops[i]
-                if d and d.itemID then
+                if d and d.itemID and d.gather == gather then
                     local key = (d.type or "item") .. "\0" .. tostring(d.itemID)
                     if not seen[key] then
                         seen[key] = true
@@ -733,17 +700,37 @@ function Fns.ExpireStaleLootSpellFlags()
     V.isProfessionLooting = false
 end
 
+---@return boolean fromItem the window comes from an item in the bags
+---@return boolean fromWorld it comes from a corpse or a world object
+function Fns.ReadLootSourceKinds(sourceGUIDs)
+    local fromItem, fromWorld = false, false
+    for i = 1, #sourceGUIDs do
+        local guid = sourceGUIDs[i]
+        if type(guid) == "string" and not (issecretvalue and issecretvalue(guid)) then
+            if guid:match("^Item") then
+                fromItem = true
+            elseif guid:match("^Creature") or guid:match("^Vehicle") or guid:match("^GameObject") then
+                fromWorld = true
+            end
+        end
+    end
+    return fromItem, fromWorld
+end
+
 Fns.ClassifyLootSession = function(source, isFromItem)
     -- 1. SKIP: non-combat loot sources
     Fns.ExpireStaleLootSpellFlags()
     if V.isPickpocketing then return "skip" end
     if V.isBlockingInteractionOpen then return "skip" end
+    if Fns.IsTrackedGatherWindow(RT.lootSession.sourceGUIDs) then return "gather" end
     if V.isProfessionLooting then return "skip" end
 
     -- Gathering cast + only GameObject sources (herb/ore node) → skip
     local now = GetTime()
     -- Slightly wide window: slow clients / double LOOT_READY can exceed 5s; still only GO+no mob context.
-    if lastGatherCastTime and (now - lastGatherCastTime) < 12 then
+    -- Any targeted cast (a buff, a heal) sets that time, so loot the client calls fishing is exempt.
+    local clientSaysFishing = Fns.SafeIsFishingLoot() or (source == "closed" and lootReady.wasFishing)
+    if lastGatherCastTime and (now - lastGatherCastTime) < 12 and not clientSaysFishing then
         local anyGameObject, anyMob = false, false
         for i = 1, #RT.lootSession.sourceGUIDs do
             local guid = RT.lootSession.sourceGUIDs[i]
@@ -778,7 +765,10 @@ Fns.ClassifyLootSession = function(source, isFromItem)
     -- 2. CONTAINER: isFromItem flag (Blizzard API) or recent tracked container use
     local safeIsFromItem = isFromItem
     if issecretvalue and issecretvalue(safeIsFromItem) then safeIsFromItem = nil end
-    if not safeIsFromItem then
+    local fromItem, fromWorld = Fns.ReadLootSourceKinds(RT.lootSession.sourceGUIDs)
+    safeIsFromItem = safeIsFromItem or fromItem
+    -- A corpse or chest looted right after a box was touched is not that box.
+    if not safeIsFromItem and not fromWorld then
         safeIsFromItem = V.lastContainerItemID and RT.containerDropDB[V.lastContainerItemID] and (now - V.lastContainerItemTime) < 15
     end
     if safeIsFromItem then return "container" end
@@ -904,6 +894,8 @@ local function ScheduleLootRouteProcessor(addon, route, source)
             routeFn = function() addon:ProcessContainerLoot(source) end
         elseif route == "fishing" then
             routeFn = function() addon:ProcessFishingLoot(source) end
+        elseif route == "gather" then
+            routeFn = function() addon:ProcessGatherLoot(source) end
         elseif route == "npc" then
             routeFn = function() addon:ProcessNPCLoot(source) end
         end
@@ -951,7 +943,7 @@ Fns.RouteLootSession = function(self, source, isFromItem)
         ScheduleLootRouteProcessor(self, route, source)
         return
     end
-    if route == "fishing" then
+    if route == "fishing" or route == "gather" then
         ScheduleLootRouteProcessor(self, route, source)
         return
     end

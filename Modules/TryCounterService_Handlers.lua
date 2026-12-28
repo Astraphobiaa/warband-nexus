@@ -94,6 +94,7 @@ function WarbandNexus:OnTryCounterEncounterStart(event, encounterID, encounterNa
     RT.currentEncounterCache.groupSize     = safeSize
     RT.currentEncounterCache.startTime     = GetTime()
     RT.currentEncounterCache.instanceID    = iid
+    RT.currentEncounterCache.repeatKill    = Fns.IsRaidBossLooted(iid, safeEncID, safeDiff)
     RT.currentEncounterCache.consumed      = false
     RT.currentEncounterCache.ended         = false
 
@@ -141,6 +142,22 @@ function WarbandNexus:OnTryCounterBossKill(event, encounterID, encounterName)
     self:OnTryCounterEncounterEnd(event, safeEncID, safeName, diffToUse, groupSize, 1)
 end
 
+---ENCOUNTER_END hides whether the boss died: read its kill statistics again.
+function Fns.WatchStatisticsOfHiddenResult(encounterID, difficultyID)
+    if not Fns.IsRaidOrDungeonInstance() then return end
+    if issecretvalue and issecretvalue(encounterID) then encounterID = nil end
+    if issecretvalue and issecretvalue(difficultyID) then difficultyID = nil end
+    encounterID = encounterID or RT.currentEncounterCache.encounterID
+    local npcIDs = encounterID and RT.encounterDB[encounterID]
+    for i = 1, #(npcIDs or {}) do
+        local drops = RT.npcDropDB[npcIDs[i]]
+        if drops and Fns.NpcEntryHasStatisticIds(drops) then
+            Fns.MarkNpcForRuntimeStatReseed(npcIDs[i], difficultyID or RT.currentEncounterCache.difficultyID, true)
+        end
+    end
+    Fns.ScheduleEncounterStatisticsRefresh()
+end
+
 ---ENCOUNTER_END handler for instanced bosses
 ---NOTE: Midnight 12.0 can return secret values in ENCOUNTER_END args in some contexts.
 ---This handler defensively guards encounterID/encounterName/difficultyID before comparisons or keying.
@@ -159,6 +176,8 @@ function WarbandNexus:OnTryCounterEncounterEnd(event, encounterID, encounterName
     -- Kept in-line (not deferred) because there's no loot/chat path that needs the cached values.
     -- Midnight 12.0: success can be a secret value in secure combat; guard before comparing.
     if issecretvalue and issecretvalue(success) then
+        -- Kill or wipe is hidden, but the kill statistic knows: let it be read. A wipe does not raise it.
+        Fns.WatchStatisticsOfHiddenResult(encounterID, difficultyID)
         return
     end
     if success ~= 1 then
@@ -214,6 +233,8 @@ function WarbandNexus:OnTryCounterEncounterEnd(event, encounterID, encounterName
         end
         V.lastHandledBossKill = { id = dedupID, name = dedupName, time = tNow }
     end
+
+    if Fns.SettleRepeatRaidKill(encounterID, difficultyID) then return end
 
     local function TryNpcIDsFromEncounterStartCache()
         if not cacheFresh then return nil, nil end
@@ -485,6 +506,7 @@ function WarbandNexus:OnTryCounterLootClosed()
             local incomingPrimary = RT.lootReady.sourceGUIDs and RT.lootReady.sourceGUIDs[1] or RT.lootReady.npcGUID
             local debounced = incomingPrimary and V.lastTryCountLootSourceGUID == incomingPrimary
                 and (now - V.lastTryCountSourceTime) < RT.CHAT_LOOT_DEBOUNCE
+                and not Fns.LootSourcesHaveUncountedCorpse(RT.lootReady.sourceGUIDs)
             if not debounced then
                 Fns.PromoteLootReadyToSession()
                 Fns.RouteLootSession(self, "closed")
@@ -636,6 +658,7 @@ function WarbandNexus:OnTryCounterChatMsgLoot(message, author)
     local itemIDStr = message:match("|Hitem:(%d+):")
     local itemID = itemIDStr and tonumber(itemIDStr) or nil
     if not itemID then return end
+    Fns.NoteContainerGained(itemID, message)
 
     local now = GetTime()
     -- Before every debounce below: the line that counted the open is what set them.

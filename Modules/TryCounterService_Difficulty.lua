@@ -38,8 +38,6 @@ local DIFFICULTY_ID_TO_LABELS = {
     [2]   = "Heroic",   -- Heroic dungeon
     [5]   = "Heroic",   -- 10-player Heroic (legacy)
     [6]   = "25H",      -- 25-player Heroic (legacy)
-    [24]  = "Heroic",   -- Timewalking dungeon
-    [236] = "Heroic",   -- Lorewalking dungeon
     -- Normal tier
     [14]  = "Normal",   -- Normal raid (flex)
     [1]   = "Normal",   -- Normal dungeon
@@ -47,18 +45,24 @@ local DIFFICULTY_ID_TO_LABELS = {
     [4]   = "25N",      -- 25-player Normal (legacy)
     [9]   = "Normal",   -- 40-player raid (MC, BWL, AQ40, Naxx)
     [148] = "Normal",   -- 20-player raid (ZG, AQ20) -- warcraft.wiki.gg DifficultyID, Classic table
-    [33]  = "Normal",   -- Timewalking raid
     [150] = "Normal",   -- Normal dungeon (alternate)
     [172] = "Normal",   -- World Boss
     [205] = "Normal",   -- Follower dungeon
     [216] = "Normal",   -- Quest (party) — Midnight leveling/quest dungeons
     [208] = "Normal",   -- Delves
-    [220] = "Normal",   -- Story raid (solo)
-    [241] = "Normal",   -- Lorewalking raid
     -- LFR tier
     [7]   = "LFR",      -- Looking for Raid (legacy, pre-SoO)
     [17]  = "LFR",      -- Looking for Raid (flex)
-    [151] = "LFR",      -- Looking for Raid (Timewalking)
+    -- Timewalking: loot tables of its own. Many dungeons offer Heroic and Timewalking side by side with
+    -- different loot, so a drop of both says so ("Heroic/Timewalking"). JournalItemXDifficulty, 12.1.7.
+    [24]  = "Timewalking",   -- dungeon
+    [33]  = "Timewalking",   -- raid
+    [151] = "Timewalking",   -- Looking for Raid
+    [257] = "Timewalking",   -- raid (Difficulty table 12.1.7, no map uses it yet)
+    -- No loot at all, see NO_LOOT_DIFFICULTIES
+    [220] = "Story",         -- Story raid (solo)
+    [236] = "Lorewalking",   -- dungeon
+    [241] = "Lorewalking",   -- raid
     -- Event tier (holiday bosses, world events)
     [18]  = "Normal",   -- Event raid
     [19]  = "Normal",   -- Event dungeon
@@ -67,6 +71,15 @@ local DIFFICULTY_ID_TO_LABELS = {
 -- Bind onto RT here (not in the early RT.* block ~line 2045) so the satellite files
 -- (TryCounterService_Loot.lua difficulty-skip path) get the real table, not nil.
 RT.DIFFICULTY_ID_TO_LABELS = DIFFICULTY_ID_TO_LABELS
+
+-- Bosses die here without a drop: Story raids award no loot (warcraft.wiki.gg Story mode), and no journal
+-- item lists Story or Lorewalking, which also have no fallback difficulty (client tables 12.1.7).
+local NO_LOOT_DIFFICULTIES = { [220] = true, [236] = true, [241] = true }
+
+function Fns.IsTimewalkingDifficulty(difficultyID)
+    if type(difficultyID) ~= "number" or (issecretvalue and issecretvalue(difficultyID)) then return false end
+    return DIFFICULTY_ID_TO_LABELS[difficultyID] == "Timewalking"
+end
 
 function Fns.ResolveDifficultyLabel(difficultyID)
     if not difficultyID or type(difficultyID) ~= "number" then return nil end
@@ -133,9 +146,12 @@ function Fns.ResolveLiveInstanceDifficultyID(instanceType, giDifficulty)
     return nil
 end
 
-local function MatchSingleDifficulty(label, requiredDifficulty, difficultyID)
+local MatchSingleDifficulty
+function MatchSingleDifficulty(label, requiredDifficulty, difficultyID)
     if requiredDifficulty == "Timewalking" then
-        return difficultyID == 24 or difficultyID == 33 or difficultyID == 151 or label == "Timewalking"
+        return label == "Timewalking"
+    elseif requiredDifficulty == "Heroic/Timewalking" then
+        return label == "Timewalking" or MatchSingleDifficulty(label, "Heroic", difficultyID)
     elseif requiredDifficulty == "Mythic" then
         return label == "Mythic"
     elseif requiredDifficulty == "Heroic" then
@@ -167,11 +183,6 @@ function Fns.DoesDifficultyMatch(difficultyID, requiredDifficulty)
     if not difficultyID then return false end
     if issecretvalue and issecretvalue(difficultyID) then return false end
 
-    -- Timewalking gate: matches ONLY Timewalking instances (dungeon 24, raid 33, LFR 151).
-    if requiredDifficulty == "Timewalking" then
-        return difficultyID == 24 or difficultyID == 33 or difficultyID == 151
-    end
-
     local label = Fns.ResolveDifficultyLabel(difficultyID)
     if not label then return false end
 
@@ -180,11 +191,7 @@ function Fns.DoesDifficultyMatch(difficultyID, requiredDifficulty)
         for i = 1, #requiredDifficulty do
             local req = requiredDifficulty[i]
             if type(req) == "string" then
-                if req == "Timewalking" then
-                    if difficultyID == 24 or difficultyID == 33 or difficultyID == 151 then
-                        return true
-                    end
-                elseif MatchSingleDifficulty(label, req, difficultyID) then
+                if MatchSingleDifficulty(label, req, difficultyID) then
                     return true
                 end
             end
@@ -217,11 +224,7 @@ function Fns.FormatDropDifficultySegment(reqDiff, encDiff)
                 -- matches Mythic, which would green both entries while standing in Mythic.
                 local color = "|cffffaa00"
                 if label or encDiff then
-                    if d == "Timewalking" then
-                        color = (encDiff == 24 or encDiff == 33 or encDiff == 151) and "|cff00ff00" or "|cff888888"
-                    else
-                        color = (label == d) and "|cff00ff00" or "|cff888888"
-                    end
+                    color = (label == d) and "|cff00ff00" or "|cff888888"
                 end
                 parts[#parts + 1] = color .. d .. "|r"
             end
@@ -329,6 +332,10 @@ function Fns.FilterDropsByDifficulty(drops, encounterDiffID)
     local trackable = {}
     local diffSkipped = nil
     if not drops then return trackable, diffSkipped end
+    if encounterDiffID and not (issecretvalue and issecretvalue(encounterDiffID))
+        and NO_LOOT_DIFFICULTIES[encounterDiffID] then
+        return trackable, diffSkipped
+    end
     for i = 1, #drops do
         local drop = drops[i]
         local reqDiff = drop.dropDifficulty

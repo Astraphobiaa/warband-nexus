@@ -234,6 +234,7 @@ local function CreateDetailsFrame(row, parentFrame, options)
                             colLabel:SetMaxLines(1)
                             local displayText = type(criteriaText) == "string" and criteriaText or tostring(criteriaText)
                             colLabel:SetText(NormalMarkup(displayText))
+                            if ns.UI_SetSourceLink then ns.UI_SetSourceLink(colLabel, criteriaItem.ref) end
                         end
                     end
                     
@@ -593,14 +594,19 @@ local function ApplyTodoUnifiedHeader(row, headerFrame, data, rowHeight)
                 if usedSummary == 1 then
                     row.summaryText = summaryText
                 end
+                if ns.UI_SetSourceLink then
+                    ns.UI_SetSourceLink(summaryText, summaryLines.refs and summaryLines.refs[li])
+                end
             end
         end
     end
     for li = usedSummary + 1, #row.summaryTexts do
         if row.summaryTexts[li] then
             row.summaryTexts[li]:Hide()
+            if ns.UI_SetSourceLink then ns.UI_SetSourceLink(row.summaryTexts[li], nil) end
         end
     end
+    row._todoSummaryCount = usedSummary
     if usedSummary == 0 then
         row.summaryText = nil
     end

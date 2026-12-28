@@ -90,6 +90,7 @@ function ns.WarbandNexus:CleanSourceText(text)
     return (ns.Utilities:StripFormattingCodes(text, "keep"))
 end
 LoadFile("Modules/UI/CollectionsUI_SourceData.lua", ns)
+LoadFile("Modules/UI/SourceLinks.lua", ns)
 
 local function Nothing() end
 ns.CollectionsUI = setmetatable({

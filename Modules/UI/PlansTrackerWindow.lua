@@ -914,6 +914,44 @@ local function BuildPlanInfoRows(parent, plan, topAnchor, leftX, rightInset, min
     return rows
 end
 
+--- One "icon Label: value" item; `ref` makes the value a link when the client can open it (SourceLinks.lua).
+local function AddSourceRow(items, iconMarkup, label, value, ref)
+    if not value or value == "" then return end
+    local link = ref and ns.UI_SourceLinkText and ns.UI_SourceLinkText(ref, value)
+    items[#items + 1] = {
+        text = (iconMarkup or "") .. " " .. PCol("label") .. ns.UI_NormalizeColonLabelSpacing(label) .. "|r "
+            .. (link or (PCol("body") .. tostring(value) .. "|r")),
+        ref = link and ref or nil,
+    }
+end
+
+--- Source text without a known field. A title stores the bare name of the achievement that awards it.
+local function AddRawSourceRow(items, plan)
+    local source = ResolveTrackerPlanDisplaySource(plan)
+    local achID = plan and plan.type == "title" and WarbandNexus.FindAchievementIDByName
+        and WarbandNexus:FindAchievementIDByName(source)
+    if achID then
+        AddSourceRow(items, ns.UI_PlanSourceIconMarkup and ns.UI_PlanSourceIconMarkup("class", ns.UI_PLAN_SOURCE_ICON_MD or 18),
+            ((ns.L and ns.L["ACHIEVEMENT"]) or "Achievement") .. ":", source, { kind = "achievement", id = achID, name = source })
+        return
+    end
+    local formatted = FormatPlanSourceCriteriaText(source)
+    if formatted then items[#items + 1] = { text = formatted } end
+end
+
+--- Links of the summary lines, on the list itself: lines.refs[i] belongs to lines[i].
+local function SummaryLinesFromItems(items, maxLines)
+    local lines = { refs = {} }
+    for i = 1, math.min(#items, maxLines) do
+        local t = items[i].text
+        if t and t ~= "" then
+            lines[#lines + 1] = t
+            lines.refs[#lines] = items[i].ref
+        end
+    end
+    return lines
+end
+
 --- Build expanded-row criteria items (Drop / Vendor / Quest / Location lines as criteriaData entries).
 --- Exposed as ns.UI_BuildPlanCriteriaItems so the To-Do tab (PlansUI) can reuse the same parsed
 --- source pipeline â€” single source of truth for the tracker and the in-window list.
@@ -922,20 +960,12 @@ local function BuildPlanCriteriaItems(plan)
     local sources = ResolveTrackerPlanSources(plan)
     local first = sources and sources[1]
     if not first then
-        local displaySrc = ResolveTrackerPlanDisplaySource(plan)
-        local formatted = FormatPlanSourceCriteriaText(displaySrc)
-        if formatted then
-            items[#items + 1] = { text = formatted }
-        end
+        AddRawSourceRow(items, plan)
         return items
     end
     local L = ns.L
-    local labCol = PCol("label")
-    local body = PCol("body")
-    local function row(iconMarkup, key, fallback, value)
-        if not value or value == "" then return end
-        local label = ns.UI_NormalizeColonLabelSpacing((L and L[key]) or fallback)
-        items[#items + 1] = { text = (iconMarkup or "") .. " " .. labCol .. label .. "|r " .. body .. tostring(value) .. "|r" }
+    local function row(iconMarkup, key, fallback, value, ref)
+        AddSourceRow(items, iconMarkup, (L and L[key]) or fallback, value, ref)
     end
     local szMd = (ns.UI_PLAN_SOURCE_ICON_MD) or math.floor(14 * 1.3 + 0.5)
     local IconMk = ns.UI_PlanSourceIconMarkup
@@ -946,15 +976,12 @@ local function BuildPlanCriteriaItems(plan)
     if first.vendor then
         row(classMk14, "VENDOR_LABEL", "Vendor:", first.vendor)
     elseif first.npc then
-        row(lootMk14, "DROP_LABEL", "Drop:", first.npc)
+        row(lootMk14, "DROP_LABEL", "Drop:", first.npc, { kind = "boss", zone = first.zone, npc = first.npc })
     elseif first.quest then
         row(questMk14, "QUEST_LABEL", "Quest:", first.quest)
     elseif first.achievement then
-        local achLabel = ns.UI_NormalizeColonLabelSpacing(
-            (L and L["SOURCE_TYPE_ACHIEVEMENT"]) or BATTLE_PET_SOURCE_6 or "Achievement")
-        items[#items + 1] = {
-            text = classMk14 .. " " .. labCol .. achLabel .. "|r " .. body .. tostring(first.achievement) .. "|r",
-        }
+        AddSourceRow(items, classMk14, ((L and L["SOURCE_TYPE_ACHIEVEMENT"]) or BATTLE_PET_SOURCE_6 or "Achievement") .. ":",
+            first.achievement, { kind = "achievement", name = first.achievement })
     end
     if first.zone then
         local zoneSuffix = ""
@@ -964,15 +991,9 @@ local function BuildPlanCriteriaItems(plan)
                 zoneSuffix = " (" .. diff .. ")"
             end
         end
-        row(locMk14, "LOCATION_LABEL", "Location:", first.zone .. zoneSuffix)
+        row(locMk14, "LOCATION_LABEL", "Location:", first.zone .. zoneSuffix, { kind = "zone", zone = first.zone, npc = first.npc })
     end
-    if #items == 0 then
-        local displaySrc = ResolveTrackerPlanDisplaySource(plan)
-        local formatted = FormatPlanSourceCriteriaText(displaySrc)
-        if formatted then
-            items[#items + 1] = { text = formatted }
-        end
-    end
+    if #items == 0 then AddRawSourceRow(items, plan) end
     return items
 end
 ns.UI_BuildPlanCriteriaItems = BuildPlanCriteriaItems
@@ -982,40 +1003,30 @@ function ns.UI_BuildPlanCriteriaItemsAll(plan)
     local items = {}
     local sources = ResolveTrackerPlanSources(plan)
     if not sources or #sources == 0 then
-        local formatted = FormatPlanSourceCriteriaText(ResolveTrackerPlanDisplaySource(plan))
-        if formatted then
-            items[#items + 1] = { text = formatted }
-        end
+        AddRawSourceRow(items, plan)
         return items
     end
     local L = ns.L
-    local labCol = PCol("label")
-    local body = PCol("body")
     local szMd = (ns.UI_PLAN_SOURCE_ICON_MD) or math.floor(14 * 1.3 + 0.5)
     local IconMk = ns.UI_PlanSourceIconMarkup
     local classMk14 = IconMk and IconMk("class", szMd) or ""
     local lootMk14 = IconMk and IconMk("loot", szMd) or ""
     local questMk14 = IconMk and IconMk("quest", szMd) or ""
     local locMk14 = IconMk and IconMk("location", szMd) or ""
-    local function row(iconMarkup, key, fallback, value)
-        if not value or value == "" then return end
-        local label = ns.UI_NormalizeColonLabelSpacing((L and L[key]) or fallback)
-        items[#items + 1] = { text = (iconMarkup or "") .. " " .. labCol .. label .. "|r " .. body .. tostring(value) .. "|r" }
+    local function row(iconMarkup, key, fallback, value, ref)
+        AddSourceRow(items, iconMarkup, (L and L[key]) or fallback, value, ref)
     end
     for si = 1, #sources do
         local src = sources[si]
         if src.vendor then
             row(classMk14, "VENDOR_LABEL", "Vendor:", src.vendor)
         elseif src.npc then
-            row(lootMk14, "DROP_LABEL", "Drop:", src.npc)
+            row(lootMk14, "DROP_LABEL", "Drop:", src.npc, { kind = "boss", zone = src.zone, npc = src.npc })
         elseif src.quest then
             row(questMk14, "QUEST_LABEL", "Quest:", src.quest)
         elseif src.achievement then
-            local achLabel = ns.UI_NormalizeColonLabelSpacing(
-                (L and L["SOURCE_TYPE_ACHIEVEMENT"]) or BATTLE_PET_SOURCE_6 or "Achievement")
-            items[#items + 1] = {
-                text = classMk14 .. " " .. labCol .. achLabel .. "|r " .. body .. tostring(src.achievement) .. "|r",
-            }
+            AddSourceRow(items, classMk14, ((L and L["SOURCE_TYPE_ACHIEVEMENT"]) or BATTLE_PET_SOURCE_6 or "Achievement") .. ":",
+                src.achievement, { kind = "achievement", name = src.achievement })
         end
         if src.zone then
             local zoneSuffix = ""
@@ -1025,7 +1036,7 @@ function ns.UI_BuildPlanCriteriaItemsAll(plan)
                     zoneSuffix = " (" .. diff .. ")"
                 end
             end
-            row(locMk14, "LOCATION_LABEL", "Location:", src.zone .. zoneSuffix)
+            row(locMk14, "LOCATION_LABEL", "Location:", src.zone .. zoneSuffix, { kind = "zone", zone = src.zone, npc = src.npc })
         end
     end
     return items
@@ -1113,12 +1124,7 @@ function ns.UI_BuildPlanTodoSummaryLines(plan, opts)
     if maxLines < 1 then maxLines = 1 end
     local items = BuildPlanCriteriaItems(plan)
     if #items == 0 then return {} end
-    local lines = {}
-    local limit = math.min(#items, maxLines)
-    for i = 1, limit do
-        local t = items[i].text
-        if t and t ~= "" then lines[#lines + 1] = t end
-    end
+    local lines = SummaryLinesFromItems(items, maxLines)
     if #items > maxLines and #lines > 0 then
         local L = ns.L
         local dim = PCol("descDim", HEX.dim)
@@ -1137,18 +1143,14 @@ function ns.UI_BuildBrowseSourceCriteriaItems(item, category, sources)
     local items = {}
     if not sources or #sources == 0 then return items end
     local L = ns.L
-    local labCol = PCol("label")
-    local body = PCol("body")
     local szMd = (ns.UI_PLAN_SOURCE_ICON_MD) or math.floor(14 * 1.3 + 0.5)
     local IconMk = ns.UI_PlanSourceIconMarkup
     local classMk14 = IconMk and IconMk("class", szMd) or ""
     local lootMk14 = IconMk and IconMk("loot", szMd) or ""
     local questMk14 = IconMk and IconMk("quest", szMd) or ""
     local locMk14 = IconMk and IconMk("location", szMd) or ""
-    local function row(iconMarkup, key, fallback, value)
-        if not value or value == "" then return end
-        local label = ns.UI_NormalizeColonLabelSpacing((L and L[key]) or fallback)
-        items[#items + 1] = { text = (iconMarkup or "") .. " " .. labCol .. label .. "|r " .. body .. tostring(value) .. "|r" }
+    local function row(iconMarkup, key, fallback, value, ref)
+        AddSourceRow(items, iconMarkup, (L and L[key]) or fallback, value, ref)
     end
     for si = 1, #sources do
         local src = sources[si]
@@ -1157,14 +1159,14 @@ function ns.UI_BuildBrowseSourceCriteriaItems(item, category, sources)
             row(classMk14, "VENDOR_LABEL", "Vendor:", src.vendor)
         end
         if src.npc then
-            row(lootMk14, "DROP_LABEL", "Drop:", src.npc)
+            row(lootMk14, "DROP_LABEL", "Drop:", src.npc, { kind = "boss", zone = src.zone, npc = src.npc })
         end
         if src.quest then
             row(questMk14, "QUEST_LABEL", "Quest:", src.quest)
         end
         if src.achievement and src.achievement ~= "" then
-            local achLabel = ns.UI_NormalizeColonLabelSpacing(((L and L["ACHIEVEMENT"]) or "Achievement") .. ":")
-            items[#items + 1] = { text = classMk14 .. " " .. labCol .. achLabel .. "|r " .. body .. tostring(src.achievement) .. "|r" }
+            AddSourceRow(items, classMk14, ((L and L["ACHIEVEMENT"]) or "Achievement") .. ":", src.achievement,
+                { kind = "achievement", name = src.achievement })
         end
         if src.faction then
             local factionLabel = ns.UI_NormalizeColonLabelSpacing((L and L["FACTION_LABEL"]) or "Faction:")
@@ -1176,7 +1178,7 @@ function ns.UI_BuildBrowseSourceCriteriaItems(item, category, sources)
             items[#items + 1] = { text = displayText }
         end
         if src.zone then
-            row(locMk14, "LOCATION_LABEL", "Location:", src.zone)
+            row(locMk14, "LOCATION_LABEL", "Location:", src.zone, { kind = "zone", zone = src.zone, npc = src.npc })
         end
     end
     if #items == 0 and category ~= "title" and not (issecretvalue and issecretvalue(item.source)) and item.source then
@@ -1190,57 +1192,23 @@ function ns.UI_BuildBrowseSourceCriteriaItems(item, category, sources)
     return items
 end
 
---- One-line collapsed summary for Plans browse cards (To-Do unified header).
-function ns.UI_BuildBrowseTodoSummaryLine(item, category, sources, opts)
-    if not item then return "" end
-    opts = type(opts) == "table" and opts or {}
-    local L = ns.L
-    local P = PLAN_COLORS or {}
-    local dim = PCol("descDim", HEX.dim)
-    local labCol = PCol("label")
-    local body = PCol("body")
-
-    if category == "title" and item.sourceAchievement then
-        local sourceLabel = ns.UI_NormalizeColonLabelSpacing((L and L["SOURCE_LABEL"]) or "Source:")
-        local achievementType = (L and L["SOURCE_TYPE_ACHIEVEMENT"]) or "Achievement"
-        -- SOURCE_ACHIEVEMENT_FORMAT is "%s [%s %s]" (label, type, id) in every locale; two args errored.
-        local srcFmt = (L and L["SOURCE_ACHIEVEMENT_FORMAT"]) or "%s %s %s"
-        local line = format(srcFmt, sourceLabel, achievementType, tostring(item.sourceAchievement))
-        if #line > 72 then line = line:sub(1, 69) .. "..." end
-        return labCol .. line .. "|r"
-    end
-
-    local criteriaItems = ns.UI_BuildBrowseSourceCriteriaItems(item, category, sources)
-    if #criteriaItems == 0 then return "" end
-    local line = criteriaItems[1].text or ""
-    if #criteriaItems > 1 then
-        local moreFmt = "+%d more"
-        local locMore = L and L["TODO_SUMMARY_MORE_SOURCES"]
-        if type(locMore) == "string" and locMore ~= "" and locMore ~= "TODO_SUMMARY_MORE_SOURCES" and locMore:find("%%", 1, true) then
-            moreFmt = locMore
-        end
-        line = line .. " " .. dim .. format(moreFmt, #criteriaItems - 1) .. "|r"
-    end
-    return line
-end
-
 --- Collapsed browse card: up to `maxLines` source lines (no tries — use metaRightText on row 1).
 function ns.UI_BuildBrowseTodoSummaryLines(item, category, sources, opts)
     opts = type(opts) == "table" and opts or {}
     local maxLines = tonumber(opts.maxLines) or 2
     if maxLines < 1 then maxLines = 1 end
     if category == "title" and item and item.sourceAchievement then
-        local one = ns.UI_BuildBrowseTodoSummaryLine and ns.UI_BuildBrowseTodoSummaryLine(item, category, sources, opts) or ""
-        return one ~= "" and { one } or {}
+        local ref = { kind = "achievement", id = item.sourceAchievement, name = item.sourceAchievementName }
+        local targets = ns.UI_ResolveSourceRef(ref)
+        local name = targets and targets[1].label
+        local one = {}
+        AddSourceRow(one, ns.UI_PlanSourceIconMarkup and ns.UI_PlanSourceIconMarkup("class", ns.UI_PLAN_SOURCE_ICON_MD or 18),
+            ((ns.L and ns.L["ACHIEVEMENT"]) or "Achievement") .. ":", name, ref)
+        return SummaryLinesFromItems(one, 1)
     end
     local criteriaItems = ns.UI_BuildBrowseSourceCriteriaItems(item, category, sources)
     if #criteriaItems == 0 then return {} end
-    local lines = {}
-    local limit = math.min(#criteriaItems, maxLines)
-    for i = 1, limit do
-        local t = criteriaItems[i].text
-        if t and t ~= "" then lines[#lines + 1] = t end
-    end
+    local lines = SummaryLinesFromItems(criteriaItems, maxLines)
     if #criteriaItems > maxLines and #lines > 0 then
         local L = ns.L
         local dim = PCol("descDim", HEX.dim)

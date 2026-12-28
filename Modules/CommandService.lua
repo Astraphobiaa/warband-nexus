@@ -116,7 +116,7 @@ function CommandService:HandleTryCountDebugCommand(addon, input)
         addon:Print("|cff888888Example:|r /wn trycount item 226683")
         addon:Print("|cff888888Types:|r item, mount, pet, toy, illusion")
         addon:Print("|cff888888Sync:|r /wn tc sync-stats  (re-read Statistics, updates try counts)")
-        addon:Print("|cff888888Test:|r /wn tc test  (full run)  |cff888888Diag:|r /wn tc fishing, /wn tc report, /wn check")
+        addon:Print("|cff888888Test:|r /wn tc test  (full run)  |cff888888Diag:|r /wn tc log, /wn tc fishing, /wn tc report, /wn check")
         return
     end
 
@@ -431,6 +431,19 @@ function CommandService:HandleSlashCommand(addon, input)
         return
     end
 
+    -- Try counter reports for players: they work without debug mode.
+    if cmd == "tc" or cmd == "trycount" then
+        local _, subCmd = addon:GetArgs(input, 2)
+        local subLower = SafeSlashLower(subCmd)
+        if subLower == "log" and addon.PrintTryCountLog then
+            addon:PrintTryCountLog()
+            return
+        elseif subLower == "report" and addon.TryCounterDebugReport then
+            addon:TryCounterDebugReport()
+            return
+        end
+    end
+
     -- ── Debug-only commands (profiler, collection, diagnostics, tests) ──
     if not IsDebugOn() then
         addon:Print("|cffff6600" .. ((ns.L and ns.L["UNKNOWN_COMMAND"]) or "Unknown command.") .. "|r " ..
@@ -469,17 +482,6 @@ function CommandService:HandleSlashCommand(addon, input)
                 addon:StopEncounterJournalScan()
             else
                 addon:Print("|cffff6600[WN]|r Journal scan not loaded.")
-            end
-            return
-        end
-        -- TryCounterDebugReport shipped with a doc comment pointing at a "/wn trydebug" command
-        -- that was never dispatched, so the one diagnostic showing loot-source GUIDs, recentKills
-        -- and zoneDropDB state was unreachable.
-        if subLower == "report" then
-            if addon.TryCounterDebugReport then
-                addon:TryCounterDebugReport()
-            else
-                addon:Print("|cffff6600[WN]|r Try counter debug report not loaded.")
             end
             return
         end
@@ -898,7 +900,7 @@ function CommandService:HandleSlashCommand(addon, input)
         end
         addon.db.profile.debugTryCounterLoot = not addon.db.profile.debugTryCounterLoot
         if addon.db.profile.debugTryCounterLoot then
-            addon:Print("|cff00ff00[WN] Try counter loot debug ENABLED. Open any loot (dumpster, chest, corpse) — you should see [WN-TC] lines in chat.|r")
+            addon:Print("|cff00ff00[WN] Try counter loot debug ENABLED: one [WN-TC] line per try count change. Turn on Debug Verbose for the full loot flow.|r")
         else
             addon:Print("|cffff8800[WN] Try counter loot debug DISABLED.|r")
         end

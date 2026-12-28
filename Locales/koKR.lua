@@ -68,7 +68,7 @@ L["PLAN_GEO_ELLIPSIS"] = "…"
 L["DEBUG_MODE"] = "디버그 로깅"
 L["DEBUG_MODE_DESC"] = "문제 해결을 위해 채팅에 상세 디버그 메시지 출력"
 L["DEBUG_TRYCOUNTER_LOOT"] = "시도 횟수 전리품 디버그"
-L["DEBUG_TRYCOUNTER_LOOT_DESC"] = "전리품 흐름만 기록(numLoot, 출처, 경로, 결과). 시도 횟수가 집계되지 않을 때 사용하세요(빠른 자동 전리품, 쓰레기통/오브젝트, 낚시). 평판/화폐 캐시 로그는 표시되지 않습니다."
+L["DEBUG_TRYCOUNTER_LOOT_DESC"] = "시도 횟수가 바뀔 때마다 한 줄을 출력합니다: 이전 값과 새 값, 이유, 지역. 상세 디버그를 켜면 전체 전리품 흐름도 기록합니다."
 
 
 -- Settings - Display
@@ -656,7 +656,10 @@ L["CURRENCY_TOOLTIP_MORE_CHARACTERS"] = "캐릭터 %d명 더"
 -- Plans (2)
 L["REMOVE_COMPLETED_TOOLTIP"] = "내 계획 목록에서 완료된 모든 계획을 제거합니다. 이 작업은 취소할 수 없습니다!"
 L["RECIPE_BROWSER_DESC"] = "제작법을 검색하려면 게임 내 전문 기술 창을 여세요.\n창이 열리면 애드온이 사용 가능한 제작법을 검색합니다."
-L["SOURCE_ACHIEVEMENT_FORMAT"] = "%s |cff00ff00[%s %s]|r"
+L["SOURCE_LINK_ACHIEVEMENT"] = "클릭하면 업적을 엽니다"
+L["SOURCE_LINK_JOURNAL"] = "클릭하면 모험 안내서를 엽니다"
+L["SOURCE_LINK_MAP"] = "클릭하면 지도를 엽니다"
+L["SOURCE_LINK_NEXT"] = "다시 클릭하면 다음 항목을 엽니다"
 L["WEEKLY_PLAN_EXISTS_DESC"] = "%s에 이미 활성 주간 금고 계획이 있습니다. '내 계획' 카테고리에서 찾을 수 있습니다."
 L["DAILY_PLAN_EXISTS_DESC"] = "%s에 이미 활성 일일 퀘스트 계획이 있습니다. '일일 임무' 카테고리에서 찾을 수 있습니다."
 L["WEEKLY_VAULT_CARD"] = "위대한 금고"
@@ -1218,24 +1221,24 @@ L["CONFIG_HIDE_PLAYED_TIME_CHAT_DESC"] = "총 플레이 시간·이 레벨 플�
 
 
 
-L["CHANGELOG_V3160"] = [=[v3.16.0 (2026-12-25)
+L["CHANGELOG_V3161"] = [=[v3.16.1 (2026-12-28)
 
-More accurate try counts and profession data, plus the last location of every character.
+No more try counts out of nowhere, and sources you can click.
 
 Added:
-- Characters tab: see the zone where each character was last seen. Hover over a name or Last Seen, or widen the window for its own column.
-- Professions tab: every column has a detailed tooltip, such as spent and unspent knowledge or which unique items are still open.
-- Try counter: about 80 more pets, toys and mounts are tracked.
+- To-Do and Collections: sources are clickable. A zone opens the map, a raid or dungeon opens the Adventure Guide, and an achievement shows its name and opens.
+- Try counter: more drops from treasures, boxes, gathering and skinning are tracked.
+- Try counter: /wn tc log lists the latest count changes with their reason.
 
 Updated:
-- Try counter: drop sources, difficulties and daily or weekly lockouts were checked again and corrected.
+- Characters tab: the last location is shown in the tooltip only.
+- Try counter: Timewalking is shown as its own difficulty, and debug messages are much shorter.
 
 Fixed:
-- Try counter: each kill, chest or container counts once, and counting stops when the item drops. Bosses with several collectibles count all of them.
-- Try counter: kills now count in Ulduar Normal and Timewalking, Firelands Timewalking and Dragon Soul Raid Finder.
-- Professions tab: the Knowledge, Uniques and First Craft columns show the correct numbers.
-- Gear tab: Season 1 items are no longer mistaken for Season 2 items, and upgrade gold and recraft costs are correct.
-- Currency: amounts of offline characters stay correct after Warband transfers, and a currency earned for the first time shows up at once.
+- Try counter: counts no longer rise by themselves after changing zones, logging in or a daily reset. Counts that are already too high can be corrected by hand.
+- Try counter: opening many boxes in a row counts each box once.
+- To-Do: clicking a title card no longer causes an error.
+- To-Do: cards no longer shift or swap when you add one after scrolling, and source lines are aligned.
 
 CurseForge: Warband Nexus]=]
 L["CHANGELOG_FOREVER_V130"] = [=[v1.3.0 (2026-12-24)

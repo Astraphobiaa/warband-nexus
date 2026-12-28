@@ -979,8 +979,20 @@ end
 local function RerenderBrowseCard(addon, row)
     local ctx = row and row._browseCtx
     if not ctx or not ctx.item then return end
+    -- The plan change message usually repainted this card already.
+    if row._browsePaintedPlanned == IsBrowseItemPlanned(ctx.category, ctx.item.id) then return end
     addon:RenderPlansBrowseUnifiedRow(ctx.host, row, ctx.item, ctx.category, ctx.gridIndex,
         ctx.cardWidth, ctx.todoHeaderH, ctx.PCM, ctx.browseExpanded, ctx.browserTryTypes)
+end
+
+--- A plan was added or removed: repaint only the cards whose planned state flipped. Every other card
+--- stays untouched, so its text cannot move.
+function ns.UI_RefreshBrowsePlannedCards()
+    local pool = ns._wnBrowseRowPool
+    for k = 1, #pool do
+        local card = pool[k]
+        if card and card._wnBrowseIndex then RerenderBrowseCard(WarbandNexus, card) end
+    end
 end
 
 -- Pixels from the outer scroll content top down to `listFrame` top, walking the TOP→TOP anchor chain.
@@ -1057,7 +1069,8 @@ function ns.UI_UpdateBrowseGridVisibleRange(force)
     -- Cards are keyed by result index (2026-10-22): filling the pool by visible slot re-rendered every
     -- visible card whenever the first visible row changed. A card still bound to the same item at an
     -- index inside the window keeps its binding; only entering indices are bound, from the cards that
-    -- left. A forced pass (new results, planned-state flip, layout settle) rebinds every visible card.
+    -- left. A forced pass (new results, layout settle) rebinds every visible card, each at its own index:
+    -- handing them out in pool order swapped cards after a scroll and the texts visibly jumped (2026-12-28).
     local firstIdx = firstRow * cols + 1
     local lastIdx = (lastRow + 1) * cols
     if lastIdx > count then lastIdx = count end
@@ -1072,8 +1085,8 @@ function ns.UI_UpdateBrowseGridVisibleRange(force)
     for k = 1, #pool do
         local card = pool[k]
         local bi = card and card._wnBrowseIndex
-        if card and (force or not bi or bi < firstIdx or bi > lastIdx or byIndex[bi]
-            or card._wnBrowseItem ~= results[bi] or card._wnBrowseHost ~= host) then
+        if card and (not bi or bi < firstIdx or bi > lastIdx or byIndex[bi]
+            or (not force and card._wnBrowseItem ~= results[bi]) or card._wnBrowseHost ~= host) then
             card._wnBrowseIndex = nil
             free[#free + 1] = card
         elseif card then
@@ -1089,13 +1102,15 @@ function ns.UI_UpdateBrowseGridVisibleRange(force)
             item.category = st.category
             used = used + 1
             local card = byIndex[i]
-            if card then
+            if card and not force then
                 if not card:IsShown() then card:Show() end
             else
-                card = free[nextFree]
-                if card then
-                    free[nextFree] = false
-                    nextFree = nextFree + 1
+                if not card then
+                    card = free[nextFree]
+                    if card then
+                        free[nextFree] = false
+                        nextFree = nextFree + 1
+                    end
                 end
                 local isNew = (card == nil)
                 card = addon:RenderPlansBrowseUnifiedRow(host, card, item, st.category, i, cardWidth,
@@ -1265,7 +1280,7 @@ local function BrowseCardOnExpandPopulate(data)
 end
 
 --- Header click: right-click opens the try-count popup (try-tracked types), left-click on a title with a
---- source achievement opens the Achievements tab.
+--- source achievement opens that achievement in the journal.
 local function BrowseHeaderOnMouseDown(frame, button)
     local row = frame._wnBrowseCard
     local ctx = row and row._browseCtx
@@ -1279,7 +1294,9 @@ local function BrowseHeaderOnMouseDown(frame, button)
         return
     end
     if ctx.titleAchLink and button == "LeftButton" then
-        WarbandNexus:ShowTab("achievements")
+        if ns.UI_OpenAchievementInJournal then
+            ns.UI_OpenAchievementInJournal(item.sourceAchievement)
+        end
     end
 end
 
@@ -1336,7 +1353,9 @@ function WarbandNexus:RenderPlansBrowseUnifiedRow(host, card, item, category, gr
     -- Per-item derived data (source resolution, parsed sources, summary lines) is item-intrinsic and
     -- expensive; memoize it on the item so scroll rebinds don't recompute it each time a card re-enters
     -- the viewport (that per-rebind string work was the scroll hitch). Planned/try state stays live below.
-    if not item._wnBrowseDerived then
+    -- Lines built before the achievement / map lists were loaded carry no links: rebuild once they are.
+    local linkState = ns.UI_SourceLinkState and ns.UI_SourceLinkState() or 0
+    if not item._wnBrowseDerived or item._wnBrowseLinkState ~= linkState then
         local sourceMissing = not item.source
         if not sourceMissing and item.source then
             if issecretvalue and issecretvalue(item.source) then
@@ -1362,6 +1381,7 @@ function WarbandNexus:RenderPlansBrowseUnifiedRow(host, card, item, category, gr
         item._wnBrowseSummaryLines = ns.UI_BuildBrowseTodoSummaryLines
             and ns.UI_BuildBrowseTodoSummaryLines(item, category, item._wnBrowseSources, { maxLines = 2 }) or {}
         item._wnBrowseDerived = true
+        item._wnBrowseLinkState = ns.UI_SourceLinkState and ns.UI_SourceLinkState() or 0
     end
     local summaryLines = item._wnBrowseSummaryLines
 
@@ -1440,6 +1460,7 @@ function WarbandNexus:RenderPlansBrowseUnifiedRow(host, card, item, category, gr
     row:SetWidth(cardWidth)
     row._wnPlansBrowseKeep = true  -- PrepareContainer hides these in place instead of reparenting them
     row._browseExpandKey = expandKey
+    row._browsePaintedPlanned = item.isPlanned
     row._browseActionEdge = ACTION_EDGE
     row._browseActionSize = ACTION_SIZE
     row._browseActionGap = ACTION_GAP
